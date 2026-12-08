@@ -17,8 +17,9 @@ import type { MapFirmProps } from '../api/types'
 import type { Filters } from '../filters'
 import { firmPath, navigate } from '../router'
 import { MapLegend } from './MapLegend'
+import { useBaseMap } from './useBaseMap'
+import { maplibregl } from './worker'
 import {
-  BASE_STYLE,
   DEFAULT_RADIUS,
   OTHER_COLOUR,
   TYPE_COLOURS,
@@ -71,6 +72,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const [view, setView] = useState<View | null>(null)
   const [sized, setSized] = useState(false)
   const [hover, setHover] = useState<Hover | null>(null)
+  const base = useBaseMap()
 
   const features = data.data?.features
   const index = useMemo(() => {
@@ -137,12 +139,19 @@ export default function MapTab({ filters }: { filters: Filters }) {
       {data.isError && <p className="state error">Map data failed: {data.error.message}</p>}
       <div className={data.isPlaceholderData ? 'map-wrap stale' : 'map-wrap'}>
         <Map
+          // Our maplibre instance, with its worker URL set (see worker.ts).
+          mapLib={maplibregl}
           ref={mapRef}
           initialViewState={UK_VIEW}
           maxBounds={UK_BOUNDS}
-          mapStyle={BASE_STYLE}
+          mapStyle={base.mapStyle}
           interactiveLayerIds={['firm-points']}
-          onLoad={updateView}
+          onLoad={() => {
+            base.onStyleLoaded()
+            updateView()
+          }}
+          onError={base.onError}
+          onData={base.onData}
           onMoveEnd={updateView}
           onMouseMove={onMove}
           onMouseLeave={() => setHover(null)}
@@ -190,6 +199,11 @@ export default function MapTab({ filters }: { filters: Filters }) {
             </Popup>
           )}
         </Map>
+        {base.fallback && (
+          <p className="map-fallback" role="status">
+            Base map unavailable (CARTO didn't load): showing a simple UK outline.
+          </p>
+        )}
         <MapLegend features={features} sized={sized} />
       </div>
     </section>

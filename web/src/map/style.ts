@@ -2,7 +2,29 @@
 // palette's first three dark-mode slots, validated all-pairs (CVD and
 // normal vision) and for 3:1 contrast against the dark page.
 
+import type { StyleSpecification } from 'maplibre-gl'
+import { UK_OUTLINE } from './ukOutline'
+
 export const BASE_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
+
+/** Used when the CARTO style or its tiles can't load: the same near-black
+ *  background with a bundled UK and Ireland outline. No glyphs or sprite, so
+ *  it needs nothing from the network (our layers are circles only). */
+export const FALLBACK_STYLE: StyleSpecification = {
+  version: 8,
+  name: 'UK outline (offline fallback)',
+  sources: { 'uk-outline': { type: 'geojson', data: UK_OUTLINE } },
+  layers: [
+    { id: 'background', type: 'background', paint: { 'background-color': '#151a1e' } },
+    { id: 'uk-land', type: 'fill', source: 'uk-outline', paint: { 'fill-color': '#0e0e0e' } },
+    { id: 'uk-coast', type: 'line', source: 'uk-outline', paint: { 'line-color': '#4a5560', 'line-width': 1 } },
+  ],
+}
+
+/** Give up on CARTO when its style hasn't loaded in this time. */
+export const STYLE_TIMEOUT_MS = 10_000
+/** ...or when this many base-map tiles fail before any loads. */
+export const TILE_FAILURES = 3
 
 /** Centred on the UK. */
 export const UK_VIEW = { longitude: -3.2, latitude: 54.6, zoom: 4.6 }
