@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 
-.PHONY: setup collect build dev test
+.PHONY: setup collect build dev test check
 
 setup:
 	cargo fetch
@@ -9,7 +9,7 @@ setup:
 	@test -f .env || cp .env.example .env
 
 collect:
-	cargo run -- collect
+	cargo run --release -- collect --frns $(or $(FRNS),data/frns.txt) $(ARGS)
 
 build:
 	cargo run -- build --seed data/gtm-firms-firm-only.json
@@ -26,3 +26,7 @@ test:
 	cargo fmt --check
 	cargo clippy --all-targets -- -D warnings
 	cargo test
+
+# Verify the whole back end against the real data (rebuilds data/market.sqlite).
+check:
+	./scripts/check.sh

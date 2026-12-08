@@ -5,3 +5,4 @@ web/dist/
 target/
 *.sqlite
 .DS_Store
+__pycache__/

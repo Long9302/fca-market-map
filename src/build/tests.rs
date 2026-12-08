@@ -7,7 +7,7 @@ const SAMPLE: &str = concat!(
 );
 
 /// frn, type, is_network, is_directly_authorised, is_active, source
-type FirmRow = (String, String, bool, Option<bool>, bool, String);
+type FirmRow = (String, String, bool, Option<bool>, Option<bool>, String);
 
 fn sample_db() -> (Connection, Summary) {
     let firms: Vec<SeedFirm> = serde_json::from_str(&fs::read_to_string(SAMPLE).unwrap()).unwrap();
@@ -88,18 +88,46 @@ fn loads_firms_with_types_and_stub_network() {
     assert_eq!(
         rows,
         vec![
-            row("900001", TYPE_DA, false, Some(true), true, "gtm_seed"),
-            row("900002", TYPE_NETWORK, true, Some(true), true, "gtm_seed"),
-            row("900003", TYPE_AR, false, Some(false), true, "gtm_seed"),
+            row("900001", TYPE_DA, false, Some(true), Some(true), "gtm_seed"),
+            row(
+                "900002",
+                TYPE_NETWORK,
+                true,
+                Some(true),
+                Some(true),
+                "gtm_seed"
+            ),
+            row(
+                "900003",
+                TYPE_AR,
+                false,
+                Some(false),
+                Some(true),
+                "gtm_seed"
+            ),
             // Numeric FRN in the JSON is stored as text.
-            row("900004", TYPE_AR, false, Some(false), true, "gtm_seed"),
-            row("900005", TYPE_DA, false, Some(true), false, "gtm_seed"),
+            row(
+                "900004",
+                TYPE_AR,
+                false,
+                Some(false),
+                Some(true),
+                "gtm_seed"
+            ),
+            row(
+                "900005",
+                TYPE_DA,
+                false,
+                Some(true),
+                Some(false),
+                "gtm_seed"
+            ),
             row(
                 "999999",
                 TYPE_NETWORK,
                 true,
                 None,
-                false,
+                None, // stub: status unknown, not inactive
                 "gtm_seed_network"
             ),
         ]
@@ -402,35 +430,166 @@ fn placeholder_tables_exist_and_are_empty() {
     }
 }
 
-#[test]
-fn run_writes_via_tmp_and_replaces_existing() {
-    let dir = std::env::temp_dir().join(format!("fca-map-build-test-{}", std::process::id()));
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("fca-map-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let out = dir.join("market.sqlite");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(&out, b"old file").unwrap();
+    dir
+}
 
-    let summary = run(Path::new(SAMPLE), &out).unwrap();
+fn offline_opts(seed: &Path, dir: &Path) -> BuildOptions {
+    BuildOptions {
+        seed: seed.to_path_buf(),
+        out: dir.join("market.sqlite"),
+        raw: dir.join("raw.sqlite"),
+        offline: true,
+        postcodes_base_url: "http://127.0.0.1:9".into(),
+    }
+}
+
+#[tokio::test]
+async fn run_writes_via_tmp_and_replaces_existing() {
+    let dir = temp_dir("build-test");
+    let opts = offline_opts(Path::new(SAMPLE), &dir);
+    fs::write(&opts.out, b"old file").unwrap();
+
+    let summary = run(&opts).await.unwrap();
     assert_eq!(summary.firms_loaded, 11);
-    assert!(!tmp_path(&out).exists());
-    let conn = Connection::open(&out).unwrap();
+    assert!(!tmp_path(&opts.out).exists());
+    let conn = Connection::open(&opts.out).unwrap();
     assert_eq!(one::<i64>(&conn, "SELECT COUNT(*) FROM firm"), 14);
     drop(conn);
     fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn run_failure_leaves_existing_db_alone() {
-    let dir = std::env::temp_dir().join(format!("fca-map-build-fail-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let out = dir.join("market.sqlite");
-    fs::write(&out, b"old file").unwrap();
+#[tokio::test]
+async fn run_failure_leaves_existing_db_alone() {
+    let dir = temp_dir("build-fail");
     let bad_seed = dir.join("bad.json");
     fs::write(&bad_seed, b"{not json").unwrap();
+    let opts = offline_opts(&bad_seed, &dir);
+    fs::write(&opts.out, b"old file").unwrap();
 
-    assert!(run(&bad_seed, &out).is_err());
-    assert_eq!(fs::read(&out).unwrap(), b"old file");
-    assert!(!tmp_path(&out).exists());
+    assert!(run(&opts).await.is_err());
+    assert_eq!(fs::read(&opts.out).unwrap(), b"old file");
+    assert!(!tmp_path(&opts.out).exists());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+mod geocode_tests;
+
+#[test]
+fn multi_postcode_field_uses_first_and_is_recorded() {
+    let (conn, s) = sample_db();
+    assert_eq!(s.multi_postcode, 1);
+    let pc: String = one(&conn, "SELECT postcode FROM firm WHERE frn = '900011'");
+    assert_eq!(pc, "ZZ11 1LL");
+    let contact_pc: String = one(
+        &conn,
+        "SELECT postcode FROM firm_contact WHERE frn = '900011'",
+    );
+    assert_eq!(contact_pc, "ZZ11 1LL");
+    assert_eq!(
+        issues(&conn, ISSUE_MULTIPLE_POSTCODES),
+        vec![("900011".into(), Some("zz111ll; ZZ99 9ZZ".into()))]
+    );
+}
+
+#[test]
+fn invalid_postcode_nulled_and_original_kept() {
+    let (conn, s) = sample_db();
+    assert_eq!(s.invalid_postcode, 1);
+    // Invalid postcodes don't count as "no postcode".
+    assert_eq!(s.no_postcode, 1);
+    let firm_pc: Option<String> = one(&conn, "SELECT postcode FROM firm WHERE frn = '900007'");
+    assert_eq!(firm_pc, None);
+    let contact_pc: String = one(
+        &conn,
+        "SELECT postcode FROM firm_contact WHERE frn = '900007'",
+    );
+    assert_eq!(contact_pc, "TBC");
+    assert_eq!(
+        issues(&conn, ISSUE_INVALID_POSTCODE),
+        vec![("900007".into(), Some("TBC".into()))]
+    );
+    let stats: Vec<(String, i64)> = conn
+        .prepare(
+            "SELECT key, value FROM build_stat WHERE key LIKE 'postcode_fields_%' ORDER BY key",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        stats,
+        vec![
+            ("postcode_fields_invalid".into(), 1),
+            ("postcode_fields_multiple".into(), 1)
+        ]
+    );
+}
+
+#[test]
+fn directly_authorised_with_network_is_a_conflict() {
+    let firms: Vec<SeedFirm> = serde_json::from_value(serde_json::json!([
+        // The network itself (Directly authorised status, but is_network).
+        { "regulatoryNumber": "800001", "name": "Conflict Net Ltd",
+          "regulatoryStatus": "Authorised" },
+        // AR in the network: normal, no issue.
+        { "regulatoryNumber": "800002", "name": "Normal AR Ltd",
+          "regulatoryStatus": "Appointed Representative",
+          "network": { "name": "Conflict Net Ltd", "regulatoryNumber": "800001" } },
+        // Active DA linked to a network by FRN.
+        { "regulatoryNumber": "800003", "name": "Linked DA Ltd",
+          "regulatoryStatus": "Authorised",
+          "network": { "name": "Conflict Net Ltd", "regulatoryNumber": "800001" } },
+        // Closed DA naming a network that doesn't resolve (name only).
+        { "regulatoryNumber": "800004", "name": "Closed DA Ltd",
+          "regulatoryStatus": "No longer authorised",
+          "network": { "name": "Nowhere Network" } },
+        // DA with no network: no issue.
+        { "regulatoryNumber": "800005", "name": "Plain DA Ltd",
+          "regulatoryStatus": "Authorised" }
+    ]))
+    .unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    let summary = load(&mut conn, firms).unwrap();
+
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT frn, detail FROM data_issue WHERE issue = ?1 ORDER BY frn")
+        .unwrap()
+        .query_map([ISSUE_STATUS_NETWORK_CONFLICT], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "800003".into(),
+                "status: Authorised; network: Conflict Net Ltd".into()
+            ),
+            (
+                "800004".into(),
+                "status: No longer authorised; network: Nowhere Network".into()
+            ),
+        ]
+    );
+    assert_eq!(
+        summary.status_network_conflict,
+        vec![("Authorised".into(), 1), ("No longer authorised".into(), 1)]
+    );
+    let stat: i64 = one(
+        &conn,
+        "SELECT value FROM build_stat WHERE key = 'status_network_conflict'",
+    );
+    assert_eq!(stat, 2);
+    assert!(
+        summary
+            .to_string()
+            .contains("Directly authorised firms with a network (status_network_conflict): 2")
+    );
 }

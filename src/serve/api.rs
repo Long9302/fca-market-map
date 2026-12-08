@@ -1,0 +1,634 @@
+//! API handlers. Every list endpoint applies [`Filters`] through the same SQL
+//! condition, so the same filters select the same firms everywhere.
+
+use std::collections::HashSet;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use rusqlite::types::Value as Sql;
+use rusqlite::{Connection, params_from_iter};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::filters::{self, ApiQuery, Filters, status_label_sql};
+use super::{ApiError, AppState, with_db};
+use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
+use crate::search::{self, MatchKind, counts_as_active};
+
+/// Most results /api/search returns.
+pub const SEARCH_LIMIT: usize = 50;
+pub const NETWORK_UNKNOWN: &str = "Network unknown (data issue)";
+pub const NETWORK_UNLINKED: &str = "Named in seed but not linked to a network FRN (data issue)";
+pub const SEED_NOTE: &str =
+    "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.";
+
+type Pairs = Query<Vec<(String, String)>>;
+
+fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, ApiError> {
+    filters::parse(pairs).map_err(ApiError::BadRequest)
+}
+
+/// "active", "closed" or "unknown" (unknown still counts as active).
+pub fn active_state(is_active: Option<bool>) -> &'static str {
+    match is_active {
+        Some(true) => "active",
+        Some(false) => "closed",
+        None => "unknown",
+    }
+}
+
+fn link_label(link_source: &str) -> &'static str {
+    match link_source {
+        LINK_SEED_FRN => "network FRN given in the seed",
+        LINK_NAME_INFERRED => "inferred from name, unconfirmed",
+        _ => "unknown link source",
+    }
+}
+
+/// Joins `m` (the firm's primary network link: seed FRN links first) and `n`
+/// (the network firm).
+fn link_join() -> String {
+    format!(
+        "LEFT JOIN network_member m ON m.member_frn = f.frn AND m.network_frn = (
+             SELECT x.network_frn FROM network_member x WHERE x.member_frn = f.frn
+             ORDER BY x.link_source = '{LINK_SEED_FRN}' DESC, x.network_frn LIMIT 1)
+         LEFT JOIN firm n ON n.frn = m.network_frn"
+    )
+}
+
+/// Joins `c`, the firm's first contact row.
+const CONTACT_JOIN: &str = "LEFT JOIN firm_contact c
+    ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)";
+
+fn json_value(v: Sql) -> Value {
+    match v {
+        Sql::Null | Sql::Blob(_) => Value::Null,
+        Sql::Integer(i) => i.into(),
+        Sql::Real(r) => json!(r),
+        Sql::Text(s) => s.into(),
+    }
+}
+
+fn csv_cell(v: Sql) -> String {
+    match v {
+        Sql::Null | Sql::Blob(_) => String::new(),
+        Sql::Integer(i) => i.to_string(),
+        Sql::Real(r) => r.to_string(),
+        Sql::Text(s) => s,
+    }
+}
+
+// ---------- /api/search ----------
+
+#[derive(Debug, Serialize)]
+pub struct SearchResult {
+    frn: String,
+    name: Option<String>,
+    town: Option<String>,
+    postcode: Option<String>,
+    #[serde(rename = "type")]
+    firm_type: Option<String>,
+    status: Option<String>,
+    is_active: Option<bool>,
+    active: bool,
+    active_state: &'static str,
+    /// Why it matched; null when browsing by filters with no query.
+    #[serde(rename = "match")]
+    match_kind: Option<&'static str>,
+}
+
+fn match_name(kind: MatchKind) -> &'static str {
+    match kind {
+        MatchKind::ExactFrn => "frn",
+        MatchKind::ExactName => "name",
+        MatchKind::ExactPostcode => "postcode",
+        MatchKind::ExactTown => "town",
+        MatchKind::WordStart => "word",
+        MatchKind::Text => "text",
+    }
+}
+
+/// FRNs of every firm passing the filters.
+fn filtered_frns(conn: &Connection, filters: &Filters) -> rusqlite::Result<HashSet<String>> {
+    let (cond, params) = filters.sql();
+    let mut stmt = conn.prepare(&format!("SELECT f.frn FROM firm f WHERE {cond}"))?;
+    stmt.query_map(params_from_iter(params), |r| r.get(0))?
+        .collect()
+}
+
+/// `GET /api/search?q=...&filters`: up to 50 hits, ranked as by
+/// `fca-map search`, keeping only firms that pass the filters. Without `q`,
+/// lists the firms passing the filters (active first, then by name).
+/// `total` counts every match before the 50 cut.
+pub async fn search(
+    State(st): State<AppState>,
+    Query(pairs): Pairs,
+) -> Result<Json<Value>, ApiError> {
+    let ApiQuery { q, filters } = parse(&pairs)?;
+    with_db(&st, move |conn| {
+        let allowed = filtered_frns(conn, &filters)?;
+        let (total, results): (usize, Vec<SearchResult>) = match &q {
+            Some(q) => {
+                let hits: Vec<_> = search::search(conn, q, usize::MAX)?
+                    .into_iter()
+                    .filter(|h| allowed.contains(&h.frn))
+                    .collect();
+                let total = hits.len();
+                let results = hits
+                    .into_iter()
+                    .take(SEARCH_LIMIT)
+                    .map(|h| SearchResult {
+                        active: h.counts_as_active(),
+                        active_state: active_state(h.is_active),
+                        match_kind: Some(match_name(h.kind)),
+                        frn: h.frn,
+                        name: h.name,
+                        town: h.town,
+                        postcode: h.postcode,
+                        firm_type: h.firm_type,
+                        status: h.status,
+                        is_active: h.is_active,
+                    })
+                    .collect();
+                (total, results)
+            }
+            None => {
+                let (cond, params) = filters.sql();
+                let sql = format!(
+                    "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active
+                     FROM firm f {CONTACT_JOIN}
+                     WHERE {cond}
+                     ORDER BY COALESCE(f.is_active, 1) DESC, f.name, f.frn
+                     LIMIT {SEARCH_LIMIT}",
+                    status = status_label_sql()
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let results = stmt
+                    .query_map(params_from_iter(params), |r| {
+                        let is_active: Option<bool> = r.get(6)?;
+                        Ok(SearchResult {
+                            frn: r.get(0)?,
+                            name: r.get(1)?,
+                            town: r.get(2)?,
+                            postcode: r.get(3)?,
+                            firm_type: r.get(4)?,
+                            status: r.get(5)?,
+                            is_active,
+                            active: counts_as_active(is_active),
+                            active_state: active_state(is_active),
+                            match_kind: None,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                (allowed.len(), results)
+            }
+        };
+        Ok(Json(
+            json!({ "query": q, "total": total, "results": results }),
+        ))
+    })
+    .await
+}
+
+// ---------- /api/firms/{frn} ----------
+
+/// `GET /api/firms/{frn}`: everything held for one firm. 404 if unknown.
+pub async fn firm(
+    State(st): State<AppState>,
+    Path(frn): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    if frn.is_empty() || !frn.chars().all(|c| c.is_ascii_digit()) {
+        return Err(ApiError::NotFound(format!("no firm with FRN {frn:?}")));
+    }
+    with_db(&st, move |conn| firm_detail(conn, &frn).map(Json)).await
+}
+
+fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
+    let sql = format!(
+        "SELECT f.frn, f.name, f.status, {status}, f.type, f.network_name,
+                f.companies_house_number, f.is_network, f.is_directly_authorised,
+                f.is_active, f.client_facing_count, f.client_facing_source, f.postcode,
+                f.latitude, f.longitude, f.region, f.has_location, f.location_source,
+                f.fca_url, f.source, f.last_checked
+         FROM firm f WHERE f.frn = ?1",
+        status = status_label_sql()
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query([frn])?;
+    let Some(r) = rows.next()? else {
+        return Err(ApiError::NotFound(format!("no firm with FRN {frn}")));
+    };
+    let is_network: bool = r.get(7)?;
+    let is_active: Option<bool> = r.get(9)?;
+    let network_name: Option<String> = r.get(5)?;
+    let mut firm = json!({
+        "frn": r.get::<_, String>(0)?,
+        "name": r.get::<_, Option<String>>(1)?,
+        "status": r.get::<_, Option<String>>(2)?,
+        "status_label": r.get::<_, Option<String>>(3)?,
+        "type": r.get::<_, Option<String>>(4)?,
+        "seed_network_name": network_name,
+        "companies_house_number": r.get::<_, Option<String>>(6)?,
+        "is_network": is_network,
+        "is_directly_authorised": r.get::<_, Option<bool>>(8)?,
+        "is_active": is_active,
+        "active": counts_as_active(is_active),
+        "active_state": active_state(is_active),
+        "client_facing_count": r.get::<_, Option<i64>>(10)?,
+        "client_facing_source": r.get::<_, String>(11)?,
+        "postcode": r.get::<_, Option<String>>(12)?,
+        "latitude": r.get::<_, Option<f64>>(13)?,
+        "longitude": r.get::<_, Option<f64>>(14)?,
+        "region": r.get::<_, Option<String>>(15)?,
+        "has_location": r.get::<_, bool>(16)?,
+        "location_source": r.get::<_, Option<String>>(17)?,
+        "fca_url": r.get::<_, Option<String>>(18)?,
+        "source": r.get::<_, String>(19)?,
+        "last_checked": r.get::<_, Option<String>>(20)?,
+    });
+    drop(rows);
+    drop(stmt);
+
+    let contacts = rows_json(
+        conn,
+        "SELECT address_type, address_lines, town, postcode, phone, email, website, contact_name
+         FROM firm_contact WHERE frn = ?1 ORDER BY rowid",
+        frn,
+    )?;
+    let services: Vec<String> = conn
+        .prepare("SELECT service FROM firm_service WHERE frn = ?1 ORDER BY service")?
+        .query_map([frn], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let issues = rows_json(
+        conn,
+        "SELECT issue, detail FROM data_issue WHERE frn = ?1 ORDER BY issue, rowid",
+        frn,
+    )?;
+    let self_reference = issues.iter().any(|i| i["issue"] == ISSUE_SELF_REFERENCE);
+
+    // The firm's network: linked rows first (seed FRN before inferred).
+    let links: Vec<Value> = conn
+        .prepare(&format!(
+            "SELECT m.network_frn, n.name, m.link_source FROM network_member m
+             LEFT JOIN firm n ON n.frn = m.network_frn
+             WHERE m.member_frn = ?1
+             ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn"
+        ))?
+        .query_map([frn], |r| {
+            let source: String = r.get(2)?;
+            Ok(json!({
+                "frn": r.get::<_, String>(0)?,
+                "name": r.get::<_, Option<String>>(1)?,
+                "link_source": source,
+                "confirmed": source == LINK_SEED_FRN,
+                "label": link_label(&source),
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let network = if let Some(link) = links.first() {
+        link.clone()
+    } else if self_reference {
+        json!({ "frn": null, "name": null, "link_source": null, "confirmed": false,
+                "label": NETWORK_UNKNOWN })
+    } else if network_name.is_some() {
+        json!({ "frn": null, "name": null, "link_source": null, "confirmed": false,
+                "label": NETWORK_UNLINKED })
+    } else {
+        Value::Null
+    };
+
+    let members = if is_network {
+        let list: Vec<Value> = conn
+            .prepare(&format!(
+                "SELECT f.frn, f.name, f.type, {status}, f.is_active, m.link_source
+                 FROM network_member m JOIN firm f ON f.frn = m.member_frn
+                 WHERE m.network_frn = ?1 ORDER BY f.name, f.frn",
+                status = status_label_sql()
+            ))?
+            .query_map([frn], |r| {
+                let is_active: Option<bool> = r.get(4)?;
+                let source: String = r.get(5)?;
+                Ok(json!({
+                    "frn": r.get::<_, String>(0)?,
+                    "name": r.get::<_, Option<String>>(1)?,
+                    "type": r.get::<_, Option<String>>(2)?,
+                    "status": r.get::<_, Option<String>>(3)?,
+                    "active_state": active_state(is_active),
+                    "link_source": source,
+                    "link_label": link_label(&source),
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        json!({ "count": list.len(), "list": list })
+    } else {
+        Value::Null
+    };
+
+    let seed = rows_json(
+        conn,
+        "SELECT linkedin, year_founded, employee_count_estimate,
+                seed_latitude, seed_longitude
+         FROM seed_extra WHERE frn = ?1",
+        frn,
+    )?
+    .into_iter()
+    .next()
+    .map(|mut s| {
+        s["note"] = SEED_NOTE.into();
+        s
+    })
+    .unwrap_or(Value::Null);
+
+    let obj = firm.as_object_mut().expect("object");
+    obj.insert("contacts".into(), contacts.into());
+    obj.insert("services".into(), services.into());
+    obj.insert("network".into(), network);
+    obj.insert("members".into(), members);
+    obj.insert("data_issues".into(), issues.into());
+    obj.insert("seed_estimates".into(), seed);
+    Ok(firm)
+}
+
+/// Rows as JSON objects keyed by column name; one `?1` parameter.
+fn rows_json(conn: &Connection, sql: &str, param: &str) -> rusqlite::Result<Vec<Value>> {
+    let mut stmt = conn.prepare(sql)?;
+    let names: Vec<String> = stmt.column_names().map(String::from).collect();
+    stmt.query_map([param], |r| {
+        let mut obj = serde_json::Map::new();
+        for (i, name) in names.iter().enumerate() {
+            obj.insert(name.clone(), json_value(r.get(i)?));
+        }
+        Ok(Value::Object(obj))
+    })?
+    .collect()
+}
+
+// ---------- /api/map ----------
+
+/// `GET /api/map?filters`: placed firms passing the filters, as GeoJSON.
+pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json<Value>, ApiError> {
+    let ApiQuery { filters, .. } = parse(&pairs)?;
+    with_db(&st, move |conn| {
+        let (cond, params) = filters.sql();
+        let sql = format!(
+            "SELECT f.frn, f.name, f.type, f.is_active, m.network_frn,
+                    e.employee_count_estimate, f.longitude, f.latitude
+             FROM firm f {links} LEFT JOIN seed_extra e ON e.frn = f.frn
+             WHERE {cond} AND f.has_location = 1
+               AND f.latitude IS NOT NULL AND f.longitude IS NOT NULL
+             ORDER BY f.frn",
+            links = link_join()
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let features: Vec<Value> = stmt
+            .query_map(params_from_iter(params), |r| {
+                let is_active: Option<bool> = r.get(3)?;
+                Ok(json!({
+                    "type": "Feature",
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [r.get::<_, f64>(6)?, r.get::<_, f64>(7)?],
+                    },
+                    "properties": {
+                        "frn": r.get::<_, String>(0)?,
+                        "name": r.get::<_, Option<String>>(1)?,
+                        "type": r.get::<_, Option<String>>(2)?,
+                        "is_active": is_active,
+                        "active": counts_as_active(is_active),
+                        "active_state": active_state(is_active),
+                        "network_frn": r.get::<_, Option<String>>(4)?,
+                        "employee_count_estimate": json_value(r.get(5)?),
+                    },
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Json(
+            json!({ "type": "FeatureCollection", "features": features }),
+        ))
+    })
+    .await
+}
+
+// ---------- /api/overview ----------
+
+/// `GET /api/overview?filters`: totals for the firms passing the filters.
+pub async fn overview(
+    State(st): State<AppState>,
+    Query(pairs): Pairs,
+) -> Result<Json<Value>, ApiError> {
+    let ApiQuery { filters, .. } = parse(&pairs)?;
+    with_db(&st, move |conn| overview_json(conn, &filters).map(Json)).await
+}
+
+fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError> {
+    let (cond, params) = filters.sql();
+    let cte = format!("WITH sel AS (SELECT f.* FROM firm f WHERE {cond})");
+    // Two-column (label, count) rows.
+    let counts = |sql: &str| -> rusqlite::Result<Vec<(Option<String>, i64)>> {
+        let mut stmt = conn.prepare(&format!("{cte} {sql}"))?;
+        stmt.query_map(params_from_iter(params.iter()), |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect()
+    };
+    let labelled = |key: &str, rows: Vec<(Option<String>, i64)>| -> Vec<Value> {
+        rows.into_iter()
+            .map(|(label, n)| json!({ key: label, "count": n }))
+            .collect()
+    };
+
+    let total: i64 = conn.query_row(
+        &format!("{cte} SELECT COUNT(*) FROM sel"),
+        params_from_iter(params.iter()),
+        |r| r.get(0),
+    )?;
+    let by_type = counts("SELECT type, COUNT(*) FROM sel GROUP BY 1 ORDER BY 2 DESC, 1")?;
+    let by_status = counts(&format!(
+        "SELECT {}, COUNT(*) FROM sel f GROUP BY 1 ORDER BY 2 DESC, 1",
+        status_label_sql()
+    ))?;
+    let mut by_active = json!({ "active": 0, "closed": 0, "unknown": 0 });
+    for (state, n) in counts(
+        "SELECT CASE is_active WHEN 1 THEN 'active' WHEN 0 THEN 'closed' ELSE 'unknown' END,
+                COUNT(*) FROM sel GROUP BY 1",
+    )? {
+        by_active[state.unwrap_or_default()] = n.into();
+    }
+    let by_region = counts("SELECT region, COUNT(*) FROM sel GROUP BY 1 ORDER BY 2 DESC, 1")?;
+
+    let mut stmt = conn.prepare(&format!(
+        "{cte} SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn)
+         FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         LEFT JOIN firm n ON n.frn = m.network_frn
+         GROUP BY m.network_frn ORDER BY 3 DESC, n.name, m.network_frn LIMIT 10"
+    ))?;
+    let top_networks: Vec<Value> = stmt
+        .query_map(params_from_iter(params.iter()), |r| {
+            Ok(json!({
+                "network_frn": r.get::<_, String>(0)?,
+                "name": r.get::<_, Option<String>>(1)?,
+                "members": r.get::<_, i64>(2)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let (placed, phone, email, website, postcode): (i64, i64, i64, i64, i64) = conn.query_row(
+        &format!(
+            "{cte} SELECT
+               COALESCE(SUM(f.has_location = 1), 0),
+               COALESCE(SUM(EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone IS NOT NULL)), 0),
+               COALESCE(SUM(EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.email IS NOT NULL)), 0),
+               COALESCE(SUM(EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.website IS NOT NULL)), 0),
+               COALESCE(SUM(f.postcode IS NOT NULL), 0)
+             FROM sel f"
+        ),
+        params_from_iter(params.iter()),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    )?;
+    let fill = |n: i64| {
+        let share = if total == 0 {
+            0.0
+        } else {
+            (n as f64 / total as f64 * 1000.0).round() / 1000.0
+        };
+        json!({ "filled": n, "share": share })
+    };
+
+    Ok(json!({
+        "total": total,
+        "by_type": labelled("type", by_type),
+        "by_status": labelled("status", by_status),
+        "by_active": by_active,
+        "top_networks": top_networks,
+        "by_region": labelled("region", by_region),
+        "placement": { "placed": placed, "not_placed": total - placed },
+        "contact_fill": {
+            "phone": fill(phone),
+            "email": fill(email),
+            "website": fill(website),
+            "postcode": fill(postcode),
+        },
+    }))
+}
+
+// ---------- /api/filters ----------
+
+/// `GET /api/filters`: the values each filter can take.
+pub async fn filter_options(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_db(&st, |conn| {
+        let networks: Vec<Value> = conn
+            .prepare(
+                "SELECT f.frn, f.name,
+                        (SELECT COUNT(*) FROM network_member m WHERE m.network_frn = f.frn)
+                 FROM firm f WHERE f.is_network = 1 ORDER BY f.name, f.frn",
+            )?
+            .query_map([], |r| {
+                Ok(json!({
+                    "frn": r.get::<_, String>(0)?,
+                    "name": r.get::<_, Option<String>>(1)?,
+                    "members": r.get::<_, i64>(2)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let distinct = |sql: &str| -> rusqlite::Result<Vec<String>> {
+            conn.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
+        };
+        Ok(Json(json!({
+            "network": networks,
+            "region": distinct("SELECT DISTINCT region FROM firm WHERE region IS NOT NULL ORDER BY 1")?,
+            "type": distinct("SELECT DISTINCT type FROM firm WHERE type IS NOT NULL ORDER BY 1")?,
+            "status": distinct(&format!(
+                "SELECT DISTINCT {} AS s FROM firm f WHERE s IS NOT NULL ORDER BY 1",
+                status_label_sql()
+            ))?,
+            "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?,
+            "active_only": { "default": true },
+            "has_location": { "values": [true, false], "default": null },
+        })))
+    })
+    .await
+}
+
+// ---------- /api/export.csv ----------
+
+pub const EXPORT_COLUMNS: [&str; 22] = [
+    "frn",
+    "name",
+    "status",
+    "type",
+    "active",
+    "network_name",
+    "network_frn",
+    "link_source",
+    "address",
+    "town",
+    "postcode",
+    "region",
+    "latitude",
+    "longitude",
+    "phone",
+    "email",
+    "website",
+    "client_facing_count",
+    "client_facing_source",
+    "employee_count_estimate_seed",
+    "source",
+    "fca_url",
+];
+
+/// `GET /api/export.csv?filters`: one row per firm passing the filters.
+pub async fn export_csv(
+    State(st): State<AppState>,
+    Query(pairs): Pairs,
+) -> Result<Response, ApiError> {
+    let ApiQuery { filters, .. } = parse(&pairs)?;
+    let body = with_db(&st, move |conn| {
+        let (cond, params) = filters.sql();
+        let sql = format!(
+            "SELECT f.frn, f.name, {status},  f.type,
+                    CASE f.is_active WHEN 1 THEN 'active' WHEN 0 THEN 'closed' ELSE 'unknown' END,
+                    CASE WHEN m.network_frn IS NOT NULL THEN n.name
+                         WHEN EXISTS (SELECT 1 FROM data_issue d WHERE d.frn = f.frn
+                                      AND d.issue = '{ISSUE_SELF_REFERENCE}') THEN '{NETWORK_UNKNOWN}'
+                         ELSE f.network_name END,
+                    m.network_frn, m.link_source,
+                    c.address_lines, c.town, f.postcode, f.region, f.latitude, f.longitude,
+                    c.phone, c.email, c.website,
+                    f.client_facing_count, f.client_facing_source,
+                    e.employee_count_estimate, f.source, f.fca_url
+             FROM firm f {links} {CONTACT_JOIN} LEFT JOIN seed_extra e ON e.frn = f.frn
+             WHERE {cond}
+             ORDER BY f.frn",
+            status = status_label_sql(),
+            links = link_join()
+        );
+        let mut out = csv::Writer::from_writer(Vec::new());
+        out.write_record(EXPORT_COLUMNS)
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(params))?;
+        while let Some(r) = rows.next()? {
+            let record = (0..EXPORT_COLUMNS.len())
+                .map(|i| r.get(i).map(csv_cell))
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            out.write_record(&record)
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+        }
+        out.into_inner()
+            .map_err(|e| ApiError::Internal(e.to_string()))
+    })
+    .await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"fca-market-map.csv\"",
+            ),
+        ],
+        body,
+    )
+        .into_response())
+}

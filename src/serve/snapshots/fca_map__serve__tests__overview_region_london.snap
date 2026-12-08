@@ -1,0 +1,67 @@
+---
+source: src/serve/tests.rs
+expression: "s.json(\"/api/overview?region=London\").await"
+---
+{
+  "by_active": {
+    "active": 2,
+    "closed": 0,
+    "unknown": 0
+  },
+  "by_region": [
+    {
+      "count": 2,
+      "region": "London"
+    }
+  ],
+  "by_status": [
+    {
+      "count": 1,
+      "status": "Appointed Representative"
+    },
+    {
+      "count": 1,
+      "status": "Authorised"
+    }
+  ],
+  "by_type": [
+    {
+      "count": 1,
+      "type": "Appointed Representative"
+    },
+    {
+      "count": 1,
+      "type": "Directly authorised"
+    }
+  ],
+  "contact_fill": {
+    "email": {
+      "filled": 0,
+      "share": 0.0
+    },
+    "phone": {
+      "filled": 1,
+      "share": 0.5
+    },
+    "postcode": {
+      "filled": 2,
+      "share": 1.0
+    },
+    "website": {
+      "filled": 1,
+      "share": 0.5
+    }
+  },
+  "placement": {
+    "not_placed": 0,
+    "placed": 2
+  },
+  "top_networks": [
+    {
+      "members": 1,
+      "name": "Testnet Partners Ltd",
+      "network_frn": "900002"
+    }
+  ],
+  "total": 2
+}

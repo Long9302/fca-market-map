@@ -1,0 +1,48 @@
+---
+source: src/serve/tests.rs
+expression: "s.json(\"/api/firms/999999\").await"
+---
+{
+  "active": true,
+  "active_state": "unknown",
+  "client_facing_count": null,
+  "client_facing_source": "none",
+  "companies_house_number": null,
+  "contacts": [],
+  "data_issues": [],
+  "fca_url": null,
+  "frn": "999999",
+  "has_location": false,
+  "is_active": null,
+  "is_directly_authorised": null,
+  "is_network": true,
+  "last_checked": null,
+  "latitude": null,
+  "location_source": null,
+  "longitude": null,
+  "members": {
+    "count": 1,
+    "list": [
+      {
+        "active_state": "active",
+        "frn": "900004",
+        "link_label": "network FRN given in the seed",
+        "link_source": "seed_frn",
+        "name": "Cobble Financial Planning",
+        "status": "Appointed Representative - Introducer",
+        "type": "Appointed Representative"
+      }
+    ]
+  },
+  "name": "Phantom Network Ltd",
+  "network": null,
+  "postcode": null,
+  "region": null,
+  "seed_estimates": null,
+  "seed_network_name": null,
+  "services": [],
+  "source": "gtm_seed_network",
+  "status": null,
+  "status_label": "Unknown (not in seed)",
+  "type": "Network"
+}

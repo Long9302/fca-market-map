@@ -1,0 +1,61 @@
+---
+source: src/serve/tests.rs
+expression: "s.json(\"/api/firms/900003\").await"
+---
+{
+  "active": true,
+  "active_state": "active",
+  "client_facing_count": null,
+  "client_facing_source": "none",
+  "companies_house_number": null,
+  "contacts": [
+    {
+      "address_lines": "3 Fixture Lane",
+      "address_type": "seed_unspecified",
+      "contact_name": null,
+      "email": null,
+      "phone": "01234 000003",
+      "postcode": "ZZ3 3CC",
+      "town": "Stubton",
+      "website": null
+    }
+  ],
+  "data_issues": [],
+  "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900003",
+  "frn": "900003",
+  "has_location": true,
+  "is_active": true,
+  "is_directly_authorised": false,
+  "is_network": false,
+  "last_checked": null,
+  "latitude": 53.48,
+  "location_source": "test",
+  "longitude": -2.24,
+  "members": null,
+  "name": "Bramble Advice Ltd",
+  "network": {
+    "confirmed": true,
+    "frn": "900002",
+    "label": "network FRN given in the seed",
+    "link_source": "seed_frn",
+    "name": "Testnet Partners Ltd"
+  },
+  "postcode": "ZZ3 3CC",
+  "region": "North West",
+  "seed_estimates": {
+    "employee_count_estimate": 3,
+    "linkedin": null,
+    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "seed_latitude": 53.0,
+    "seed_longitude": -2.0,
+    "year_founded": null
+  },
+  "seed_network_name": "Testnet Partners Ltd",
+  "services": [
+    "Pensions"
+  ],
+  "source": "gtm_seed",
+  "status": "Appointed Representative",
+  "status_label": "Appointed Representative",
+  "type": "Appointed Representative"
+}

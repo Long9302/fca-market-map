@@ -3,6 +3,7 @@
 //! The database is written to `<out>.tmp` and renamed over `<out>` only once
 //! it is complete, so `serve` never opens a half-built file.
 
+pub mod geocode;
 mod schema;
 pub mod seed;
 
@@ -57,6 +58,17 @@ pub struct Summary {
     pub unlinked_by_network: Vec<(String, i64)>,
     /// (frn, firm name) of firms that name themselves as their network.
     pub self_referencing: Vec<(String, Option<String>)>,
+    /// Seed postcode fields holding several postcodes (the first valid one is used).
+    pub multi_postcode: usize,
+    /// Seed postcode fields that failed the format check (stored as NULL).
+    pub invalid_postcode: usize,
+    /// Directly authorised firms with a network (status_network_conflict),
+    /// by status.
+    pub status_network_conflict: Vec<(String, i64)>,
+    /// Set once geocoding has run.
+    pub geo: Option<geocode::GeoSummary>,
+    /// Firms in the search index, once built.
+    pub search_indexed: Option<usize>,
 }
 
 impl fmt::Display for Summary {
@@ -83,6 +95,16 @@ impl fmt::Display for Summary {
             self.networks_found, self.network_stubs
         )?;
         writeln!(f, "Firms with no postcode: {}", self.no_postcode)?;
+        writeln!(
+            f,
+            "Postcode fields with several postcodes (first valid one used): {}",
+            self.multi_postcode
+        )?;
+        writeln!(
+            f,
+            "Postcode fields failing the format check (stored as NULL): {}",
+            self.invalid_postcode
+        )?;
         writeln!(f, "Network links by source:")?;
         for (source, n) in &self.links_by_source {
             writeln!(f, "  {n:>7}  {source}")?;
@@ -103,6 +125,20 @@ impl fmt::Display for Summary {
         for (frn, name) in &self.self_referencing {
             write!(f, "\n  {frn}  {}", name.as_deref().unwrap_or("(no name)"))?;
         }
+        let conflicts: i64 = self.status_network_conflict.iter().map(|(_, n)| n).sum();
+        write!(
+            f,
+            "\nDirectly authorised firms with a network (status_network_conflict): {conflicts}"
+        )?;
+        for (status, n) in &self.status_network_conflict {
+            write!(f, "\n  {n:>7}  {status}")?;
+        }
+        if let Some(geo) = &self.geo {
+            write!(f, "\n{geo}")?;
+        }
+        if let Some(n) = self.search_indexed {
+            write!(f, "\nSearch index: {n} firms")?;
+        }
         Ok(())
     }
 }
@@ -111,6 +147,11 @@ pub const LINK_SEED_FRN: &str = "seed_frn";
 pub const LINK_NAME_INFERRED: &str = "seed_name_inferred";
 pub const ISSUE_SELF_REFERENCE: &str = "network_self_reference";
 pub const ISSUE_NAME_UNLINKED: &str = "network_name_unlinked";
+pub const ISSUE_MULTIPLE_POSTCODES: &str = "multiple_postcodes";
+pub const ISSUE_INVALID_POSTCODE: &str = "invalid_postcode";
+/// A firm typed Directly authorised (closed ones included) that has a network
+/// link or names a network in the seed: its status and network disagree.
+pub const ISSUE_STATUS_NETWORK_CONFLICT: &str = "status_network_conflict";
 
 /// How a seed firm's `network` field was resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -213,8 +254,19 @@ fn stub_display_names(
         .collect()
 }
 
-/// Read the seed at `seed_path` and atomically write the database to `out`.
-pub fn run(seed_path: &Path, out: &Path) -> Result<Summary> {
+pub struct BuildOptions {
+    pub seed: PathBuf,
+    pub out: PathBuf,
+    /// Postcode cache database (data/raw.sqlite).
+    pub raw: PathBuf,
+    /// Use only the postcode cache; no network.
+    pub offline: bool,
+    pub postcodes_base_url: String,
+}
+
+/// Read the seed, load and geocode it, and atomically write the database.
+pub async fn run(opts: &BuildOptions) -> Result<Summary> {
+    let (seed_path, out) = (opts.seed.as_path(), opts.out.as_path());
     let text = fs::read_to_string(seed_path)
         .map_err(|e| format!("reading {}: {e}", seed_path.display()))?;
     let firms: Vec<SeedFirm> =
@@ -229,9 +281,7 @@ pub fn run(seed_path: &Path, out: &Path) -> Result<Summary> {
         fs::remove_file(&tmp)?;
     }
 
-    let result = Connection::open(&tmp)
-        .map_err(Into::into)
-        .and_then(|mut conn| load(&mut conn, firms));
+    let result = build_into(&tmp, firms, opts).await;
     match result {
         Ok(summary) => {
             fs::rename(&tmp, out)?;
@@ -242,6 +292,20 @@ pub fn run(seed_path: &Path, out: &Path) -> Result<Summary> {
             Err(e)
         }
     }
+}
+
+async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Result<Summary> {
+    let mut conn = Connection::open(tmp)?;
+    let mut summary = load(&mut conn, firms)?;
+    let geocoder = if opts.offline {
+        None
+    } else {
+        Some(geocode::Geocoder::new(&opts.postcodes_base_url)?)
+    };
+    summary.geo = Some(geocode::geocode(&conn, &opts.raw, geocoder.as_ref()).await?);
+    summary.search_indexed = Some(crate::search::build_index(&conn)?);
+    conn.close().map_err(|(_, e)| e)?;
+    Ok(summary)
 }
 
 fn tmp_path(out: &Path) -> PathBuf {
@@ -258,7 +322,12 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
     // Keep the first row for each FRN.
     let mut seen = HashSet::new();
     let mut rows = Vec::with_capacity(firms.len());
-    for firm in firms {
+    // frn -> original postcode field, where it held several postcodes.
+    let mut multi_postcode: Vec<(String, String)> = Vec::new();
+    // frn -> original postcode field, where it failed the format check. The
+    // firm gets NULL; firm_contact keeps the original.
+    let mut invalid_postcode: HashMap<String, String> = HashMap::new();
+    for mut firm in firms {
         let Some(frn) = firm.regulatory_number.clone() else {
             summary.skipped_no_frn += 1;
             continue;
@@ -267,8 +336,25 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
             summary.duplicate_frns += 1;
             continue;
         }
+        if let Some(raw) = firm.postcode.take() {
+            let picked = geocode::pick_postcode(&raw);
+            match picked.postcode {
+                Some(pc) if geocode::is_plausible_postcode(&pc) => {
+                    if picked.several {
+                        multi_postcode.push((frn.clone(), raw));
+                    }
+                    firm.postcode = Some(pc);
+                }
+                Some(_) => {
+                    invalid_postcode.insert(frn.clone(), raw);
+                }
+                None => {}
+            }
+        }
         rows.push((frn, firm));
     }
+    summary.multi_postcode = multi_postcode.len();
+    summary.invalid_postcode = invalid_postcode.len();
 
     // Resolve each firm's network, then collect every linked network FRN with
     // the first name seen for it.
@@ -322,6 +408,13 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         let mut ins_issue =
             tx.prepare("INSERT INTO data_issue (frn, issue, detail) VALUES (?1, ?2, ?3)")?;
 
+        for (frn, original) in &multi_postcode {
+            ins_issue.execute(params![frn, ISSUE_MULTIPLE_POSTCODES, original])?;
+        }
+        for (frn, original) in &invalid_postcode {
+            ins_issue.execute(params![frn, ISSUE_INVALID_POSTCODE, original])?;
+        }
+
         for (frn, f) in &rows {
             let is_network = networks.contains_key(frn);
             let status = f.regulatory_status.as_deref();
@@ -339,8 +432,14 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
                 SOURCE_SEED,
                 f.network.as_ref().and_then(|n| n.name.as_deref()),
             ])?;
+            let contact_postcode = invalid_postcode.get(frn).or(f.postcode.as_ref());
             ins_contact.execute(params![
-                frn, f.address, f.city, f.postcode, f.phone, f.website
+                frn,
+                f.address,
+                f.city,
+                contact_postcode,
+                f.phone,
+                f.website
             ])?;
             for service in &f.services {
                 ins_service.execute(params![frn, service])?;
@@ -355,8 +454,9 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
             ])?;
         }
 
-        // Networks that aren't firms in the seed get a stub row. Status is
-        // unknown, so is_active is 0 and is_directly_authorised is NULL.
+        // Networks that aren't firms in the seed get a stub row. Their status
+        // is unknown (not "inactive"), so is_active and is_directly_authorised
+        // are NULL. Readers treat a NULL is_active as active.
         for (net_frn, display_name) in &stubs {
             ins_firm.execute(params![
                 net_frn,
@@ -365,7 +465,7 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
                 TYPE_NETWORK,
                 true,
                 None::<bool>,
-                false,
+                None::<bool>,
                 None::<String>,
                 None::<String>,
                 SOURCE_SEED_NETWORK,
@@ -398,6 +498,28 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
     }
     tx.commit()?;
 
+    // Directly authorised but with a network: the status says one thing, the
+    // network link or seed network name another. Network name: the seed's,
+    // else the linked network's.
+    conn.execute(
+        &format!(
+            "INSERT INTO data_issue (frn, issue, detail)
+             SELECT f.frn, ?1,
+                    'status: ' || COALESCE(f.status, '(none)') || '; network: ' ||
+                    COALESCE(f.network_name, (
+                        SELECT COALESCE(n.name, m.network_frn) FROM network_member m
+                        LEFT JOIN firm n ON n.frn = m.network_frn
+                        WHERE m.member_frn = f.frn
+                        ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn LIMIT 1))
+             FROM firm f
+             WHERE f.type = ?2
+               AND (f.network_name IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM network_member m WHERE m.member_frn = f.frn))
+             ORDER BY f.frn"
+        ),
+        params![ISSUE_STATUS_NETWORK_CONFLICT, TYPE_DA],
+    )?;
+
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
     let group = |sql: &str| -> rusqlite::Result<Vec<(String, i64)>> {
         conn.prepare(sql)?
@@ -414,13 +536,42 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
     )?;
     summary.networks_found = count("SELECT COUNT(*) FROM firm WHERE is_network = 1")?;
     summary.network_stubs = count("SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed_network'")?;
-    summary.no_postcode =
-        count("SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed' AND postcode IS NULL")?;
+    summary.no_postcode = count(
+        "SELECT COUNT(*) FROM firm f WHERE source = 'gtm_seed' AND postcode IS NULL
+           AND NOT EXISTS (SELECT 1 FROM data_issue d
+                           WHERE d.frn = f.frn AND d.issue = 'invalid_postcode')",
+    )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO build_stat (key, value) VALUES
+             ('postcode_fields_multiple', ?1), ('postcode_fields_invalid', ?2)",
+        params![
+            summary.multi_postcode as i64,
+            summary.invalid_postcode as i64
+        ],
+    )?;
     summary.links_by_source =
         group("SELECT link_source, COUNT(*) FROM network_member GROUP BY 1 ORDER BY 2 DESC, 1")?;
     summary.unlinked_by_network = group(
         "SELECT detail, COUNT(*) FROM data_issue WHERE issue = 'network_name_unlinked'
          GROUP BY 1 ORDER BY 2 DESC, 1",
+    )?;
+    summary.status_network_conflict = conn
+        .prepare(
+            "SELECT COALESCE(f.status, '(none)'), COUNT(*) FROM data_issue d
+             JOIN firm f ON f.frn = d.frn WHERE d.issue = ?1
+             GROUP BY 1 ORDER BY 2 DESC, 1",
+        )?
+        .query_map([ISSUE_STATUS_NETWORK_CONFLICT], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    conn.execute(
+        "INSERT OR REPLACE INTO build_stat (key, value) VALUES ('status_network_conflict', ?1)",
+        [summary
+            .status_network_conflict
+            .iter()
+            .map(|(_, n)| n)
+            .sum::<i64>()],
     )?;
     summary.self_referencing = conn
         .prepare(

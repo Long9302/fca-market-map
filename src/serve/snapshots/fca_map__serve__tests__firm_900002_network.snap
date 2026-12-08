@@ -1,0 +1,77 @@
+---
+source: src/serve/tests.rs
+expression: "s.json(\"/api/firms/900002\").await"
+---
+{
+  "active": true,
+  "active_state": "active",
+  "client_facing_count": null,
+  "client_facing_source": "none",
+  "companies_house_number": null,
+  "contacts": [
+    {
+      "address_lines": "2 Sample Road",
+      "address_type": "seed_unspecified",
+      "contact_name": null,
+      "email": null,
+      "phone": null,
+      "postcode": "ZZ2 2BB",
+      "town": "Mocksford",
+      "website": "https://testnet.example"
+    }
+  ],
+  "data_issues": [],
+  "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900002",
+  "frn": "900002",
+  "has_location": true,
+  "is_active": true,
+  "is_directly_authorised": true,
+  "is_network": true,
+  "last_checked": null,
+  "latitude": 52.48,
+  "location_source": "test",
+  "longitude": -1.9,
+  "members": {
+    "count": 2,
+    "list": [
+      {
+        "active_state": "active",
+        "frn": "900003",
+        "link_label": "network FRN given in the seed",
+        "link_source": "seed_frn",
+        "name": "Bramble Advice Ltd",
+        "status": "Appointed Representative",
+        "type": "Appointed Representative"
+      },
+      {
+        "active_state": "active",
+        "frn": "900006",
+        "link_label": "inferred from name, unconfirmed",
+        "link_source": "seed_name_inferred",
+        "name": "Elm Street Advisers",
+        "status": "Appointed Representative",
+        "type": "Appointed Representative"
+      }
+    ]
+  },
+  "name": "Testnet Partners Ltd",
+  "network": null,
+  "postcode": "ZZ2 2BB",
+  "region": "West Midlands",
+  "seed_estimates": {
+    "employee_count_estimate": "11-50",
+    "linkedin": null,
+    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "seed_latitude": 52.1,
+    "seed_longitude": -1.5,
+    "year_founded": 1998
+  },
+  "seed_network_name": null,
+  "services": [
+    "Mortgages"
+  ],
+  "source": "gtm_seed",
+  "status": "Authorised",
+  "status_label": "Authorised",
+  "type": "Network"
+}

@@ -1,1 +1,339 @@
 //! FCA Register API client.
+//!
+//! Sends `x-auth-email` / `x-auth-key` on every request, keeps to a steady
+//! request rate plus a hard cap per time window, and retries 429 (honouring
+//! `Retry-After`) and 5xx responses. The key is held only in memory, sent as a
+//! sensitive header, and never logged or stored.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::num::NonZeroU32;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use backon::{ExponentialBuilder, Retryable};
+use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
+use reqwest::Url;
+use reqwest::header::{HeaderMap, HeaderValue};
+
+pub const FCA_BASE_URL: &str = "https://register.fca.org.uk/services/V0.1/";
+pub const ENV_EMAIL: &str = "FCA_AUTH_EMAIL";
+pub const ENV_KEY: &str = "FCA_AUTH_KEY";
+
+/// FCA API credentials. `Debug` never shows the key.
+#[derive(Clone)]
+pub struct Auth {
+    pub email: String,
+    key: String,
+}
+
+impl fmt::Debug for Auth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Auth")
+            .field("email", &self.email)
+            .field("key", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Auth {
+    pub fn new(email: impl Into<String>, key: impl Into<String>) -> Self {
+        Self {
+            email: email.into(),
+            key: key.into(),
+        }
+    }
+
+    /// Read FCA_AUTH_EMAIL and FCA_AUTH_KEY from the environment (main loads
+    /// .env first).
+    pub fn from_env() -> Result<Self, String> {
+        Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// As [`Auth::from_env`], with the variable lookup passed in (for tests).
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let get = |name: &str| {
+            lookup(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let missing: Vec<&str> = [ENV_EMAIL, ENV_KEY]
+            .into_iter()
+            .filter(|name| get(name).is_none())
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "Missing FCA API credentials: {} not set. Add them to .env \
+                 (see .env.example) or the environment. `fca-map collect --plan` \
+                 works without them.",
+                missing.join(" and ")
+            ));
+        }
+        Ok(Self::new(get(ENV_EMAIL).unwrap(), get(ENV_KEY).unwrap()))
+    }
+}
+
+/// Request rate: a steady `per_second`, and at most `window_max` requests in
+/// any `window`.
+#[derive(Debug, Clone, Copy)]
+pub struct RateLimits {
+    pub per_second: u32,
+    pub window_max: usize,
+    pub window: Duration,
+}
+
+impl Default for RateLimits {
+    fn default() -> Self {
+        Self {
+            per_second: 4,
+            window_max: 50,
+            window: Duration::from_secs(10),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FcaConfig {
+    pub base_url: String,
+    pub limits: RateLimits,
+    /// First backoff delay for 5xx (and 429 without Retry-After); it doubles.
+    pub retry_min_delay: Duration,
+    /// Longest Retry-After we'll honour.
+    pub max_retry_after: Duration,
+}
+
+impl Default for FcaConfig {
+    fn default() -> Self {
+        Self {
+            base_url: FCA_BASE_URL.to_string(),
+            limits: RateLimits::default(),
+            retry_min_delay: Duration::from_millis(500),
+            max_retry_after: Duration::from_secs(300),
+        }
+    }
+}
+
+/// Longest backoff between retries (jitter can add up to the same again).
+pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// Retries on 5xx (and on timeouts / connection failures) before giving up.
+pub const MAX_SERVER_ERROR_RETRIES: usize = 5;
+/// Retries on 429 before giving up (each waits Retry-After or backoff).
+pub const MAX_RATE_LIMIT_RETRIES: usize = 10;
+
+#[derive(Debug)]
+pub enum FcaError {
+    Http(reqwest::Error),
+    /// 429 after all retries; not a final answer, so not stored.
+    RateLimited {
+        retry_after: Option<Duration>,
+    },
+    /// 5xx after all retries; not a final answer, so not stored.
+    Server(u16),
+}
+
+impl fmt::Display for FcaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            // reqwest errors carry the URL but never request headers.
+            FcaError::Http(e) => write!(f, "request failed: {e}"),
+            FcaError::RateLimited { .. } => {
+                write!(f, "still rate limited (HTTP 429) after retries")
+            }
+            FcaError::Server(code) => write!(f, "server error (HTTP {code}) after retries"),
+        }
+    }
+}
+
+impl std::error::Error for FcaError {}
+
+/// A final reply: any status other than 429 and 5xx, body as returned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FcaReply {
+    pub url: String,
+    pub status: u16,
+    pub body: String,
+}
+
+/// Sliding-window cap: at most `max` acquisitions in any `window`.
+struct WindowLimiter {
+    max: usize,
+    window: Duration,
+    recent: Mutex<VecDeque<Instant>>,
+}
+
+impl WindowLimiter {
+    async fn acquire(&self) {
+        loop {
+            let wait = {
+                let mut recent = self.recent.lock().unwrap();
+                let now = Instant::now();
+                while recent
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) >= self.window)
+                {
+                    recent.pop_front();
+                }
+                if recent.len() < self.max {
+                    recent.push_back(now);
+                    return;
+                }
+                self.window - now.duration_since(*recent.front().unwrap())
+            };
+            tokio::time::sleep(wait).await;
+        }
+    }
+}
+
+pub struct FcaClient {
+    http: reqwest::Client,
+    base: Url,
+    headers: HeaderMap,
+    steady: DefaultDirectRateLimiter,
+    window: WindowLimiter,
+    retry_min_delay: Duration,
+    max_retry_after: Duration,
+    requests: AtomicUsize,
+}
+
+impl FcaClient {
+    pub fn new(config: &FcaConfig, auth: &Auth) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-auth-email", HeaderValue::from_str(&auth.email)?);
+        let mut key = HeaderValue::from_str(&auth.key)?;
+        key.set_sensitive(true);
+        headers.insert("x-auth-key", key);
+        headers.insert("accept", HeaderValue::from_static("application/json"));
+
+        let per_second =
+            NonZeroU32::new(config.limits.per_second).ok_or("per_second must be > 0")?;
+        // Burst of 1: requests are spaced evenly rather than sent in bursts.
+        let quota = Quota::with_period(Duration::from_secs(1) / per_second.get())
+            .ok_or("bad rate")?
+            .allow_burst(NonZeroU32::MIN);
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .user_agent("fca-map")
+                .timeout(Duration::from_secs(60))
+                .build()?,
+            base: base_url(&config.base_url)?,
+            headers,
+            steady: RateLimiter::direct(quota),
+            window: WindowLimiter {
+                max: config.limits.window_max,
+                window: config.limits.window,
+                recent: Mutex::new(VecDeque::new()),
+            },
+            retry_min_delay: config.retry_min_delay,
+            max_retry_after: config.max_retry_after,
+            requests: AtomicUsize::new(0),
+        })
+    }
+
+    /// HTTP requests sent so far, retries included.
+    pub fn requests_made(&self) -> usize {
+        self.requests.load(Ordering::Relaxed)
+    }
+
+    pub fn url(&self, path: &str) -> Result<Url, String> {
+        join(&self.base, path)
+    }
+
+    /// GET `path` (relative to the base URL, e.g. "Firm/123/Address").
+    /// Returns the final reply, or an error if 429/5xx/network failures
+    /// outlast the retries.
+    pub async fn get(&self, path: &str) -> Result<FcaReply, FcaError> {
+        let url = join(&self.base, path).expect("path joins onto base URL");
+        let server_errors = AtomicUsize::new(0);
+        let rate_limits = AtomicUsize::new(0);
+        let network_errors = AtomicUsize::new(0);
+        let this = self;
+        let url_ref = &url;
+        (move || async move {
+            this.steady.until_ready().await;
+            this.window.acquire().await;
+            this.requests.fetch_add(1, Ordering::Relaxed);
+            let resp = this
+                .http
+                .get(url_ref.clone())
+                .headers(this.headers.clone())
+                .send()
+                .await
+                .map_err(FcaError::Http)?;
+            let status = resp.status().as_u16();
+            if status == 429 {
+                let retry_after = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    // TODO: Retry-After can also be an HTTP date; seconds only for now.
+                    .map(Duration::from_secs);
+                return Err(FcaError::RateLimited { retry_after });
+            }
+            if status >= 500 {
+                return Err(FcaError::Server(status));
+            }
+            let body = resp.text().await.map_err(FcaError::Http)?;
+            Ok(FcaReply {
+                url: url_ref.to_string(),
+                status,
+                body,
+            })
+        })
+        .retry(
+            ExponentialBuilder::default()
+                .with_min_delay(self.retry_min_delay)
+                .with_max_delay(MAX_BACKOFF)
+                .with_max_times(2 * MAX_SERVER_ERROR_RETRIES + MAX_RATE_LIMIT_RETRIES)
+                .with_jitter(),
+        )
+        .when(|e| match e {
+            FcaError::Server(_) => {
+                server_errors.fetch_add(1, Ordering::Relaxed) < MAX_SERVER_ERROR_RETRIES
+            }
+            FcaError::RateLimited { .. } => {
+                rate_limits.fetch_add(1, Ordering::Relaxed) < MAX_RATE_LIMIT_RETRIES
+            }
+            FcaError::Http(e) => {
+                (e.is_timeout() || e.is_connect())
+                    && network_errors.fetch_add(1, Ordering::Relaxed) < MAX_SERVER_ERROR_RETRIES
+            }
+        })
+        .adjust(|e, backoff| match (e, backoff) {
+            (_, None) => None,
+            (
+                FcaError::RateLimited {
+                    retry_after: Some(wait),
+                },
+                _,
+            ) => Some((*wait).min(self.max_retry_after)),
+            (_, Some(d)) => Some(d),
+        })
+        .notify(|e, wait| {
+            tracing::warn!(
+                "{} for {}; retrying in {:.1}s",
+                e,
+                url.path(),
+                wait.as_secs_f64()
+            );
+        })
+        .await
+    }
+}
+
+/// Parse a base URL, making sure it ends in '/' so paths join under it.
+pub fn base_url(s: &str) -> Result<Url, String> {
+    let s = if s.ends_with('/') {
+        s.to_string()
+    } else {
+        format!("{s}/")
+    };
+    Url::parse(&s).map_err(|e| format!("bad FCA base URL {s:?}: {e}"))
+}
+
+/// The full URL for `path` under `base`: the key used in raw_response.
+pub fn join(base: &Url, path: &str) -> Result<Url, String> {
+    base.join(path)
+        .map_err(|e| format!("bad FCA path {path:?}: {e}"))
+}

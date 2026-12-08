@@ -1,0 +1,106 @@
+---
+source: src/serve/tests.rs
+expression: "s.json(\"/api/overview\").await"
+---
+{
+  "by_active": {
+    "active": 10,
+    "closed": 0,
+    "unknown": 3
+  },
+  "by_region": [
+    {
+      "count": 8,
+      "region": null
+    },
+    {
+      "count": 2,
+      "region": "London"
+    },
+    {
+      "count": 2,
+      "region": "North West"
+    },
+    {
+      "count": 1,
+      "region": "West Midlands"
+    }
+  ],
+  "by_status": [
+    {
+      "count": 7,
+      "status": "Appointed Representative"
+    },
+    {
+      "count": 3,
+      "status": "Unknown (not in seed)"
+    },
+    {
+      "count": 2,
+      "status": "Authorised"
+    },
+    {
+      "count": 1,
+      "status": "Appointed Representative - Introducer"
+    }
+  ],
+  "by_type": [
+    {
+      "count": 8,
+      "type": "Appointed Representative"
+    },
+    {
+      "count": 4,
+      "type": "Network"
+    },
+    {
+      "count": 1,
+      "type": "Directly authorised"
+    }
+  ],
+  "contact_fill": {
+    "email": {
+      "filled": 0,
+      "share": 0.0
+    },
+    "phone": {
+      "filled": 3,
+      "share": 0.231
+    },
+    "postcode": {
+      "filled": 9,
+      "share": 0.692
+    },
+    "website": {
+      "filled": 3,
+      "share": 0.231
+    }
+  },
+  "placement": {
+    "not_placed": 8,
+    "placed": 5
+  },
+  "top_networks": [
+    {
+      "members": 2,
+      "name": "Testnet Partners Ltd",
+      "network_frn": "900002"
+    },
+    {
+      "members": 1,
+      "name": "Dupenet (999001)",
+      "network_frn": "999001"
+    },
+    {
+      "members": 1,
+      "name": "Dupenet (999002)",
+      "network_frn": "999002"
+    },
+    {
+      "members": 1,
+      "name": "Phantom Network Ltd",
+      "network_frn": "999999"
+    }
+  ],
+  "total": 13
+}

@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# Verify the whole back end against the real data: `make check`.
+#
+# Prints PASS/FAIL per check and a total; exits 1 if anything failed.
+# Rebuilds data/market.sqlite (the previous one is kept as
+# data/market.sqlite.prev). Keeps data/raw.sqlite (postcode cache).
+# Network: only postcodes.io (the cached rebuild should make 0 requests).
+# Never prints whole data files; only counts and a few search results.
+
+set -u
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+
+# ===================== Expected values =====================
+# Update these when the data changes (e.g. when FCA data arrives).
+SEED=data/gtm-firms-firm-only.json
+DB=data/market.sqlite
+RAW=data/raw.sqlite
+
+# Loader
+EXP_SEED_FIRMS=4171
+EXP_ALL_FIRMS=4277
+# status|count for seed firms ("" = NULL)
+EXP_STATUSES="Authorised|2422
+Appointed Representative|1583
+No longer registered as an Appointed Representative|77
+No longer authorised|57
+Authorised - applied to cancel|27
+|5"
+EXP_TYPES="Appointed Representative|1660
+Directly authorised|2462
+Network|155"
+EXP_INACTIVE_SEED=139
+EXP_STUBS=106
+EXP_LINK_SEED_FRN=1580
+EXP_LINK_NAME_INFERRED=50
+EXP_MEMBERS="195351=865 440703=106 461598=103 408285=69 465124=64 197107=58"
+EXP_CLIENT_FACING_FILLED=0
+
+# Postcodes / geocoding
+EXP_PLACED=4039
+EXP_UNPLACED=238
+MAX_FIRMS_PER_SHARED_COORD=10
+EXP_ISSUES="invalid_postcode|8
+multiple_postcodes|376
+network_name_unlinked|11
+network_self_reference|4
+postcodes_far_apart|87
+seed_location_over_1km|1716
+status_network_conflict|9"
+# seed vs postcodes.io distance bands: 0-1, 1-5, 5-20, 20-100, >100 km
+EXP_BANDS="2323 1090 354 179 93"
+# Multiple-postcode spot checks: FRNs with / without postcodes_far_apart,
+# and a firm placed at its second listed postcode (first not found).
+FAR_APART_FRNS="571082"
+NOT_FAR_APART_FRNS="554295 795169 831039"
+REPICKED_FRN=987338
+REPICKED_POSTCODE="NG31 6TA"
+
+# Search: query -> FRN expected first
+SEARCH_FRN=467720
+SEARCH_FRN_QUERIES=("467720" "1 fs ltd" "1fs" "ch40gx" "CH4 0GX")
+SEARCH_TOWN_QUERY="chester"
+SEARCH_TOWN="Chester"
+SEARCH_NONE="zzzzqqq"
+SEARCH_AMP_NAME="A & K Financial Management"
+SEARCH_AMP_FRN=694946
+
+# Collector
+COLLECT_MIN_PLANNED=40
+
+# Serve (counts: search / overview / export, then map)
+SERVE_PORT=3917
+EXP_DEFAULT="4138 4138 4138 3904"
+EXP_ALL="4277 4277 4277 4039"
+NETWORK_FRN=195351
+EXP_NETWORK="836 836 836 832"
+EXP_NETWORK_MEMBERS=865
+SELF_REF_FRN=652592
+SELF_REF_LABEL="Network unknown (data issue)"
+MAX_REQUEST_SECONDS=1
+# ===========================================================
+
+BIN=target/debug/fca-map
+PASSES=0
+FAILS=0
+TMP=$(mktemp -d)
+SERVER_PID=""
+
+cleanup() {
+    if [ -n "$SERVER_PID" ]; then
+        kill "$SERVER_PID" 2>/dev/null
+        wait "$SERVER_PID" 2>/dev/null
+    fi
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+pass() { PASSES=$((PASSES + 1)); printf 'PASS  %s\n' "$1"; }
+fail() { FAILS=$((FAILS + 1)); printf 'FAIL  %s\n' "$1"; }
+section() { printf '\n== %s\n' "$1"; }
+
+# check "description" expected actual
+check() {
+    if [ "$2" == "$3" ]; then
+        pass "$1 = $(echo "$3" | tr '\n' ' ' | sed 's/ $//')"
+    else
+        fail "$1: expected [$(echo "$2" | tr '\n' ' ' | sed 's/ $//')] got [$(echo "$3" | tr '\n' ' ' | sed 's/ $//')]"
+    fi
+}
+
+# ok "description" command...: PASS if the command succeeds
+ok() {
+    local desc=$1
+    shift
+    if "$@" >"$TMP/out" 2>&1; then
+        pass "$desc"
+    else
+        fail "$desc"
+        tail -20 "$TMP/out" | sed 's/^/      /'
+    fi
+}
+
+q() { sqlite3 "$DB" "$1"; }
+
+# ---------- 1. fmt, clippy, tests ----------
+section "1. fmt, clippy, tests"
+ok "cargo fmt --check" cargo fmt --check
+ok "cargo clippy --all-targets -- -D warnings" cargo clippy --all-targets -- -D warnings
+if cargo test >"$TMP/test.out" 2>&1; then
+    pass "cargo test ($(grep -E '^test result' "$TMP/test.out" | sed -E 's/.*ok\. ([0-9]+) passed.*/\1 passed/'))"
+else
+    fail "cargo test"
+    grep -E '^test .*FAILED|^test result' "$TMP/test.out" | sed 's/^/      /'
+fi
+cargo build -q 2>/dev/null || { fail "cargo build"; }
+
+# ---------- 2. fresh build ----------
+section "2. Fresh build (offline, from the postcode cache)"
+if [ -f "$DB" ]; then
+    mv "$DB" "$DB.prev"
+fi
+if "$BIN" build --seed "$SEED" --out "$DB" --raw "$RAW" --offline >"$TMP/build1.out" 2>&1; then
+    pass "fca-map build --offline"
+else
+    fail "fca-map build --offline"
+    tail -20 "$TMP/build1.out" | sed 's/^/      /'
+    if [ -f "$DB.prev" ] && [ ! -f "$DB" ]; then mv "$DB.prev" "$DB"; fi
+    echo "Cannot continue without a database."
+    printf '\nTOTAL: %d passed, %d failed\n' "$PASSES" "$FAILS"
+    exit 1
+fi
+check "fresh $DB exists" "yes" "$([ -f "$DB" ] && echo yes || echo no)"
+check "no .tmp file left" "0" "$(ls data/*.tmp 2>/dev/null | wc -l | tr -d ' ')"
+check "offline build: postcodes not in cache" "0" \
+    "$(sed -nE 's/.*Geocoding \(offline.*, ([0-9]+) not in cache;.*/\1/p' "$TMP/build1.out")"
+
+# ---------- 3. values ----------
+section "3a. Loader"
+check "seed firms" "$EXP_SEED_FIRMS" "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed'")"
+check "seed statuses" "$EXP_STATUSES" \
+    "$(q "SELECT COALESCE(status, ''), COUNT(*) FROM firm WHERE source = 'gtm_seed' GROUP BY 1 ORDER BY 2 DESC, 1")"
+check "types (all firms)" "$EXP_TYPES" "$(q "SELECT type, COUNT(*) FROM firm GROUP BY 1 ORDER BY 1")"
+check "inactive seed firms" "$EXP_INACTIVE_SEED" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed' AND is_active = 0")"
+check "network stubs" "$EXP_STUBS" "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed_network'")"
+check "stubs with is_active NULL" "$EXP_STUBS" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed_network' AND is_active IS NULL")"
+check "links seed_frn" "$EXP_LINK_SEED_FRN" \
+    "$(q "SELECT COUNT(*) FROM network_member WHERE link_source = 'seed_frn'")"
+check "links seed_name_inferred" "$EXP_LINK_NAME_INFERRED" \
+    "$(q "SELECT COUNT(*) FROM network_member WHERE link_source = 'seed_name_inferred'")"
+for pair in $EXP_MEMBERS; do
+    frn=${pair%=*}
+    check "members of $frn" "${pair#*=}" "$(q "SELECT COUNT(*) FROM network_member WHERE network_frn = '$frn'")"
+done
+check "client_facing_count filled" "$EXP_CLIENT_FACING_FILLED" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE client_facing_count IS NOT NULL")"
+# Blank strings in every text column of every table.
+blank_sql=$(q "SELECT group_concat('SELECT COUNT(*) AS c FROM \"' || m.name || '\" WHERE TRIM(\"' || p.name || '\") = ''''', ' UNION ALL ')
+               FROM sqlite_master m JOIN pragma_table_info(m.name) p
+               WHERE m.type = 'table' AND m.name NOT LIKE 'firm_search%' AND m.name NOT LIKE 'sqlite_%'")
+check "blank strings (all tables)" "0" "$(q "SELECT SUM(c) FROM ($blank_sql)")"
+check "FRNs stored as text" "$EXP_ALL_FIRMS" "$(q "SELECT COUNT(*) FROM firm WHERE typeof(frn) = 'text'")"
+check "all firms" "$EXP_ALL_FIRMS" "$(q "SELECT COUNT(*) FROM firm")"
+
+section "3b. Postcodes"
+check "has_location = 1" "$EXP_PLACED" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1")"
+check "has_location = 0" "$EXP_UNPLACED" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 0")"
+check "placed with no region" "0" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region IS NULL")"
+check "coordinates shared by >$MAX_FIRMS_PER_SHARED_COORD firms with different postcodes" "0" \
+    "$(q "SELECT COUNT(*) FROM (SELECT 1 FROM firm WHERE has_location = 1 GROUP BY latitude, longitude
+          HAVING COUNT(*) > $MAX_FIRMS_PER_SHARED_COORD AND COUNT(DISTINCT postcode) > 1)")"
+check "stored postcodes not in 'OUTWARD INWARD' form" "0" \
+    "$(q "SELECT postcode FROM firm WHERE postcode IS NOT NULL" \
+        | grep -Evc '^[A-Z]{1,2}[0-9][A-Z0-9]? [0-9][A-Z]{2}$')"
+
+section "3c. Data issues"
+check "data issues" "$EXP_ISSUES" "$(q "SELECT issue, COUNT(*) FROM data_issue GROUP BY 1 ORDER BY 1")"
+bands=$(q "SELECT value FROM build_stat WHERE key IN ('seed_dist_0_1km', 'seed_dist_1_5km',
+           'seed_dist_5_20km', 'seed_dist_20_100km', 'seed_dist_over_100km')
+           ORDER BY CASE key WHEN 'seed_dist_0_1km' THEN 1 WHEN 'seed_dist_1_5km' THEN 2
+           WHEN 'seed_dist_5_20km' THEN 3 WHEN 'seed_dist_20_100km' THEN 4 ELSE 5 END" | tr '\n' ' ' | sed 's/ $//')
+check "distance bands 0-1/1-5/5-20/20-100/>100 km" "$EXP_BANDS" "$bands"
+total=0
+for n in $bands; do total=$((total + n)); done
+check "distance bands total" "$EXP_PLACED" "$total"
+far_apart() { q "SELECT COUNT(*) FROM data_issue WHERE frn = '$1' AND issue = 'postcodes_far_apart'"; }
+for frn in $FAR_APART_FRNS; do
+    check "$frn has postcodes_far_apart" "1" "$(far_apart "$frn")"
+done
+for frn in $NOT_FAR_APART_FRNS; do
+    check "$frn has no postcodes_far_apart" "0" "$(far_apart "$frn")"
+done
+check "$REPICKED_FRN placed at (has_location|postcode)" "1|$REPICKED_POSTCODE" \
+    "$(q "SELECT has_location, postcode FROM firm WHERE frn = '$REPICKED_FRN'")"
+
+# ---------- 4. cached rebuild ----------
+section "4. Second build (online) uses only the cache"
+if "$BIN" build --seed "$SEED" --out "$DB" --raw "$RAW" >"$TMP/build2.out" 2>&1; then
+    pass "fca-map build (online)"
+else
+    fail "fca-map build (online)"
+    tail -20 "$TMP/build2.out" | sed 's/^/      /'
+fi
+check "postcodes.io requests" "0" \
+    "$(sed -nE 's/.*postcodes\.io requests: .* = ([0-9]+).*/\1/p' "$TMP/build2.out")"
+check "placed after rebuild" "$EXP_PLACED" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1")"
+check "no .tmp file left" "0" "$(ls data/*.tmp 2>/dev/null | wc -l | tr -d ' ')"
+
+# ---------- 5. search ----------
+section "5. Search"
+first_frn() { "$BIN" search "$1" --db "$DB" 2>/dev/null | awk 'NR == 2 { print $2 }'; }
+for query in "${SEARCH_FRN_QUERIES[@]}"; do
+    check "search \"$query\" first" "$SEARCH_FRN" "$(first_frn "$query")"
+done
+frn=$(first_frn "$SEARCH_TOWN_QUERY")
+check "search \"$SEARCH_TOWN_QUERY\" first is in $SEARCH_TOWN" "$SEARCH_TOWN" \
+    "$(q "SELECT town FROM firm_contact WHERE frn = '$frn' LIMIT 1")"
+check "search \"$SEARCH_NONE\" results" "0" \
+    "$("$BIN" search "$SEARCH_NONE" --db "$DB" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+check "search \"$SEARCH_AMP_NAME\" first" "$SEARCH_AMP_FRN" "$(first_frn "$SEARCH_AMP_NAME")"
+check "search \"${SEARCH_AMP_NAME//&/and}\" first" "$SEARCH_AMP_FRN" "$(first_frn "${SEARCH_AMP_NAME//&/and}")"
+
+# ---------- 6. collector ----------
+section "6. Collector (no FCA requests)"
+seq 900001 900010 >"$TMP/frns.txt"
+ABS_BIN="$PWD/$BIN"
+# Run from an empty directory so no .env is loaded; base URL points at a
+# closed port, so any request would fail.
+plan_out=$(cd "$TMP" && env -u FCA_AUTH_EMAIL -u FCA_AUTH_KEY "$ABS_BIN" collect \
+    --frns "$TMP/frns.txt" --raw "$TMP/raw.sqlite" --db "$PWD/$DB" \
+    --base-url http://127.0.0.1:9/services/V0.1/ --plan 2>&1)
+planned=$(echo "$plan_out" | sed -nE 's/.*at least ([0-9]+) requests.*/\1/p')
+check "collect --plan planned >= $COLLECT_MIN_PLANNED" "yes" \
+    "$([ "${planned:-0}" -ge "$COLLECT_MIN_PLANNED" ] && echo yes || echo "no ($planned)")"
+check "collect --plan saved nothing" "0" "$(sqlite3 "$TMP/raw.sqlite" "SELECT COUNT(*) FROM raw_response")"
+check "collect --plan recorded no run" "0" "$(sqlite3 "$TMP/raw.sqlite" "SELECT COUNT(*) FROM collection_run")"
+nocred_out=$(cd "$TMP" && env -u FCA_AUTH_EMAIL -u FCA_AUTH_KEY "$ABS_BIN" collect \
+    --frns "$TMP/frns.txt" --raw "$TMP/raw.sqlite" --base-url http://127.0.0.1:9/services/V0.1/ 2>&1)
+code=$?
+check "collect without credentials exit code" "2" "$code"
+check "collect without credentials message" "yes" \
+    "$(echo "$nocred_out" | grep -q 'Missing FCA API credentials: FCA_AUTH_EMAIL and FCA_AUTH_KEY not set' && echo yes || echo no)"
+
+# ---------- 7. serve ----------
+section "7. Serve on 127.0.0.1:$SERVE_PORT"
+if lsof -nP -iTCP:"$SERVE_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    fail "port $SERVE_PORT is already in use"
+else
+    "$BIN" serve --db "$DB" --port "$SERVE_PORT" >"$TMP/serve.out" 2>&1 &
+    SERVER_PID=$!
+    B="http://127.0.0.1:$SERVE_PORT"
+    for _ in $(seq 1 50); do
+        curl -s "$B/api/health" >/dev/null 2>&1 && break
+        sleep 0.1
+    done
+    check "listening address" "127.0.0.1:$SERVE_PORT" \
+        "$(lsof -nP -a -p "$SERVER_PID" -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $9 }')"
+
+    # fetch path outfile: GET, log the time, print the HTTP status. (It runs
+    # in subshells, so times go to a file rather than a variable.)
+    : >"$TMP/times"
+    fetch() {
+        local out
+        out=$(curl -s -o "$2" -w '%{http_code} %{time_total}' "$B$1")
+        echo "${out#* } $1" >>"$TMP/times"
+        echo "${out% *}"
+    }
+    json() { python3 -c "import json, sys; d = json.load(open('$1')); print($2)"; }
+    counts() {
+        fetch "/api/search?$1" "$TMP/s.json" >/dev/null
+        fetch "/api/overview?$1" "$TMP/o.json" >/dev/null
+        fetch "/api/export.csv?$1" "$TMP/e.csv" >/dev/null
+        fetch "/api/map?$1" "$TMP/m.json" >/dev/null
+        echo "$(json "$TMP/s.json" "d['total']") $(json "$TMP/o.json" "d['total']")" \
+            "$(python3 -c "import csv; print(sum(1 for _ in csv.reader(open('$TMP/e.csv'))) - 1)")" \
+            "$(json "$TMP/m.json" "len(d['features'])")"
+    }
+    check "default filters: search/overview/export/map" "$EXP_DEFAULT" "$(counts "")"
+    check "active_only=false: search/overview/export/map" "$EXP_ALL" "$(counts "active_only=false")"
+    check "network=$NETWORK_FRN: search/overview/export/map" "$EXP_NETWORK" "$(counts "network=$NETWORK_FRN")"
+    check "overview placed = map (network=$NETWORK_FRN)" "$(json "$TMP/m.json" "len(d['features'])")" \
+        "$(json "$TMP/o.json" "d['placement']['placed']")"
+
+    fetch "/api/firms/$NETWORK_FRN" "$TMP/f1.json" >/dev/null
+    check "/api/firms/$NETWORK_FRN members" "$EXP_NETWORK_MEMBERS" "$(json "$TMP/f1.json" "d['members']['count']")"
+    fetch "/api/firms/$SELF_REF_FRN" "$TMP/f2.json" >/dev/null
+    check "/api/firms/$SELF_REF_FRN network label" "$SELF_REF_LABEL" "$(json "$TMP/f2.json" "d['network']['label']")"
+    check "/api/firms/000000 status" "404" "$(fetch "/api/firms/000000" "$TMP/f3.json")"
+    for path in /api/filters "/api/search?q=chester"; do
+        check "GET $path status" "200" "$(fetch "$path" "$TMP/x.json")"
+    done
+    slowest=$(sort -rn "$TMP/times" | head -1)
+    check "every request under ${MAX_REQUEST_SECONDS}s ($(wc -l <"$TMP/times" | tr -d ' ') requests, slowest ${slowest%% *}s ${slowest#* })" \
+        "yes" "$(awk -v a="${slowest%% *}" -v m="$MAX_REQUEST_SECONDS" 'BEGIN { print (a < m) ? "yes" : "no" }')"
+
+    LAN_IP=""
+    for ifc in en0 en1 en2; do
+        LAN_IP=$(ipconfig getifaddr "$ifc" 2>/dev/null) && [ -n "$LAN_IP" ] && break
+    done
+    if [ -z "$LAN_IP" ]; then
+        fail "no LAN IP found to test (en0/en1/en2)"
+    elif curl -s --max-time 3 -o /dev/null "http://$LAN_IP:$SERVE_PORT/api/filters"; then
+        fail "server reachable on LAN IP $LAN_IP"
+    else
+        pass "server not reachable on LAN IP $LAN_IP"
+    fi
+
+    kill "$SERVER_PID" 2>/dev/null
+    wait "$SERVER_PID" 2>/dev/null
+    SERVER_PID=""
+    check "server stopped" "free" \
+        "$(lsof -nP -iTCP:"$SERVE_PORT" -sTCP:LISTEN >/dev/null 2>&1 && echo "in use" || echo free)"
+fi
+
+# ---------- 8. git ----------
+section "8. git"
+check "git status: data/, .env or .sqlite files" "0" \
+    "$(git status --porcelain --untracked-files=all | grep -Ec '(^.. data/|\.env$|\.sqlite)')"
+check "tracked data/, .env or .sqlite files" "0" \
+    "$(git ls-files | grep -Ec '(^data/|(^|/)\.env$|\.sqlite)')"
+
+printf '\nTOTAL: %d passed, %d failed\n' "$PASSES" "$FAILS"
+[ "$FAILS" -eq 0 ]

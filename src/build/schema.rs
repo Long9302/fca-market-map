@@ -10,7 +10,9 @@ CREATE TABLE firm (
     companies_house_number TEXT,
     is_network             INTEGER NOT NULL DEFAULT 0,
     is_directly_authorised INTEGER,
-    is_active              INTEGER NOT NULL,
+    -- 1 active, 0 closed (or a seed firm with no status), NULL unknown
+    -- (network stubs not in the seed). Treat NULL as active.
+    is_active              INTEGER,
     client_facing_count    INTEGER,
     client_facing_source   TEXT NOT NULL DEFAULT 'none',
     postcode               TEXT,
@@ -18,6 +20,7 @@ CREATE TABLE firm (
     longitude              REAL,
     region                 TEXT,
     has_location           INTEGER NOT NULL DEFAULT 0,
+    location_source        TEXT,
     fca_url                TEXT,
     source                 TEXT NOT NULL,
     last_checked           TEXT
@@ -59,6 +62,12 @@ CREATE TABLE data_issue (
     detail TEXT
 );
 CREATE INDEX data_issue_frn ON data_issue(frn);
+
+-- Counts recorded by the build for the report.
+CREATE TABLE build_stat (
+    key   TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
 
 CREATE TABLE seed_extra (
     frn                     TEXT PRIMARY KEY REFERENCES firm(frn),

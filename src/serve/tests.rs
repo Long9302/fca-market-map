@@ -1,0 +1,527 @@
+//! Serve tests: a small database built from the invented fixture, served on
+//! a random 127.0.0.1 port and queried over HTTP.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+use serde_json::Value;
+
+use super::*;
+use crate::build::{load, seed::SeedFirm};
+
+const SAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/seed_sample.json"
+);
+
+/// Stand-in for geocoding (the fixture has no postcode cache): place five
+/// firms.
+const PLACED: [(&str, f64, f64, &str); 5] = [
+    ("900001", 51.5, -0.12, "London"),
+    ("900002", 52.48, -1.9, "West Midlands"),
+    ("900003", 53.48, -2.24, "North West"),
+    ("900006", 51.52, -0.1, "London"),
+    ("900008", 53.4, -2.98, "North West"),
+];
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "fca-serve-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Build the fixture database at `path`, leaving out `skip` FRNs.
+fn build_db(path: &Path, skip: &[&str]) {
+    let firms: Vec<SeedFirm> = serde_json::from_str(&fs::read_to_string(SAMPLE).unwrap()).unwrap();
+    let firms = firms
+        .into_iter()
+        .filter(|f| !skip.contains(&f.regulatory_number.as_deref().unwrap_or_default()))
+        .collect();
+    let mut conn = Connection::open(path).unwrap();
+    load(&mut conn, firms).unwrap();
+    for (frn, lat, lon, region) in PLACED {
+        conn.execute(
+            "UPDATE firm SET latitude = ?2, longitude = ?3, region = ?4, has_location = 1,
+                             location_source = 'test' WHERE frn = ?1",
+            rusqlite::params![frn, lat, lon, region],
+        )
+        .unwrap();
+    }
+    crate::search::build_index(&conn).unwrap();
+}
+
+struct Server {
+    base: String,
+    http: reqwest::Client,
+    _dir: TempDir,
+    db: PathBuf,
+}
+
+impl Server {
+    async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    async fn start_with(static_dir: Option<&Path>) -> Self {
+        let dir = TempDir::new("db");
+        let db = dir.0.join("market.sqlite");
+        build_db(&db, &[]);
+        let listener = tokio::net::TcpListener::bind(std::net::SocketAddr::from((HOST, 0)))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(db.clone(), static_dir);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            base: format!("http://{addr}"),
+            http: reqwest::Client::new(),
+            _dir: dir,
+            db,
+        }
+    }
+
+    async fn get(&self, path: &str) -> reqwest::Response {
+        self.http
+            .get(format!("{}{path}", self.base))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn json(&self, path: &str) -> Value {
+        let resp = self.get(path).await;
+        assert_eq!(resp.status(), 200, "{path}");
+        resp.json().await.unwrap()
+    }
+
+    async fn csv(&self, path: &str) -> Vec<Vec<String>> {
+        let resp = self.get(path).await;
+        assert_eq!(resp.status(), 200, "{path}");
+        assert_eq!(resp.headers()["content-type"], "text/csv; charset=utf-8");
+        let text = resp.text().await.unwrap();
+        csv::Reader::from_reader(text.as_bytes())
+            .records()
+            .map(|r| r.unwrap().iter().map(String::from).collect())
+            .collect()
+    }
+}
+
+fn frns(v: &Value, list: &str, key: &str) -> Vec<String> {
+    v[list]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x[key].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn binds_localhost_only() {
+    assert_eq!(
+        std::net::Ipv4Addr::from(HOST),
+        std::net::Ipv4Addr::LOCALHOST
+    );
+}
+
+#[tokio::test]
+async fn health() {
+    let s = Server::start().await;
+    assert_eq!(s.get("/api/health").await.text().await.unwrap(), "ok");
+}
+
+#[tokio::test]
+async fn search_returns_hits_with_labels() {
+    let s = Server::start().await;
+    let v = s.json("/api/search?q=bramble").await;
+    assert_eq!(v["total"], 1);
+    let hit = &v["results"][0];
+    assert_eq!(hit["frn"], "900003");
+    assert_eq!(hit["name"], "Bramble Advice Ltd");
+    assert_eq!(hit["town"], "Stubton");
+    assert_eq!(hit["postcode"], "ZZ3 3CC");
+    assert_eq!(hit["type"], "Appointed Representative");
+    assert_eq!(hit["status"], "Appointed Representative");
+    assert_eq!(hit["active_state"], "active");
+    assert_eq!(hit["active"], true);
+    assert_eq!(hit["match"], "word");
+
+    // FRN search; stubs show the unknown label and count as active.
+    let v = s.json("/api/search?q=999999").await;
+    let hit = &v["results"][0];
+    assert_eq!(hit["match"], "frn");
+    assert_eq!(hit["status"], "Unknown (not in seed)");
+    assert_eq!(hit["is_active"], Value::Null);
+    assert_eq!(hit["active"], true);
+    assert_eq!(hit["active_state"], "unknown");
+}
+
+#[tokio::test]
+async fn search_applies_filters() {
+    let s = Server::start().await;
+    // "ltd" matches many; the network filter keeps Testnet's members only.
+    let v = s.json("/api/search?q=ltd&network=900002").await;
+    assert_eq!(frns(&v, "results", "frn"), vec!["900003"]);
+    // Closed firm hidden by default, shown with active_only=false.
+    assert_eq!(s.json("/api/search?q=dormant").await["total"], 0);
+    let v = s.json("/api/search?q=dormant&active_only=false").await;
+    assert_eq!(v["results"][0]["active_state"], "closed");
+}
+
+#[tokio::test]
+async fn search_caps_at_50_and_browses_without_query() {
+    let s = Server::start().await;
+    let v = s.json("/api/search?active_only=false").await;
+    assert_eq!(v["total"], 14);
+    assert_eq!(v["results"].as_array().unwrap().len(), 14);
+    assert_eq!(v["results"][0]["match"], Value::Null);
+    assert_eq!(api::SEARCH_LIMIT, 50);
+}
+
+#[tokio::test]
+async fn bad_filters_are_400() {
+    let s = Server::start().await;
+    for q in [
+        "netwrok=1",
+        "network=abc",
+        "active_only=maybe",
+        "has_location=2",
+    ] {
+        let resp = s.get(&format!("/api/map?{q}")).await;
+        assert_eq!(resp.status(), 400, "{q}");
+        let body: Value = resp.json().await.unwrap();
+        assert!(body["error"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn firm_detail_snapshots() {
+    let s = Server::start().await;
+    // AR linked by seed FRN, with services and contacts.
+    insta::assert_json_snapshot!(
+        "firm_900003_ar_seed_link",
+        s.json("/api/firms/900003").await
+    );
+    // Link inferred from the network name.
+    insta::assert_json_snapshot!(
+        "firm_900006_inferred_link",
+        s.json("/api/firms/900006").await
+    );
+    // Self-reference: network unknown.
+    insta::assert_json_snapshot!(
+        "firm_900010_self_reference",
+        s.json("/api/firms/900010").await
+    );
+    // Network with members and seed estimates.
+    insta::assert_json_snapshot!("firm_900002_network", s.json("/api/firms/900002").await);
+    // Stub network: status unknown, no seed estimates.
+    insta::assert_json_snapshot!("firm_999999_stub", s.json("/api/firms/999999").await);
+}
+
+#[tokio::test]
+async fn firm_labels() {
+    let s = Server::start().await;
+    let v = s.json("/api/firms/900006").await;
+    assert_eq!(v["network"]["label"], "inferred from name, unconfirmed");
+    assert_eq!(v["network"]["confirmed"], false);
+    let v = s.json("/api/firms/900010").await;
+    assert_eq!(v["network"]["label"], "Network unknown (data issue)");
+    assert_eq!(v["network"]["frn"], Value::Null);
+    let v = s.json("/api/firms/900002").await;
+    assert_eq!(v["members"]["count"], 2);
+    assert_eq!(v["client_facing_count"], Value::Null);
+    assert_eq!(v["client_facing_source"], "none");
+    assert!(
+        v["seed_estimates"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("Seed estimates")
+    );
+    assert_eq!(v["seed_estimates"]["employee_count_estimate"], "11-50");
+}
+
+#[tokio::test]
+async fn unknown_firm_is_404() {
+    let s = Server::start().await;
+    for frn in ["123", "abc", "900001x"] {
+        let resp = s.get(&format!("/api/firms/{frn}")).await;
+        assert_eq!(resp.status(), 404, "{frn}");
+    }
+}
+
+#[tokio::test]
+async fn map_is_geojson_of_placed_firms() {
+    let s = Server::start().await;
+    let v = s.json("/api/map").await;
+    assert_eq!(v["type"], "FeatureCollection");
+    let features = v["features"].as_array().unwrap();
+    assert_eq!(features.len(), PLACED.len());
+    let f = features
+        .iter()
+        .find(|f| f["properties"]["frn"] == "900003")
+        .unwrap();
+    assert_eq!(f["type"], "Feature");
+    assert_eq!(f["geometry"]["type"], "Point");
+    assert_eq!(
+        f["geometry"]["coordinates"],
+        serde_json::json!([-2.24, 53.48])
+    );
+    let p = &f["properties"];
+    assert_eq!(p["name"], "Bramble Advice Ltd");
+    assert_eq!(p["type"], "Appointed Representative");
+    assert_eq!(p["active_state"], "active");
+    assert_eq!(p["network_frn"], "900002");
+    assert_eq!(p["employee_count_estimate"], 3);
+    // Only the listed keys: nothing that reads as a client-facing count.
+    let mut keys: Vec<_> = p.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "active",
+            "active_state",
+            "employee_count_estimate",
+            "frn",
+            "is_active",
+            "name",
+            "network_frn",
+            "type"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn overview_snapshot() {
+    let s = Server::start().await;
+    insta::assert_json_snapshot!("overview_default", s.json("/api/overview").await);
+    insta::assert_json_snapshot!(
+        "overview_region_london",
+        s.json("/api/overview?region=London").await
+    );
+}
+
+#[tokio::test]
+async fn filter_options() {
+    let s = Server::start().await;
+    let v = s.json("/api/filters").await;
+    let nets = v["network"].as_array().unwrap();
+    assert!(nets.contains(&serde_json::json!({
+        "frn": "900002", "name": "Testnet Partners Ltd", "members": 2
+    })));
+    assert_eq!(
+        v["region"],
+        serde_json::json!(["London", "North West", "West Midlands"])
+    );
+    assert!(
+        v["status"]
+            .as_array()
+            .unwrap()
+            .contains(&"Unknown (not in seed)".into())
+    );
+    assert_eq!(
+        v["service"],
+        serde_json::json!(["Investments", "Mortgages", "Pensions"])
+    );
+    assert_eq!(
+        v["type"],
+        serde_json::json!(["Appointed Representative", "Directly authorised", "Network"])
+    );
+}
+
+#[tokio::test]
+async fn export_csv_rows() {
+    let s = Server::start().await;
+    let resp = s.get("/api/export.csv").await;
+    assert!(
+        resp.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("attachment")
+    );
+    let text = resp.text().await.unwrap();
+    let mut reader = csv::Reader::from_reader(text.as_bytes());
+    let header: Vec<String> = reader.headers().unwrap().iter().map(String::from).collect();
+    assert_eq!(header, api::EXPORT_COLUMNS);
+    let rows: Vec<Vec<String>> = reader
+        .records()
+        .map(|r| r.unwrap().iter().map(String::from).collect())
+        .collect();
+    assert_eq!(rows.len(), 13, "14 firms minus the closed one");
+    let col = |name: &str| api::EXPORT_COLUMNS.iter().position(|c| *c == name).unwrap();
+    let row = |frn: &str| rows.iter().find(|r| r[0] == frn).unwrap().clone();
+
+    let r = row("900006");
+    assert_eq!(r[col("network_frn")], "900002");
+    assert_eq!(r[col("link_source")], "seed_name_inferred");
+    assert_eq!(r[col("network_name")], "Testnet Partners Ltd");
+    let r = row("900010");
+    assert_eq!(r[col("network_name")], "Network unknown (data issue)");
+    assert_eq!(r[col("network_frn")], "");
+    let r = row("900001");
+    assert_eq!(r[col("address")], "1 Example Street");
+    assert_eq!(r[col("town")], "Testville");
+    assert_eq!(r[col("phone")], "01234 567890");
+    assert_eq!(r[col("region")], "London");
+    assert_eq!(r[col("employee_count_estimate_seed")], "25");
+    assert_eq!(r[col("client_facing_count")], "");
+    assert_eq!(r[col("client_facing_source")], "none");
+    assert_eq!(row("999999")[col("active")], "unknown");
+}
+
+/// The same filters select the same firms in search, map, overview and
+/// export.
+#[tokio::test]
+async fn same_filters_same_firms_everywhere() {
+    let s = Server::start().await;
+    let cases = [
+        "",
+        "active_only=false",
+        "network=900002",
+        "network=900002,999001&network=999999",
+        "region=London",
+        "region=London&region=North%20West",
+        "type=Appointed%20Representative",
+        "status=Unknown%20(not%20in%20seed)",
+        "status=Authorised",
+        "service=Pensions",
+        "service=Pensions&service=Mortgages&active_only=false",
+        "has_location=true",
+        "has_location=false",
+        "type=Network&has_location=false&active_only=false",
+    ];
+    for filters in cases {
+        let search = s.json(&format!("/api/search?{filters}")).await;
+        let mut search_frns = frns(&search, "results", "frn");
+        let overview = s.json(&format!("/api/overview?{filters}")).await;
+        let map = s.json(&format!("/api/map?{filters}")).await;
+        let export = s.csv(&format!("/api/export.csv?{filters}")).await;
+
+        let total = overview["total"].as_u64().unwrap() as usize;
+        assert_eq!(search["total"], total, "search vs overview: {filters:?}");
+        assert_eq!(export.len(), total, "export vs overview: {filters:?}");
+        let mut export_frns: Vec<String> = export.iter().map(|r| r[0].clone()).collect();
+        search_frns.sort();
+        export_frns.sort();
+        assert_eq!(search_frns, export_frns, "same firms: {filters:?}");
+
+        // The map shows the placed ones.
+        let placed = overview["placement"]["placed"].as_u64().unwrap() as usize;
+        let map_frns: Vec<String> = map["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["properties"]["frn"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(map_frns.len(), placed, "map vs overview: {filters:?}");
+        let placed_export: Vec<String> = export
+            .iter()
+            .filter(|r| !r[12].is_empty())
+            .map(|r| r[0].clone())
+            .collect();
+        assert_eq!(map_frns, placed_export, "map firms: {filters:?}");
+    }
+
+    // Spot checks on what the filters mean.
+    let count = |v: Value| v["total"].as_u64().unwrap();
+    assert_eq!(count(s.json("/api/overview").await), 13);
+    assert_eq!(count(s.json("/api/overview?active_only=false").await), 14);
+    assert_eq!(count(s.json("/api/overview?network=900002").await), 2);
+    assert_eq!(
+        count(
+            s.json("/api/overview?status=Unknown%20(not%20in%20seed)")
+                .await
+        ),
+        3
+    );
+    assert_eq!(count(s.json("/api/overview?has_location=true").await), 5);
+}
+
+#[tokio::test]
+async fn search_with_query_matches_export_for_same_filters() {
+    let s = Server::start().await;
+    // With a query, results are the export rows that also match the text.
+    let v = s.json("/api/search?q=ltd&region=North%20West").await;
+    let mut got = frns(&v, "results", "frn");
+    got.sort();
+    assert_eq!(got, vec!["900003", "900008"]);
+}
+
+#[tokio::test]
+async fn rebuilt_database_is_picked_up_without_restart() {
+    let s = Server::start().await;
+    assert_eq!(s.json("/api/overview").await["total"], 13);
+    // Rebuild without two firms and swap it in, as `fca-map build` does.
+    let tmp = s.db.with_extension("sqlite.tmp");
+    build_db(&tmp, &["900001", "900011"]);
+    fs::rename(&tmp, &s.db).unwrap();
+    assert_eq!(s.json("/api/overview").await["total"], 11);
+    assert_eq!(s.get("/api/firms/900001").await.status(), 404);
+}
+
+#[tokio::test]
+async fn missing_database_is_503() {
+    let s = Server::start().await;
+    fs::remove_file(&s.db).unwrap();
+    let resp = s.get("/api/overview").await;
+    assert_eq!(resp.status(), 503);
+    let body: Value = resp.json().await.unwrap();
+    assert!(body["error"].as_str().unwrap().contains("make build"));
+}
+
+#[tokio::test]
+async fn serves_web_dist_when_present() {
+    let web = TempDir::new("web");
+    fs::write(
+        web.0.join("index.html"),
+        "<!doctype html><title>map</title>",
+    )
+    .unwrap();
+    fs::write(web.0.join("app.js"), "console.log(1)").unwrap();
+    let s = Server::start_with(Some(&web.0)).await;
+    assert!(
+        s.get("/")
+            .await
+            .text()
+            .await
+            .unwrap()
+            .contains("<title>map")
+    );
+    assert_eq!(
+        s.get("/app.js").await.text().await.unwrap(),
+        "console.log(1)"
+    );
+    // Client-side routes fall back to index.html; unknown API paths don't.
+    assert!(
+        s.get("/firm/900001")
+            .await
+            .text()
+            .await
+            .unwrap()
+            .contains("<title>map")
+    );
+    let resp = s.get("/api/nope").await;
+    assert_eq!(resp.status(), 404);
+    assert!(resp.json::<Value>().await.unwrap()["error"].is_string());
+
+    // Without web/dist: API only.
+    let s = Server::start_with(Some(Path::new("/nonexistent/dist"))).await;
+    assert_eq!(s.get("/").await.status(), 404);
+    assert_eq!(s.get("/api/health").await.status(), 200);
+}

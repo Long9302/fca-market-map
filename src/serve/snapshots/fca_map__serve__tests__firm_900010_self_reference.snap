@@ -1,0 +1,64 @@
+---
+source: src/serve/tests.rs
+expression: "s.json(\"/api/firms/900010\").await"
+---
+{
+  "active": true,
+  "active_state": "active",
+  "client_facing_count": null,
+  "client_facing_source": "none",
+  "companies_house_number": null,
+  "contacts": [
+    {
+      "address_lines": "10 Ivy Way",
+      "address_type": "seed_unspecified",
+      "contact_name": null,
+      "email": null,
+      "phone": null,
+      "postcode": "ZZ10 1KK",
+      "town": "Testville",
+      "website": null
+    }
+  ],
+  "data_issues": [
+    {
+      "detail": "Ivy Financial Ltd",
+      "issue": "network_self_reference"
+    }
+  ],
+  "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900010",
+  "frn": "900010",
+  "has_location": false,
+  "is_active": true,
+  "is_directly_authorised": false,
+  "is_network": false,
+  "last_checked": null,
+  "latitude": null,
+  "location_source": null,
+  "longitude": null,
+  "members": null,
+  "name": "Ivy Financial Ltd",
+  "network": {
+    "confirmed": false,
+    "frn": null,
+    "label": "Network unknown (data issue)",
+    "link_source": null,
+    "name": null
+  },
+  "postcode": "ZZ10 1KK",
+  "region": null,
+  "seed_estimates": {
+    "employee_count_estimate": null,
+    "linkedin": null,
+    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "seed_latitude": null,
+    "seed_longitude": null,
+    "year_founded": null
+  },
+  "seed_network_name": "Ivy Financial Ltd",
+  "services": [],
+  "source": "gtm_seed",
+  "status": "Appointed Representative",
+  "status_label": "Appointed Representative",
+  "type": "Appointed Representative"
+}

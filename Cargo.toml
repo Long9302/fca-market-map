@@ -20,5 +20,5 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [dev-dependencies]
-insta = "1.49.0"
+insta = { version = "1.49.0", features = ["json"] }
 wiremock = "0.6.5"
