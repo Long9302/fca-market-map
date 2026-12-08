@@ -22,10 +22,13 @@ export function useLocation(): { pathname: string; search: string } {
     : { pathname: href.slice(0, i), search: href.slice(i) }
 }
 
-export function navigate(to: string, opts: { replace?: boolean } = {}) {
-  if (to === snapshot()) return
-  if (opts.replace) window.history.replaceState(null, '', to)
-  else window.history.pushState(null, '', to)
+/** Go to `to`. `state` is kept with the history entry (it survives reload
+ *  and Back/Forward, but not a shared link). */
+export function navigate(to: string, opts: { replace?: boolean; state?: unknown } = {}) {
+  if (to === snapshot() && opts.state === undefined) return
+  const state = opts.state ?? null
+  if (opts.replace) window.history.replaceState(state, '', to)
+  else window.history.pushState(state, '', to)
   if (!opts.replace) window.scrollTo(0, 0)
   window.dispatchEvent(new Event(EVENT))
 }

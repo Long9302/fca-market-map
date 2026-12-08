@@ -34,8 +34,12 @@ function parseBool(v: string | null): boolean | null {
   return null
 }
 
-/** Reads `q` and the filters from a query string; unknown keys are ignored. */
-export function fromSearch(search: string): { q: string; filters: Filters } {
+/** Results per page in the list (the API default). */
+export const PAGE_SIZE = 50
+
+/** Reads `q`, the filters and the list page from a query string; unknown
+ *  keys are ignored. */
+export function fromSearch(search: string): { q: string; filters: Filters; page: number } {
   const p = new URLSearchParams(search)
   const list = (key: ListKey) =>
     p
@@ -45,6 +49,7 @@ export function fromSearch(search: string): { q: string; filters: Filters } {
       .filter(Boolean)
   return {
     q: p.get('q')?.trim() ?? '',
+    page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
     filters: {
       network: list('network').filter((v) => /^\d+$/.test(v)),
       region: list('region'),
@@ -57,7 +62,8 @@ export function fromSearch(search: string): { q: string; filters: Filters } {
   }
 }
 
-/** Query parameters for the page URL and the API. Defaults are left out. */
+/** Query parameters for the API's filters (and the page URL without a page).
+ *  Defaults are left out. */
 export function toParams(q: string, f: Filters): URLSearchParams {
   const p = new URLSearchParams()
   if (q.trim()) p.set('q', q.trim())
@@ -66,6 +72,16 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
   return p
 }
+
+/** The list's query string: filters, plus `page` when not the first. */
+export function listSearch(q: string, f: Filters, page = 1): string {
+  const p = toParams(q, f)
+  if (page > 1) p.set('page', String(page))
+  return p.size ? `?${p}` : ''
+}
+
+/** The 1-based list page holding the 0-based result `index`. */
+export const pageOf = (index: number) => Math.floor(index / PAGE_SIZE) + 1
 
 export function activeFilterCount(f: Filters): number {
   return (

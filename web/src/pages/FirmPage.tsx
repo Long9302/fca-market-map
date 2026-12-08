@@ -8,20 +8,21 @@ import { MembersSection, NetworkSection } from '../firm/NetworkSection'
 import { RegisterPlaceholders } from '../firm/RegisterPlaceholders'
 import { SeedEstimatesSection } from '../firm/SeedEstimatesSection'
 import { ServicesSection } from '../firm/ServicesSection'
-import { Link } from '../components/Link'
+import { ResultsNav } from '../firm/ResultsNav'
+import { currentResults } from '../resultsContext'
 import { NotFound } from './NotFound'
 
-export function FirmPage({ frn, backHref }: { frn: string; backHref: string }) {
+export function FirmPage({ frn }: { frn: string }) {
   const firm = useFirm(frn)
+  // Set only when opened from the results list (or stepped to from here).
+  const ctx = currentResults()
 
   if (firm.isError && firm.error instanceof ApiError && firm.error.status === 404) {
-    return <NotFound what={`No firm with FRN ${frn} in the data.`} backHref={backHref} />
+    return <NotFound what={`No firm with FRN ${frn} in the data.`} />
   }
   return (
     <div className="firm-page">
-      <Link href={backHref} className="back">
-        ← Back to results
-      </Link>
+      {ctx && <ResultsNav ctx={ctx} frn={frn} />}
       {firm.isPending && <p className="state">Loading firm {frn}…</p>}
       {firm.isError && <p className="state error">Could not load firm {frn}: {firm.error.message}</p>}
       {firm.data && (

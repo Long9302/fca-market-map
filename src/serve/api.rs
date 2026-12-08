@@ -17,8 +17,9 @@ use super::{ApiError, AppState, with_db};
 use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
 use crate::search::{self, MatchKind, counts_as_active};
 
-/// Most results /api/search returns.
-pub const SEARCH_LIMIT: usize = 50;
+/// Results per page of /api/search, by default and at most.
+pub const PAGE_SIZE: usize = 50;
+pub const MAX_PAGE_SIZE: usize = 200;
 pub const NETWORK_UNKNOWN: &str = "Network unknown (data issue)";
 pub const NETWORK_UNLINKED: &str = "Named in seed but not linked to a network FRN (data issue)";
 pub const SEED_NOTE: &str =
@@ -137,15 +138,56 @@ fn filtered_frns(conn: &Connection, filters: &Filters) -> rusqlite::Result<HashS
         .collect()
 }
 
-/// `GET /api/search?q=...&filters`: up to 50 hits, ranked as by
-/// `fca-map search`, keeping only firms that pass the filters. Without `q`,
-/// lists the firms passing the filters (active first, then by name).
-/// `total` counts every match before the 50 cut.
+/// Paging for /api/search: 1-based `page` and `page_size`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paging {
+    pub page: usize,
+    pub size: usize,
+}
+
+/// Take `page` and `page_size` out of the query pairs (the rest are filters).
+pub fn split_paging(pairs: &[(String, String)]) -> Result<(Paging, Vec<(String, String)>), String> {
+    let mut paging = Paging {
+        page: 1,
+        size: PAGE_SIZE,
+    };
+    let mut rest = Vec::new();
+    for (key, value) in pairs {
+        let num = || -> Result<usize, String> {
+            match value.trim().parse::<usize>() {
+                Ok(n) if n >= 1 => Ok(n),
+                _ => Err(format!(
+                    "{key} must be a whole number from 1, got {value:?}"
+                )),
+            }
+        };
+        match key.as_str() {
+            "page" => paging.page = num()?,
+            "page_size" => {
+                paging.size = num()?;
+                if paging.size > MAX_PAGE_SIZE {
+                    return Err(format!("page_size is at most {MAX_PAGE_SIZE}, got {value}"));
+                }
+            }
+            _ => rest.push((key.clone(), value.clone())),
+        }
+    }
+    Ok((paging, rest))
+}
+
+/// `GET /api/search?q=...&filters&page=1&page_size=50`: one page of the
+/// firms passing the filters, ranked as by `fca-map search` when `q` is
+/// given, else listed active first, then by name and FRN. Both orders are
+/// total (FRN breaks ties), so pages never overlap or skip firms. `total`
+/// counts every match; `page_count` is the number of pages (0 when none).
+/// A page past the end is empty.
 pub async fn search(
     State(st): State<AppState>,
     Query(pairs): Pairs,
 ) -> Result<Json<Value>, ApiError> {
+    let (paging, pairs) = split_paging(&pairs).map_err(ApiError::BadRequest)?;
     let ApiQuery { q, filters } = parse(&pairs)?;
+    let offset = (paging.page - 1).saturating_mul(paging.size);
     with_db(&st, move |conn| {
         let allowed = filtered_frns(conn, &filters)?;
         let (total, results): (usize, Vec<SearchResult>) = match &q {
@@ -157,7 +199,8 @@ pub async fn search(
                 let total = hits.len();
                 let results = hits
                     .into_iter()
-                    .take(SEARCH_LIMIT)
+                    .skip(offset)
+                    .take(paging.size)
                     .map(|h| SearchResult {
                         active: h.counts_as_active(),
                         active_state: active_state(h.is_active),
@@ -174,15 +217,17 @@ pub async fn search(
                 (total, results)
             }
             None => {
-                let (cond, params) = filters.sql();
+                let (cond, mut params) = filters.sql();
                 let sql = format!(
                     "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active
                      FROM firm f {CONTACT_JOIN}
                      WHERE {cond}
                      ORDER BY COALESCE(f.is_active, 1) DESC, f.name, f.frn
-                     LIMIT {SEARCH_LIMIT}",
+                     LIMIT ? OFFSET ?",
                     status = status_label_sql()
                 );
+                params.push(Sql::Integer(paging.size as i64));
+                params.push(Sql::Integer(i64::try_from(offset).unwrap_or(i64::MAX)));
                 let mut stmt = conn.prepare(&sql)?;
                 let results = stmt
                     .query_map(params_from_iter(params), |r| {
@@ -204,9 +249,14 @@ pub async fn search(
                 (allowed.len(), results)
             }
         };
-        Ok(Json(
-            json!({ "query": q, "total": total, "results": results }),
-        ))
+        Ok(Json(json!({
+            "query": q,
+            "total": total,
+            "page": paging.page,
+            "page_size": paging.size,
+            "page_count": total.div_ceil(paging.size),
+            "results": results,
+        })))
     })
     .await
 }

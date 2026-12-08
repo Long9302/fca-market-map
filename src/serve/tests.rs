@@ -1,6 +1,7 @@
 //! Serve tests: a small database built from the invented fixture, served on
 //! a random 127.0.0.1 port and queried over HTTP.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -186,13 +187,104 @@ async fn search_applies_filters() {
 }
 
 #[tokio::test]
-async fn search_caps_at_50_and_browses_without_query() {
+async fn search_pages_default_to_50_and_browse_without_query() {
     let s = Server::start().await;
     let v = s.json("/api/search?active_only=false").await;
     assert_eq!(v["total"], 14);
+    assert_eq!(v["page"], 1);
+    assert_eq!(v["page_size"], 50);
+    assert_eq!(v["page_count"], 1);
     assert_eq!(v["results"].as_array().unwrap().len(), 14);
     assert_eq!(v["results"][0]["match"], Value::Null);
-    assert_eq!(api::SEARCH_LIMIT, 50);
+    assert_eq!((api::PAGE_SIZE, api::MAX_PAGE_SIZE), (50, 200));
+}
+
+/// Walking every page gives each firm exactly once, in the same order as
+/// one big page: no overlaps, no gaps, for browsing and for ranked search.
+#[tokio::test]
+async fn pages_join_up_without_duplicates_or_gaps() {
+    let s = Server::start().await;
+    let cases = [
+        "active_only=false",
+        "",
+        "q=ltd&active_only=false",
+        "q=advice",
+        "region=London&region=North+West&active_only=false",
+        "q=zzzz-no-match",
+    ];
+    for case in cases {
+        let sep = if case.is_empty() { "" } else { "&" };
+        let all = s
+            .json(&format!("/api/search?{case}{sep}page_size=200"))
+            .await;
+        let expected = frns(&all, "results", "frn");
+        let total = all["total"].as_u64().unwrap() as usize;
+        assert_eq!(expected.len(), total, "one page holds all: {case:?}");
+        for size in 1..=5 {
+            let mut walked: Vec<String> = Vec::new();
+            let first = s
+                .json(&format!("/api/search?{case}{sep}page_size={size}"))
+                .await;
+            let pages = first["page_count"].as_u64().unwrap() as usize;
+            assert_eq!(
+                pages,
+                total.div_ceil(size),
+                "page_count: {case:?} size {size}"
+            );
+            for page in 1..=pages {
+                let v = s
+                    .json(&format!(
+                        "/api/search?{case}{sep}page={page}&page_size={size}"
+                    ))
+                    .await;
+                assert_eq!(v["total"], total as u64);
+                assert_eq!(v["page"], page as u64);
+                let got = frns(&v, "results", "frn");
+                let want = if page < pages {
+                    size
+                } else {
+                    total - size * (pages - 1)
+                };
+                assert_eq!(got.len(), want, "page {page} size {size}: {case:?}");
+                walked.extend(got);
+            }
+            let unique: HashSet<&String> = walked.iter().collect();
+            assert_eq!(
+                unique.len(),
+                walked.len(),
+                "duplicates: {case:?} size {size}"
+            );
+            assert_eq!(walked, expected, "gaps or order: {case:?} size {size}");
+            // Past the end: empty, same total.
+            let v = s
+                .json(&format!(
+                    "/api/search?{case}{sep}page={}&page_size={size}",
+                    pages + 1
+                ))
+                .await;
+            assert_eq!(frns(&v, "results", "frn").len(), 0);
+            assert_eq!(v["total"], total as u64);
+        }
+    }
+}
+
+#[tokio::test]
+async fn bad_paging_is_400() {
+    let s = Server::start().await;
+    for bad in [
+        "page=0",
+        "page=-1",
+        "page=x",
+        "page_size=0",
+        "page_size=201",
+        "page_size=1.5",
+    ] {
+        let resp = s.get(&format!("/api/search?{bad}")).await;
+        assert_eq!(resp.status(), 400, "{bad}");
+    }
+    assert_eq!(s.get("/api/search?page_size=200").await.status(), 200);
+    // Paging belongs to search only.
+    assert_eq!(s.get("/api/filters?page=2").await.status(), 400);
 }
 
 #[tokio::test]

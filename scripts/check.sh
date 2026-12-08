@@ -331,6 +331,32 @@ else
     check "/api/filters counts.total = search total (region=Scotland)" \
         "$(json "$TMP/fs.json" "d['total']")" "$(json "$TMP/fc.json" "d['counts']['total']")"
 
+    # Paging: walking every page (200 a page) gives each firm exactly once.
+    # walk_pages "query": prints "firms-seen unique-firms total".
+    walk_pages() {
+        local base=$1 sep=${1:+&} page=1 pages=1 dir="$TMP/pages"
+        rm -rf "$dir" && mkdir -p "$dir"
+        while [ "$page" -le "$pages" ]; do
+            fetch "/api/search?$base${sep}page_size=200&page=$page" "$dir/$page.json" >/dev/null
+            pages=$(json "$dir/$page.json" "max(d['page_count'], 1)")
+            page=$((page + 1))
+        done
+        python3 - "$dir" <<'PY'
+import glob, json, sys
+frns, total = [], 0
+for path in glob.glob(sys.argv[1] + "/*.json"):
+    d = json.load(open(path))
+    frns += [r["frn"] for r in d["results"]]
+    total = d["total"]
+print(len(frns), len(set(frns)), total)
+PY
+    }
+    for base in "" "active_only=false" "q=financial" "q=wealth&region=London"; do
+        seen=$(walk_pages "$base")
+        read -r _ _ total <<<"$seen"
+        check "paging joins up (${base:-default filters}): seen unique total" "$total $total $total" "$seen"
+    done
+
     for path in /api/filters "/api/search?q=chester"; do
         check "GET $path status" "200" "$(fetch "$path" "$TMP/x.json")"
     done

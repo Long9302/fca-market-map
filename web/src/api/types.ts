@@ -19,8 +19,13 @@ export interface SearchResult {
 
 export interface SearchResponse {
   query: string | null
-  /** Every match before the 50-result cut. */
+  /** Every match, across all pages. */
   total: number
+  /** 1-based. */
+  page: number
+  page_size: number
+  /** 0 when there are no matches. */
+  page_count: number
   results: SearchResult[]
 }
 

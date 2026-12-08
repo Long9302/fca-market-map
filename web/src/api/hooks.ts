@@ -12,9 +12,12 @@ export function useFilterOptions(q: string, filters: Filters) {
   })
 }
 
-export function useSearch(q: string, filters: Filters) {
+/** One page of results (PAGE_SIZE per page). */
+export function useSearch(q: string, filters: Filters, page = 1, enabled = true) {
   const params = toParams(q, filters)
+  if (page > 1) params.set('page', String(page))
   return useQuery({
+    enabled,
     queryKey: ['search', params.toString()],
     queryFn: ({ signal }) => api.search(params, signal),
     placeholderData: keepPreviousData,

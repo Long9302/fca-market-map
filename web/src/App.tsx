@@ -1,15 +1,13 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { Banner } from './components/Banner'
 import type { ListNav } from './components/SearchBox'
 import { TopBar } from './components/TopBar'
-import { fromSearch, toParams, type Filters } from './filters'
+import { fromSearch, listSearch, type Filters } from './filters'
 import { lastListSearch, rememberListSearch } from './lastList'
 import { FirmPage } from './pages/FirmPage'
 import { ListPage } from './pages/ListPage'
 import { NotFound } from './pages/NotFound'
 import { TAB_PATHS, matchRoute, navigate, useLocation } from './router'
-
-const query = (p: URLSearchParams) => (p.size ? `?${p}` : '')
 
 export default function App() {
   const { pathname, search } = useLocation()
@@ -18,16 +16,25 @@ export default function App() {
   const onList = route.page === 'list'
 
   // Off the list page, the search box and back links use the last list query.
-  const listSearch = onList ? search : lastListSearch()
-  const { q, filters } = fromSearch(listSearch)
+  const listSearchNow = onList ? search : lastListSearch()
+  const { q, filters, page } = fromSearch(listSearchNow)
   const listTab = onList ? route.tab : 'list'
 
   useEffect(() => {
     if (onList) rememberListSearch(search)
   }, [onList, search])
 
+  // A new search or filter starts again at page 1.
   const go = (nextQ: string, nextFilters: Filters, replace: boolean) =>
-    navigate(TAB_PATHS[listTab] + query(toParams(nextQ, nextFilters)), { replace: replace && onList })
+    navigate(TAB_PATHS[listTab] + listSearch(nextQ, nextFilters), { replace: replace && onList })
+  const path = TAB_PATHS[listTab]
+  const onPage = useCallback(
+    (p: number, opts: { replace?: boolean } = {}) => {
+      const { q, filters } = fromSearch(window.location.search)
+      navigate(path + listSearch(q, filters, p), opts)
+    },
+    [path],
+  )
 
   return (
     <div className="app">
@@ -35,7 +42,7 @@ export default function App() {
       <TopBar
         q={q}
         nav={nav}
-        homeHref={'/' + listSearch}
+        homeHref={'/' + listSearchNow}
         // Typing replaces the history entry; from a firm page it goes back to the list.
         onSearch={(next) => go(next, filters, true)}
       />
@@ -44,12 +51,14 @@ export default function App() {
           tab={route.tab}
           q={q}
           filters={filters}
+          page={page}
           search={search}
           onFilters={(f) => go(q, f, false)}
+          onPage={onPage}
           nav={nav}
         />
       )}
-      {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} backHref={'/' + listSearch} />}
+      {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} />}
       {route.page === 'not-found' && <NotFound />}
     </div>
   )

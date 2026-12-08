@@ -187,6 +187,29 @@ h1, h2 { margin: 0; font-weight: 600; }
 .result-name { font-weight: 600; font-size: 14.5px; }
 .result-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 
+/* paging */
+.list { scroll-margin-top: 64px; }
+.list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-bottom: 4px; }
+.list-head .count { margin: 0; }
+.list-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.pager { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.pager-range { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pager-buttons { display: inline-flex; align-items: center; gap: 4px; }
+.pager-page { color: var(--muted); padding: 0 6px; font-variant-numeric: tabular-nums; }
+.pager-button {
+  min-width: 28px; height: 26px; font: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+  color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 4px;
+}
+.pager-button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.pager-button:disabled { opacity: 0.35; cursor: default; }
+
+/* firm page: stepping through results */
+.results-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-bottom: 12px; font-size: 13px; }
+.results-nav .back { margin: 0; }
+.steps { display: inline-flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.steps::before { content: none; }
+.step-disabled { color: var(--muted); opacity: 0.45; }
+
 /* ---------- badges ---------- */
 .badge {
   display: inline-block; padding: 1px 7px; border-radius: 999px;
