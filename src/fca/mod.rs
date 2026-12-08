@@ -1,0 +1,1 @@
+//! FCA Register API client.
