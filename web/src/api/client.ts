@@ -1,4 +1,4 @@
-import type { FilterOptions, Firm, SearchResponse } from './types'
+import type { FilterOptions, Firm, MapResponse, OverviewResponse, SearchResponse } from './types'
 
 /** An HTTP error from the API, with its status and `{ "error": ... }` text. */
 export class ApiError extends Error {
@@ -29,6 +29,9 @@ export const api = {
     getJson<FilterOptions>(`/api/filters?${params}`, signal),
   search: (params: URLSearchParams, signal?: AbortSignal) =>
     getJson<SearchResponse>(`/api/search?${params}`, signal),
+  map: (params: URLSearchParams, signal?: AbortSignal) => getJson<MapResponse>(`/api/map?${params}`, signal),
+  overview: (params: URLSearchParams, signal?: AbortSignal) =>
+    getJson<OverviewResponse>(`/api/overview?${params}`, signal),
   firm: (frn: string, signal?: AbortSignal) =>
     getJson<Firm>(`/api/firms/${encodeURIComponent(frn)}`, signal),
 }

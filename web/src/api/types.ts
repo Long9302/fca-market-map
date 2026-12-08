@@ -1,3 +1,5 @@
+import type { FeatureCollection, Point } from 'geojson'
+
 // Types for the JSON returned by `fca-map serve` (src/serve/api.rs).
 
 /** "closed" = no longer authorised; "unknown" still counts as active. */
@@ -134,4 +136,42 @@ export interface Firm {
   members: { count: number; list: Member[] } | null
   data_issues: DataIssue[]
   seed_estimates: SeedEstimates | null
+}
+
+// ---------- /api/map ----------
+
+export interface MapFirmProps {
+  frn: string
+  name: string | null
+  town: string | null
+  type: string | null
+  is_active: boolean | null
+  active: boolean
+  active_state: ActiveState
+  network_frn: string | null
+  /** Third-party seed estimate (a number or a band like "11-50"); never a
+   *  client-facing count. */
+  employee_count_estimate: string | number | null
+}
+
+export type MapResponse = FeatureCollection<Point, MapFirmProps>
+
+// ---------- /api/overview ----------
+
+export interface Fill {
+  filled: number
+  /** 0..1, three decimals. */
+  share: number
+}
+
+export interface OverviewResponse {
+  total: number
+  by_type: { type: string | null; count: number }[]
+  by_status: { status: string | null; count: number }[]
+  /** "unknown" still counts as active. */
+  by_active: { active: number; closed: number; unknown: number }
+  top_networks: { network_frn: string; name: string | null; members: number }[]
+  by_region: { region: string | null; count: number }[]
+  placement: { placed: number; not_placed: number }
+  contact_fill: { phone: Fill; email: Fill; website: Fill; postcode: Fill }
 }

@@ -32,3 +32,28 @@ export function useFirm(frn: string) {
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
   })
 }
+
+/** Placed firms for the map (filters only; search text doesn't apply). */
+export function useMapData(filters: Filters) {
+  const params = toParams('', filters)
+  return useQuery({
+    queryKey: ['map', params.toString()],
+    queryFn: ({ signal }) => api.map(params, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Totals for the overview (filters only). */
+export function useOverview(filters: Filters) {
+  const params = toParams('', filters)
+  return useQuery({
+    queryKey: ['overview', params.toString()],
+    queryFn: ({ signal }) => api.overview(params, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Firms passing the filters (no search text): what export and the map use. */
+export function useFilteredTotal(filters: Filters): number | undefined {
+  return useFilterOptions('', filters).data?.counts.total
+}

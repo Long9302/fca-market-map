@@ -11,8 +11,11 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",
+    "maplibre-gl": "^6.21.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "react-map-gl": "^8.1.3",
+    "supercluster": "^9.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

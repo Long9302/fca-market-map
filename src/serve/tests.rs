@@ -377,6 +377,7 @@ async fn map_is_geojson_of_placed_firms() {
     );
     let p = &f["properties"];
     assert_eq!(p["name"], "Bramble Advice Ltd");
+    assert_eq!(p["town"], "Stubton");
     assert_eq!(p["type"], "Appointed Representative");
     assert_eq!(p["active_state"], "active");
     assert_eq!(p["network_frn"], "900002");
@@ -394,6 +395,7 @@ async fn map_is_geojson_of_placed_firms() {
             "is_active",
             "name",
             "network_frn",
+            "town",
             "type"
         ]
     );

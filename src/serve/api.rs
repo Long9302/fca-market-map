@@ -436,15 +436,17 @@ fn rows_json(conn: &Connection, sql: &str, param: &str) -> rusqlite::Result<Vec<
 
 // ---------- /api/map ----------
 
-/// `GET /api/map?filters`: placed firms passing the filters, as GeoJSON.
+/// `GET /api/map?filters`: placed firms passing the filters, as GeoJSON
+/// (properties: frn, name, town, type, active state, network FRN, seed
+/// headcount estimate).
 pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json<Value>, ApiError> {
     let ApiQuery { filters, .. } = parse(&pairs)?;
     with_db(&st, move |conn| {
         let (cond, params) = filters.sql();
         let sql = format!(
             "SELECT f.frn, f.name, f.type, f.is_active, m.network_frn,
-                    e.employee_count_estimate, f.longitude, f.latitude
-             FROM firm f {links} LEFT JOIN seed_extra e ON e.frn = f.frn
+                    e.employee_count_estimate, f.longitude, f.latitude, c.town
+             FROM firm f {links} LEFT JOIN seed_extra e ON e.frn = f.frn {CONTACT_JOIN}
              WHERE {cond} AND f.has_location = 1
                AND f.latitude IS NOT NULL AND f.longitude IS NOT NULL
              ORDER BY f.frn",
@@ -463,6 +465,7 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
                     "properties": {
                         "frn": r.get::<_, String>(0)?,
                         "name": r.get::<_, Option<String>>(1)?,
+                        "town": r.get::<_, Option<String>>(8)?,
                         "type": r.get::<_, Option<String>>(2)?,
                         "is_active": is_active,
                         "active": counts_as_active(is_active),

@@ -24,9 +24,10 @@ export default function App() {
     if (onList) rememberListSearch(search)
   }, [onList, search])
 
-  // A new search or filter starts again at page 1.
-  const go = (nextQ: string, nextFilters: Filters, replace: boolean) =>
-    navigate(TAB_PATHS[listTab] + listSearch(nextQ, nextFilters), { replace: replace && onList })
+  // A new search or filter starts again at page 1. Filters keep the tab;
+  // searching shows the List (the search text only applies there).
+  const go = (nextQ: string, nextFilters: Filters, replace: boolean, path = TAB_PATHS[listTab]) =>
+    navigate(path + listSearch(nextQ, nextFilters), { replace: replace && onList && path === pathname })
   const path = TAB_PATHS[listTab]
   const onPage = useCallback(
     (p: number, opts: { replace?: boolean } = {}) => {
@@ -44,7 +45,7 @@ export default function App() {
         nav={nav}
         homeHref={'/' + listSearchNow}
         // Typing replaces the history entry; from a firm page it goes back to the list.
-        onSearch={(next) => go(next, filters, true)}
+        onSearch={(next) => go(next, filters, true, TAB_PATHS.list)}
       />
       {route.page === 'list' && (
         <ListPage

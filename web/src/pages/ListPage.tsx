@@ -1,12 +1,13 @@
-import { type RefObject, useEffect, useRef } from 'react'
+import { type RefObject, Suspense, lazy, useEffect, useRef } from 'react'
 import { useSearch } from '../api/hooks'
 import { AppliedFilters } from '../components/AppliedFilters'
-import { ComingSoon } from '../components/ComingSoon'
+import { ExportButton } from '../components/ExportButton'
 import { Pager } from '../components/Pager'
 import { FilterPanel } from '../components/FilterPanel'
 import { ResultsList } from '../components/ResultsList'
 import type { ListNav } from '../components/SearchBox'
 import { Tabs } from '../components/Tabs'
+import { OverviewTab } from '../overview/OverviewTab'
 import { type Filters, activeFilterCount, listSearch, toParams } from '../filters'
 import type { Tab } from '../router'
 
@@ -22,24 +23,31 @@ interface Props {
   nav: RefObject<ListNav | null>
 }
 
+// The map (maplibre) loads only when its tab is first opened.
+const MapTab = lazy(() => import('../map/MapTab'))
+
 export function ListPage({ tab, q, filters, page, search, onFilters, onPage, nav }: Props) {
   return (
     <div className="workspace">
       <FilterPanel q={q} filters={filters} onChange={onFilters} />
       <main className="main">
-        <Tabs current={tab} search={search} />
+        <div className="tabs-row">
+          <Tabs current={tab} search={search} />
+          <ExportButton filters={filters} />
+        </div>
         <AppliedFilters q={q} filters={filters} onChange={onFilters} />
+        {tab !== 'list' && q && (
+          <p className="muted small q-note">
+            The search “{q}” applies to the List only; the {tab} uses the filters.
+          </p>
+        )}
         {tab === 'list' && <ListTab q={q} filters={filters} page={page} onFilters={onFilters} onPage={onPage} nav={nav} />}
         {tab === 'map' && (
-          <ComingSoon title="Map">
-            Firms with a location, clustered on a CARTO Dark Matter base map. Uses the same filters. Coming in the next step.
-          </ComingSoon>
+          <Suspense fallback={<p className="state">Loading map…</p>}>
+            <MapTab filters={filters} />
+          </Suspense>
         )}
-        {tab === 'overview' && (
-          <ComingSoon title="Overview">
-            Counts by region, type, status and network for the current filters, and CSV export. Coming in the next step.
-          </ComingSoon>
-        )}
+        {tab === 'overview' && <OverviewTab filters={filters} onFilters={onFilters} />}
       </main>
     </div>
   )
