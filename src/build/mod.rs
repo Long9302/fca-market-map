@@ -168,6 +168,9 @@ pub enum NetworkLink {
     Unlinked {
         candidates: usize,
     },
+    /// Name only, and the firm isn't an Appointed Representative, so no link
+    /// is inferred (it keeps its seed network name).
+    NotInferred,
 }
 
 /// Network name -> every distinct network FRN the seed gives for it
@@ -185,10 +188,13 @@ pub fn network_frns_by_name(rows: &[(String, SeedFirm)]) -> HashMap<String, BTre
     map
 }
 
-/// Resolve one firm's network: the seed FRN if given, otherwise the FRN its
-/// exact name maps to if that is unique.
+/// Resolve one firm's network: the seed FRN if given, otherwise (Appointed
+/// Representatives only) the FRN its exact name maps to if that is unique.
+/// A firm whose name or FRN points at itself is a self-reference, whatever
+/// its type.
 pub fn resolve_network(
     frn: &str,
+    is_ar: bool,
     firm: &SeedFirm,
     by_name: &HashMap<String, BTreeSet<String>>,
 ) -> NetworkLink {
@@ -200,6 +206,8 @@ pub fn resolve_network(
         (None, Some(name)) => {
             let candidates = by_name.get(name);
             match candidates.map(|c| c.iter().collect::<Vec<_>>()).as_deref() {
+                Some([only]) if *only == frn => return NetworkLink::SelfReference,
+                _ if !is_ar => return NetworkLink::NotInferred,
                 Some([only]) => (*only, LINK_NAME_INFERRED),
                 _ => {
                     return NetworkLink::Unlinked {
@@ -361,7 +369,10 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
     let by_name = network_frns_by_name(&rows);
     let links: Vec<NetworkLink> = rows
         .iter()
-        .map(|(frn, firm)| resolve_network(frn, firm, &by_name))
+        .map(|(frn, firm)| {
+            let is_ar = firm_type(firm.regulatory_status.as_deref(), false) == TYPE_AR;
+            resolve_network(frn, is_ar, firm, &by_name)
+        })
         .collect();
     let mut networks: BTreeMap<String, Option<String>> = BTreeMap::new();
     for ((_, firm), link) in rows.iter().zip(&links) {
@@ -476,7 +487,7 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         for ((frn, firm), link) in rows.iter().zip(&links) {
             let net_name = firm.network.as_ref().and_then(|n| n.name.as_deref());
             match link {
-                NetworkLink::None => {}
+                NetworkLink::None | NetworkLink::NotInferred => {}
                 NetworkLink::Linked {
                     frn: net_frn,
                     source,

@@ -713,3 +713,98 @@ async fn connection_failures_give_up_after_5_retries() {
         1 + crate::fca::MAX_SERVER_ERROR_RETRIES
     );
 }
+
+#[test]
+fn retry_after_seconds_and_http_dates() {
+    use crate::fca::{http_date_to_unix, parse_retry_after, unix_to_http_date};
+    use std::time::SystemTime;
+
+    // RFC 9110's example instant in all three formats.
+    for s in [
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+        "Sunday, 06-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37 1994",
+    ] {
+        assert_eq!(http_date_to_unix(s), Some(784_111_777), "{s}");
+    }
+    assert_eq!(
+        unix_to_http_date(784_111_777),
+        "Sun, 06 Nov 1994 08:49:37 GMT"
+    );
+    assert_eq!(
+        unix_to_http_date(1_709_164_800),
+        "Thu, 29 Feb 2024 00:00:00 GMT"
+    );
+    assert_eq!(
+        http_date_to_unix("Thu, 29 Feb 2024 00:00:00 GMT"),
+        Some(1_709_164_800)
+    );
+
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(784_111_700);
+    assert_eq!(
+        parse_retry_after("Sun, 06 Nov 1994 08:49:37 GMT", now),
+        Some(Duration::from_secs(77))
+    );
+    // A date in the past: retry now.
+    assert_eq!(
+        parse_retry_after("Sat, 05 Nov 1994 08:49:37 GMT", now),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        parse_retry_after(" 120 ", now),
+        Some(Duration::from_secs(120))
+    );
+    for bad in [
+        "",
+        "soon",
+        "Sun, 06 Nov 1994 08:49:37 PST",
+        "Sun, 32 Nov 1994 08:49:37 GMT",
+    ] {
+        assert_eq!(parse_retry_after(bad, now), None, "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn retries_429_with_http_date_retry_after() {
+    use std::time::SystemTime;
+    let server = MockServer::start().await;
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let date = crate::fca::unix_to_http_date(now + 2);
+    Mock::given(method("GET"))
+        .and(path("/services/V0.1/Firm/100050"))
+        .respond_with(Sequence::new(vec![
+            ResponseTemplate::new(429).insert_header("Retry-After", date.as_str()),
+            data_page(1),
+        ]))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let (_dir, store) = temp_store();
+    let client = client(&fast_config(&server));
+    let stop = AtomicBool::new(false);
+    let mut c = Crawler {
+        client: &client,
+        store: &store,
+        stop: &stop,
+        stats: CrawlStats::default(),
+    };
+    let start = Instant::now();
+    let got = c.fetch("Firm/100050").await.unwrap();
+    let waited = start.elapsed();
+    assert!(matches!(got, Fetched::Reply { status: 200, .. }));
+    // The date is 2 s ahead at whole-second precision: wait 1-2 s, not the
+    // 10 ms backoff this config would otherwise use.
+    assert!(
+        waited >= Duration::from_millis(950),
+        "waited {waited:?} for {date}"
+    );
+    assert!(
+        waited < Duration::from_secs(4),
+        "waited {waited:?} for {date}"
+    );
+    assert_eq!(client.requests_made(), 2);
+    assert_eq!(saved_rows(&store).len(), 1);
+}

@@ -301,39 +301,62 @@ fn resolve_network_unit() {
     );
 
     assert_eq!(
-        resolve_network("1", &firm(Some("Solo"), None), &by_name),
+        resolve_network("1", true, &firm(Some("Solo"), None), &by_name),
         NetworkLink::Linked {
             frn: "100".into(),
             source: LINK_NAME_INFERRED
         }
     );
     assert_eq!(
-        resolve_network("1", &firm(Some("Pair"), None), &by_name),
+        resolve_network("1", true, &firm(Some("Pair"), None), &by_name),
         NetworkLink::Unlinked { candidates: 2 }
     );
     assert_eq!(
-        resolve_network("1", &firm(Some("Nobody"), None), &by_name),
+        resolve_network("1", true, &firm(Some("Nobody"), None), &by_name),
         NetworkLink::Unlinked { candidates: 0 }
     );
     // An explicit FRN wins over the name.
     assert_eq!(
-        resolve_network("1", &firm(Some("Pair"), Some("300")), &by_name),
+        resolve_network("1", true, &firm(Some("Pair"), Some("300")), &by_name),
         NetworkLink::Linked {
             frn: "300".into(),
             source: LINK_SEED_FRN
         }
     );
     assert_eq!(
-        resolve_network("100", &firm(Some("Solo"), None), &by_name),
+        resolve_network("100", true, &firm(Some("Solo"), None), &by_name),
         NetworkLink::SelfReference
     );
     assert_eq!(
-        resolve_network("1", &firm(Some("X"), Some("1")), &by_name),
+        resolve_network("1", true, &firm(Some("X"), Some("1")), &by_name),
         NetworkLink::SelfReference
     );
     assert_eq!(
-        resolve_network("1", &SeedFirm::default(), &by_name),
+        resolve_network("1", true, &SeedFirm::default(), &by_name),
         NetworkLink::None
+    );
+
+    // Not an Appointed Representative: no link is inferred from the name,
+    // whether the name is unique, ambiguous or unknown.
+    for name in ["Solo", "Pair", "Nobody"] {
+        assert_eq!(
+            resolve_network("1", false, &firm(Some(name), None), &by_name),
+            NetworkLink::NotInferred,
+            "{name}"
+        );
+    }
+    // ...but an FRN given in the seed still links, and a self-reference is
+    // still recognised.
+    assert_eq!(
+        resolve_network("1", false, &firm(Some("Solo"), Some("300")), &by_name),
+        NetworkLink::Linked {
+            frn: "300".into(),
+            source: LINK_SEED_FRN
+        }
+    );
+    assert_eq!(
+        resolve_network("100", false, &firm(Some("Solo"), None), &by_name),
+        NetworkLink::SelfReference
     );
 }
 
@@ -550,7 +573,15 @@ fn directly_authorised_with_network_is_a_conflict() {
           "network": { "name": "Nowhere Network" } },
         // DA with no network: no issue.
         { "regulatoryNumber": "800005", "name": "Plain DA Ltd",
-          "regulatoryStatus": "Authorised" }
+          "regulatoryStatus": "Authorised" },
+        // DA naming a real network by name only: no inferred link (ARs only).
+        { "regulatoryNumber": "800006", "name": "Named DA Ltd",
+          "regulatoryStatus": "Authorised",
+          "network": { "name": "Conflict Net Ltd" } },
+        // AR naming the same network by name only: inferred as usual.
+        { "regulatoryNumber": "800007", "name": "Named AR Ltd",
+          "regulatoryStatus": "Appointed Representative",
+          "network": { "name": "Conflict Net Ltd" } }
     ]))
     .unwrap();
     let mut conn = Connection::open_in_memory().unwrap();
@@ -576,20 +607,49 @@ fn directly_authorised_with_network_is_a_conflict() {
                 "800004".into(),
                 "status: No longer authorised; network: Nowhere Network".into()
             ),
+            (
+                "800006".into(),
+                "status: Authorised; network: Conflict Net Ltd".into()
+            ),
         ]
     );
     assert_eq!(
         summary.status_network_conflict,
-        vec![("Authorised".into(), 1), ("No longer authorised".into(), 1)]
+        vec![("Authorised".into(), 2), ("No longer authorised".into(), 1)]
     );
     let stat: i64 = one(
         &conn,
         "SELECT value FROM build_stat WHERE key = 'status_network_conflict'",
     );
-    assert_eq!(stat, 2);
+    assert_eq!(stat, 3);
     assert!(
         summary
             .to_string()
-            .contains("Directly authorised firms with a network (status_network_conflict): 2")
+            .contains("Directly authorised firms with a network (status_network_conflict): 3")
     );
+
+    // Name inference is for Appointed Representatives only.
+    let links: Vec<(String, String)> = conn
+        .prepare("SELECT member_frn, link_source FROM network_member ORDER BY member_frn")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            ("800002".into(), LINK_SEED_FRN.into()),
+            ("800003".into(), LINK_SEED_FRN.into()),
+            ("800007".into(), LINK_NAME_INFERRED.into()),
+        ]
+    );
+    let kept: String = one(&conn, "SELECT network_name FROM firm WHERE frn = '800006'");
+    assert_eq!(kept, "Conflict Net Ltd");
+    // Not inferred is not "unlinked": DA firms get the conflict issue only.
+    let unlinked: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM data_issue WHERE issue = 'network_name_unlinked'",
+    );
+    assert_eq!(unlinked, 0);
 }

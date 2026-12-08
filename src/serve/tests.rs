@@ -525,3 +525,64 @@ async fn serves_web_dist_when_present() {
     assert_eq!(s.get("/").await.status(), 404);
     assert_eq!(s.get("/api/health").await.status(), 200);
 }
+
+#[test]
+fn formula_safe_rules() {
+    use api::formula_safe;
+    for risky in ["=1+1", "+44 20 7946 0000", "-2", "@SUM(A1)", "\tx", "\rx"] {
+        assert_eq!(formula_safe(risky.into()), format!("'{risky}"), "{risky:?}");
+    }
+    for fine in ["", "Acme Ltd", "01234 567890", "a=b", "'quoted", " =x"] {
+        assert_eq!(formula_safe(fine.into()), fine, "{fine:?}");
+    }
+}
+
+#[tokio::test]
+async fn export_protects_text_cells_not_numbers() {
+    let s = Server::start().await;
+    let conn = Connection::open(&s.db).unwrap();
+    conn.execute_batch(
+        "UPDATE firm SET name = '=HYPERLINK(\"http://x.example\",\"click\")' WHERE frn = '900001';
+         UPDATE firm_contact SET phone = '+44 20 7946 0000', website = '@evil'
+           WHERE frn = '900001';
+         -- A text value starting with '-' in a numeric column stays as it is.
+         UPDATE seed_extra SET employee_count_estimate = '-5' WHERE frn = '900001';",
+    )
+    .unwrap();
+    drop(conn);
+
+    let rows = s.csv("/api/export.csv").await;
+    let col = |name: &str| api::EXPORT_COLUMNS.iter().position(|c| *c == name).unwrap();
+    let r = rows.iter().find(|r| r[0] == "900001").unwrap();
+    assert_eq!(
+        r[col("name")],
+        "'=HYPERLINK(\"http://x.example\",\"click\")"
+    );
+    assert_eq!(r[col("phone")], "'+44 20 7946 0000");
+    assert_eq!(r[col("website")], "'@evil");
+    // Numbers are untouched: a negative longitude, the latitude, and the
+    // numeric seed estimate column (even holding text).
+    assert_eq!(r[col("longitude")], "-0.12");
+    assert_eq!(r[col("latitude")], "51.5");
+    assert_eq!(r[col("employee_count_estimate_seed")], "-5");
+    // Other rows: negative longitudes unchanged everywhere, and no text cell
+    // left starting with a formula character.
+    for row in &rows {
+        let lon = &row[col("longitude")];
+        assert!(lon.is_empty() || lon.parse::<f64>().is_ok(), "{lon:?}");
+        for (i, cell) in row.iter().enumerate() {
+            if !api::NUMERIC_EXPORT_COLUMNS.contains(&api::EXPORT_COLUMNS[i]) {
+                assert!(
+                    !cell.starts_with(['=', '+', '-', '@', '\t', '\r']),
+                    "{cell:?}"
+                );
+            }
+        }
+    }
+
+    // Only the CSV is protected: the JSON API returns the stored values.
+    let firm = s.json("/api/firms/900001").await;
+    assert_eq!(firm["name"], "=HYPERLINK(\"http://x.example\",\"click\")");
+    assert_eq!(firm["contacts"][0]["phone"], "+44 20 7946 0000");
+    assert_eq!(firm["longitude"], -0.12);
+}

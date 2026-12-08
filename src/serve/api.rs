@@ -71,6 +71,25 @@ fn json_value(v: Sql) -> Value {
     }
 }
 
+/// Spreadsheet formula injection guard for a text cell: a value starting
+/// with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so
+/// Excel and similar tools show it as text instead of running it.
+pub fn formula_safe(s: String) -> String {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s
+    }
+}
+
+/// Export columns written exactly as stored (never given the formula guard).
+pub const NUMERIC_EXPORT_COLUMNS: [&str; 4] = [
+    "latitude",
+    "longitude",
+    "client_facing_count",
+    "employee_count_estimate_seed",
+];
+
 fn csv_cell(v: Sql) -> String {
     match v {
         Sql::Null | Sql::Blob(_) => String::new(),
@@ -578,7 +597,8 @@ pub const EXPORT_COLUMNS: [&str; 22] = [
     "fca_url",
 ];
 
-/// `GET /api/export.csv?filters`: one row per firm passing the filters.
+/// `GET /api/export.csv?filters`: one row per firm passing the filters. Text
+/// cells get [`formula_safe`]; numeric columns are written as stored.
 pub async fn export_csv(
     State(st): State<AppState>,
     Query(pairs): Pairs,
@@ -610,8 +630,17 @@ pub async fn export_csv(
         let mut stmt = conn.prepare(&sql)?;
         let mut rows = stmt.query(params_from_iter(params))?;
         while let Some(r) = rows.next()? {
-            let record = (0..EXPORT_COLUMNS.len())
-                .map(|i| r.get(i).map(csv_cell))
+            let record = EXPORT_COLUMNS
+                .iter()
+                .enumerate()
+                .map(|(i, col)| {
+                    let cell = csv_cell(r.get(i)?);
+                    Ok(if NUMERIC_EXPORT_COLUMNS.contains(col) {
+                        cell
+                    } else {
+                        formula_safe(cell)
+                    })
+                })
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             out.write_record(&record)
                 .map_err(|e| ApiError::Internal(e.to_string()))?;
