@@ -1,7 +1,7 @@
 //! API handlers. Every list endpoint applies [`Filters`] through the same SQL
 //! condition, so the same filters select the same firms everywhere.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -12,7 +12,7 @@ use rusqlite::{Connection, params_from_iter};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::filters::{self, ApiQuery, Filters, status_label_sql};
+use super::filters::{self, ApiQuery, Facet, Filters, status_label_sql};
 use super::{ApiError, AppState, with_db};
 use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
 use crate::search::{self, MatchKind, counts_as_active};
@@ -534,9 +534,17 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
 
 // ---------- /api/filters ----------
 
-/// `GET /api/filters`: the values each filter can take.
-pub async fn filter_options(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
-    with_db(&st, |conn| {
+/// `GET /api/filters?q=...&filters`: every option for each filter, plus live
+/// counts. Each facet is counted with all the current filters except its own
+/// (and `q`, as search applies it), so an option's count is exactly the
+/// `total` /api/search returns when that option alone is selected in its
+/// facet. `counts.total` is the result count for the filters as given.
+pub async fn filter_options(
+    State(st): State<AppState>,
+    Query(pairs): Pairs,
+) -> Result<Json<Value>, ApiError> {
+    let ApiQuery { q, filters } = parse(&pairs)?;
+    with_db(&st, move |conn| {
         let networks: Vec<Value> = conn
             .prepare(
                 "SELECT f.frn, f.name,
@@ -554,7 +562,9 @@ pub async fn filter_options(State(st): State<AppState>) -> Result<Json<Value>, A
         let distinct = |sql: &str| -> rusqlite::Result<Vec<String>> {
             conn.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
         };
+        let counts = facet_counts(conn, q.as_deref(), &filters)?;
         Ok(Json(json!({
+            "query": q,
             "network": networks,
             "region": distinct("SELECT DISTINCT region FROM firm WHERE region IS NOT NULL ORDER BY 1")?,
             "type": distinct("SELECT DISTINCT type FROM firm WHERE type IS NOT NULL ORDER BY 1")?,
@@ -565,9 +575,66 @@ pub async fn filter_options(State(st): State<AppState>) -> Result<Json<Value>, A
             "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?,
             "active_only": { "default": true },
             "has_location": { "values": [true, false], "default": null },
+            "counts": counts,
         })))
     })
     .await
+}
+
+/// Live counts for /api/filters: `total`, and per facet an object of
+/// option -> number of firms (options with no firms are left out).
+pub fn facet_counts(
+    conn: &Connection,
+    q: Option<&str>,
+    filters: &Filters,
+) -> rusqlite::Result<Value> {
+    // With a query, only firms search matches count (as in /api/search).
+    let hits: Option<HashSet<String>> = match q {
+        Some(q) => Some(
+            search::search(conn, q, usize::MAX)?
+                .into_iter()
+                .map(|h| h.frn)
+                .collect(),
+        ),
+        None => None,
+    };
+    let keep = |frn: &str| hits.as_ref().is_none_or(|h| h.contains(frn));
+
+    let mut out = serde_json::Map::new();
+    let total = filtered_frns(conn, filters)?
+        .iter()
+        .filter(|f| keep(f))
+        .count();
+    out.insert("total".into(), total.into());
+
+    let status = status_label_sql();
+    for facet in Facet::ALL {
+        let (key, join) = match facet {
+            Facet::Network => (
+                "m.network_frn",
+                "JOIN network_member m ON m.member_frn = f.frn",
+            ),
+            Facet::Region => ("f.region", ""),
+            Facet::Type => ("f.type", ""),
+            Facet::Status => (status.as_str(), ""),
+            Facet::Service => ("s.service", "JOIN firm_service s ON s.frn = f.frn"),
+        };
+        let (cond, params) = filters.without(facet).sql();
+        let sql = format!(
+            "SELECT DISTINCT f.frn, {key} FROM firm f {join} WHERE {cond} AND {key} IS NOT NULL"
+        );
+        let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(params_from_iter(params))?;
+        while let Some(r) = rows.next()? {
+            let frn: String = r.get(0)?;
+            if keep(&frn) {
+                *counts.entry(r.get(1)?).or_default() += 1;
+            }
+        }
+        out.insert(facet.key().into(), json!(counts));
+    }
+    Ok(Value::Object(out))
 }
 
 // ---------- /api/export.csv ----------

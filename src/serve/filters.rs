@@ -109,7 +109,54 @@ fn parse_bool(key: &str, value: &str) -> Result<bool, String> {
     }
 }
 
+/// A list filter that /api/filters counts options for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facet {
+    Network,
+    Region,
+    Type,
+    Status,
+    Service,
+}
+
+impl Facet {
+    pub const ALL: [Facet; 5] = [
+        Facet::Network,
+        Facet::Region,
+        Facet::Type,
+        Facet::Status,
+        Facet::Service,
+    ];
+
+    /// The query key (also the key in the counts JSON).
+    pub fn key(self) -> &'static str {
+        match self {
+            Facet::Network => "network",
+            Facet::Region => "region",
+            Facet::Type => "type",
+            Facet::Status => "status",
+            Facet::Service => "service",
+        }
+    }
+}
+
 impl Filters {
+    /// These filters with `facet`'s own selection cleared. Counting a facet's
+    /// options against this gives, for each option, the number of firms the
+    /// results would hold with that option selected (and nothing else from
+    /// the same facet).
+    pub fn without(&self, facet: Facet) -> Filters {
+        let mut f = self.clone();
+        match facet {
+            Facet::Network => f.network.clear(),
+            Facet::Region => f.region.clear(),
+            Facet::Type => f.firm_type.clear(),
+            Facet::Status => f.status.clear(),
+            Facet::Service => f.service.clear(),
+        }
+        f
+    }
+
     /// A condition on `firm f` (always valid SQL, "1 = 1" for no filters)
     /// and its positional parameters, in order.
     pub fn sql(&self) -> (String, Vec<Value>) {

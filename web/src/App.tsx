@@ -1,31 +1,56 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { Banner } from './components/Banner'
+import type { ListNav } from './components/SearchBox'
+import { TopBar } from './components/TopBar'
+import { fromSearch, toParams, type Filters } from './filters'
+import { lastListSearch, rememberListSearch } from './lastList'
+import { FirmPage } from './pages/FirmPage'
+import { ListPage } from './pages/ListPage'
+import { NotFound } from './pages/NotFound'
+import { TAB_PATHS, matchRoute, navigate, useLocation } from './router'
 
-type Health = { status: 'loading' } | { status: 'ok'; body: string } | { status: 'error'; message: string }
+const query = (p: URLSearchParams) => (p.size ? `?${p}` : '')
 
-function App() {
-  const [health, setHealth] = useState<Health>({ status: 'loading' })
+export default function App() {
+  const { pathname, search } = useLocation()
+  const route = matchRoute(pathname)
+  const nav = useRef<ListNav>(null)
+  const onList = route.page === 'list'
+
+  // Off the list page, the search box and back links use the last list query.
+  const listSearch = onList ? search : lastListSearch()
+  const { q, filters } = fromSearch(listSearch)
+  const listTab = onList ? route.tab : 'list'
 
   useEffect(() => {
-    fetch('/api/health')
-      .then(async (res) => {
-        const body = await res.text()
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${body}`)
-        setHealth({ status: 'ok', body })
-      })
-      .catch((err: unknown) => setHealth({ status: 'error', message: String(err) }))
-  }, [])
+    if (onList) rememberListSearch(search)
+  }, [onList, search])
+
+  const go = (nextQ: string, nextFilters: Filters, replace: boolean) =>
+    navigate(TAB_PATHS[listTab] + query(toParams(nextQ, nextFilters)), { replace: replace && onList })
 
   return (
-    <main>
-      <h1>fca-market-map</h1>
-      <p>
-        API health:{' '}
-        {health.status === 'loading' && 'checking…'}
-        {health.status === 'ok' && <strong>{health.body}</strong>}
-        {health.status === 'error' && <span className="error">{health.message}</span>}
-      </p>
-    </main>
+    <div className="app">
+      <Banner />
+      <TopBar
+        q={q}
+        nav={nav}
+        homeHref={'/' + listSearch}
+        // Typing replaces the history entry; from a firm page it goes back to the list.
+        onSearch={(next) => go(next, filters, true)}
+      />
+      {route.page === 'list' && (
+        <ListPage
+          tab={route.tab}
+          q={q}
+          filters={filters}
+          search={search}
+          onFilters={(f) => go(q, f, false)}
+          nav={nav}
+        />
+      )}
+      {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} backHref={'/' + listSearch} />}
+      {route.page === 'not-found' && <NotFound />}
+    </div>
   )
 }
-
-export default App

@@ -308,6 +308,29 @@ else
     fetch "/api/firms/$SELF_REF_FRN" "$TMP/f2.json" >/dev/null
     check "/api/firms/$SELF_REF_FRN network label" "$SELF_REF_LABEL" "$(json "$TMP/f2.json" "d['network']['label']")"
     check "/api/firms/000000 status" "404" "$(fetch "/api/firms/000000" "$TMP/f3.json")"
+    # Facet counts: an option's count in /api/filters equals the search total
+    # once that option is selected (counts reflect the other filters).
+    # facet_vs_search "base query" facet: picks the facet's largest option.
+    facet_vs_search() {
+        local base=$1 key=$2 opt n total sep
+        fetch "/api/filters?$base" "$TMP/fc.json" >/dev/null
+        opt=$(json "$TMP/fc.json" "max(d['counts']['$key'].items(), key=lambda kv: kv[1])[0]")
+        n=$(json "$TMP/fc.json" "d['counts']['$key']['$opt']")
+        sep=${base:+&}
+        fetch "/api/search?$base$sep$key=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote_plus(sys.argv[1]))" "$opt")" \
+            "$TMP/fs.json" >/dev/null
+        total=$(json "$TMP/fs.json" "d['total']")
+        check "facet $key=$opt count = search total (${base:-no other filters})" "$n" "$total"
+    }
+    facet_vs_search "region=Scotland" network
+    facet_vs_search "" region
+    facet_vs_search "q=chester" type
+    facet_vs_search "network=$NETWORK_FRN&active_only=false" service
+    fetch "/api/filters?region=Scotland" "$TMP/fc.json" >/dev/null
+    fetch "/api/search?region=Scotland" "$TMP/fs.json" >/dev/null
+    check "/api/filters counts.total = search total (region=Scotland)" \
+        "$(json "$TMP/fs.json" "d['total']")" "$(json "$TMP/fc.json" "d['counts']['total']")"
+
     for path in /api/filters "/api/search?q=chester"; do
         check "GET $path status" "200" "$(fetch "$path" "$TMP/x.json")"
     done

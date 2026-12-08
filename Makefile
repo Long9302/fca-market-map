@@ -1,31 +1,38 @@
 SHELL := /bin/bash
-export PATH := $(HOME)/.cargo/bin:$(PATH)
+# Find cargo and node/npm even when the shell's PATH lacks them (rustup and
+# nvm installs). make 3.81 looks commands up with its original PATH, so the
+# tools are called by full path; the exported PATH serves their children
+# (npm needs node, check.sh calls cargo).
+NODE_BIN := $(patsubst %/node,%,$(lastword $(sort $(wildcard $(HOME)/.nvm/versions/node/*/bin/node))))
+export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
+CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
+NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
 .PHONY: setup collect build dev test check
 
 setup:
-	cargo fetch
-	cd web && npm install
+	$(CARGO) fetch
+	cd web && $(NPM) install
 	@test -f .env || cp .env.example .env
 
 collect:
-	cargo run --release -- collect --frns $(or $(FRNS),data/frns.txt) $(ARGS)
+	$(CARGO) run --release -- collect --frns $(or $(FRNS),data/frns.txt) $(ARGS)
 
 build:
-	cargo run -- build --seed data/gtm-firms-firm-only.json
+	$(CARGO) run -- build --seed data/gtm-firms-firm-only.json
 
 # API on :3000, Vite on :5173 (proxies /api to :3000). Ctrl-C stops both.
 dev:
-	cargo build
+	$(CARGO) build
 	@trap 'kill 0' EXIT; \
-	cargo run -- serve & \
-	(cd web && npm run dev) & \
+	$(CARGO) run -- serve & \
+	(cd web && $(NPM) run dev) & \
 	wait
 
 test:
-	cargo fmt --check
-	cargo clippy --all-targets -- -D warnings
-	cargo test
+	$(CARGO) fmt --check
+	$(CARGO) clippy --all-targets -- -D warnings
+	$(CARGO) test
 
 # Verify the whole back end against the real data (rebuilds data/market.sqlite).
 check:

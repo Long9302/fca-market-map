@@ -586,3 +586,55 @@ async fn export_protects_text_cells_not_numbers() {
     assert_eq!(firm["contacts"][0]["phone"], "+44 20 7946 0000");
     assert_eq!(firm["longitude"], -0.12);
 }
+
+/// Every facet count equals the search total with that option selected
+/// (its own facet's selection replaced, all other filters and `q` kept).
+#[tokio::test]
+async fn facet_counts_match_search_totals() {
+    let s = Server::start().await;
+    let cases = [
+        "",
+        "active_only=false",
+        "region=London",
+        "region=North+West&type=Appointed+Representative",
+        "service=Mortgages&active_only=false",
+        "network=900002",
+        "q=advice",
+        "q=advice&region=London&region=North+West",
+    ];
+    let enc = |v: &str| v.replace(' ', "+");
+    let mut checked = 0;
+    for case in cases {
+        let v = s.json(&format!("/api/filters?{case}")).await;
+        let counts = &v["counts"];
+        let total = s.json(&format!("/api/search?{case}")).await["total"].clone();
+        assert_eq!(counts["total"], total, "total: {case:?}");
+        for key in ["network", "region", "type", "status", "service"] {
+            // The case's other parameters, minus this facet's own.
+            let rest: Vec<&str> = case
+                .split('&')
+                .filter(|p| !p.is_empty() && !p.starts_with(&format!("{key}=")))
+                .collect();
+            for (option, n) in counts[key].as_object().unwrap() {
+                let mut params = rest.clone();
+                let own = format!("{key}={}", enc(option));
+                params.push(&own);
+                let path = format!("/api/search?{}", params.join("&"));
+                let got = &s.json(&path).await["total"];
+                assert_eq!(got, n, "{key}={option} under {case:?}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 40, "only {checked} counts checked");
+
+    // Counts reflect the other filters: with region=London, network 900002's
+    // count is its London members only.
+    let all = s.json("/api/filters").await;
+    let london = s.json("/api/filters?region=London").await;
+    assert_eq!(all["counts"]["network"]["900002"], 2);
+    assert_eq!(london["counts"]["network"]["900002"], 1);
+    // ...and a facet's own selection doesn't narrow its own counts.
+    assert_eq!(london["counts"]["region"], all["counts"]["region"]);
+    assert_eq!(s.get("/api/filters?bogus=1").await.status().as_u16(), 400);
+}
