@@ -12,6 +12,27 @@ export function httpUrl(raw: string): URL | null {
   }
 }
 
+/** A bare domain starting with "www.", e.g. "www.example.co.uk" (optional trailing slash, nothing else). */
+const BARE_WWW = /^www\.(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\/?$/i
+
+export interface LinkTarget {
+  /** What the link points at. */
+  href: string
+  url: URL
+}
+
+/**
+ * Where a stored value may link to: an http(s) URL as stored, or, with
+ * `bareWww`, a bare "www." domain as "https://" + the value. Anything else
+ * (javascript:, ftp:, other text) is null and is shown as plain text.
+ */
+export function linkTarget(raw: string, { bareWww = false } = {}): LinkTarget | null {
+  const text = raw.trim()
+  const href = httpUrl(text) ? text : bareWww && BARE_WWW.test(text) ? `https://${text}` : null
+  const url = href === null ? null : httpUrl(href)
+  return href !== null && url ? { href, url } : null
+}
+
 /** Host without a leading "www.", e.g. "abvision.co.uk". */
 export function domainOf(u: URL): string {
   return u.hostname.replace(/^www\./i, '')

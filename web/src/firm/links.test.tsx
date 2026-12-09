@@ -93,8 +93,18 @@ describe('both links', () => {
   })
 })
 
-describe('non-http values are plain text', () => {
-  const bad = ['javascript:alert(1)', 'ftp://example.com', 'www.example.com']
+describe('values that are not links are plain text', () => {
+  const bad = [
+    'javascript:alert(1)',
+    'ftp://example.com',
+    // Bare values link only when they are a plain "www." domain.
+    'example.com',
+    'www.example.com/about',
+    'www.example.com?x=1',
+    'www.exa mple.com',
+    'www.example',
+    'javascript:www.example.com',
+  ]
 
   it.each(bad)('website %s', (value) => {
     renderWebsite(value)
@@ -104,7 +114,7 @@ describe('non-http values are plain text', () => {
     expect(dd).toHaveTextContent(value)
   })
 
-  it.each(bad)('LinkedIn %s', (value) => {
+  it.each([...bad, 'www.example.com', 'www.linkedin.com/company/abvision-inc'])('LinkedIn %s', (value) => {
     renderLinkedIn(value)
     const dd = valueOf('LinkedIn')
     expect(dd.querySelector('a')).toBeNull()
@@ -114,6 +124,65 @@ describe('non-http values are plain text', () => {
   it('LinkedIn URL on another site', () => {
     renderLinkedIn('https://example.com/company/abvision-inc')
     expect(valueOf('LinkedIn').querySelector('a')).toBeNull()
+  })
+})
+
+describe('bare "www." websites', () => {
+  it.each([
+    ['www.example.com', 'https://www.example.com', 'example.com'],
+    ['  www.Example.co.uk/ ', 'https://www.Example.co.uk/', 'example.co.uk'],
+  ])('%j links to https:// + the value', (value, href, domain) => {
+    renderWebsite(value)
+    const dd = valueOf('Website')
+    const link = within(dd).getByRole('link')
+    expect(link).toHaveAttribute('href', href)
+    expect(link).toHaveAttribute('title', href)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link.firstChild?.textContent).toBe(NAME)
+    expect(within(dd).getByText(domain)).toHaveClass('muted', 'small')
+  })
+})
+
+describe('second firm: 1 FS Limited (FRN 467720)', () => {
+  const name = '1 FS Limited'
+  const website = 'https://www.1fsltd.co.uk'
+  const linkedin = 'https://www.linkedin.com/company/1fs-ltd'
+
+  it('website link', () => {
+    renderWebsite(website, name)
+    const dd = valueOf('Website')
+    const link = within(dd).getByRole('link')
+    expect(link.firstChild?.textContent).toBe(name)
+    expect(link).toHaveAttribute('href', website)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAttribute('title', website)
+    expect(within(dd).getByText('1fsltd.co.uk')).toHaveClass('muted', 'small')
+  })
+
+  it('LinkedIn link', () => {
+    renderLinkedIn(linkedin, name)
+    const dd = valueOf('LinkedIn')
+    const link = within(dd).getByRole('link')
+    expect(link.firstChild?.textContent).toBe(`${name} on LinkedIn`)
+    expect(link).toHaveAttribute('href', linkedin)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveAttribute('title', linkedin)
+    expect(within(dd).getByText('linkedin.com/company/1fs-ltd')).toHaveClass('muted', 'small')
+  })
+
+  it('a trailing slash shows the same muted text', () => {
+    renderWebsite(`${website}/`, name)
+    const dd = valueOf('Website')
+    expect(within(dd).getByRole('link')).toHaveAttribute('href', `${website}/`)
+    expect(within(dd).getByText('1fsltd.co.uk')).toHaveClass('muted', 'small')
+  })
+
+  it('a trailing slash on LinkedIn shows the same muted text', () => {
+    renderLinkedIn(`${linkedin}/`, name)
+    expect(within(valueOf('LinkedIn')).getByText('linkedin.com/company/1fs-ltd')).toBeInTheDocument()
   })
 })
 
