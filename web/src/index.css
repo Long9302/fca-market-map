@@ -339,7 +339,7 @@ h1, h2 { margin: 0; font-weight: 500; }
 .type-cell > * { flex: none; }
 .type-cell .type-network { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
 .type-cell .muted[aria-hidden] { white-space: pre; }
-abbr.type-kind { text-decoration: underline dotted; text-decoration-color: var(--muted); text-underline-offset: 2px; cursor: help; }
+abbr.type-kind { text-decoration: none; cursor: default; }
 .list .type-key { margin: 0; padding: 4px 12px; border-bottom: 1px solid var(--border); font-size: 11.5px; }
 .inferred-mark {
   margin-left: 6px; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 3px;
