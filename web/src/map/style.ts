@@ -1,25 +1,27 @@
-// Map colours and sizes. The three type colours are the reference dataviz
-// palette's first three dark-mode slots, validated all-pairs (CVD and
-// normal vision) and for 3:1 contrast against the dark page.
+// Map styles and sizes. Colours per theme live in mapTheme.ts.
 
 import type { StyleSpecification } from 'maplibre-gl'
+import type { Theme } from '../theme/theme'
+import { MAP_THEMES } from './mapTheme'
 import { UK_OUTLINE } from './ukOutline'
 
-export const BASE_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
-
-/** Used when the CARTO style or its tiles can't load: the same near-black
- *  background with a bundled UK and Ireland outline. No glyphs or sprite, so
- *  it needs nothing from the network (our layers are circles only). */
-export const FALLBACK_STYLE: StyleSpecification = {
-  version: 8,
-  name: 'UK outline (offline fallback)',
-  sources: { 'uk-outline': { type: 'geojson', data: UK_OUTLINE } },
-  layers: [
-    { id: 'background', type: 'background', paint: { 'background-color': '#151a1e' } },
-    { id: 'uk-land', type: 'fill', source: 'uk-outline', paint: { 'fill-color': '#0e0e0e' } },
-    { id: 'uk-coast', type: 'line', source: 'uk-outline', paint: { 'line-color': '#4a5560', 'line-width': 1 } },
-  ],
+/** Used when the CARTO style or its tiles can't load: a plain background
+ *  with a bundled UK and Ireland outline, in the theme's colours. No glyphs
+ *  or sprite, so it needs nothing from the network. */
+function fallbackStyle(theme: Theme): StyleSpecification {
+  const c = MAP_THEMES[theme].fallback
+  return {
+    version: 8,
+    name: `UK outline (offline fallback, ${theme})`,
+    sources: { 'uk-outline': { type: 'geojson', data: UK_OUTLINE } },
+    layers: [
+      { id: 'background', type: 'background', paint: { 'background-color': c.background } },
+      { id: 'uk-land', type: 'fill', source: 'uk-outline', paint: { 'fill-color': c.land } },
+      { id: 'uk-coast', type: 'line', source: 'uk-outline', paint: { 'line-color': c.coast, 'line-width': 1 } },
+    ],
+  }
 }
+export const FALLBACK_STYLES: Record<Theme, StyleSpecification> = { dark: fallbackStyle('dark'), light: fallbackStyle('light') }
 
 /** Give up on CARTO when its style hasn't loaded in this time. */
 export const STYLE_TIMEOUT_MS = 10_000
@@ -31,12 +33,6 @@ export const UK_VIEW = { longitude: -3.2, latitude: 54.6, zoom: 4.6 }
 /** West, south, east, north: panning stops a little beyond the UK. */
 export const UK_BOUNDS: [number, number, number, number] = [-14, 48.5, 5, 61.5]
 
-export const TYPE_COLOURS: { type: string; colour: string }[] = [
-  { type: 'Network', colour: '#338ced' },
-  { type: 'Appointed Representative', colour: '#e76624' },
-  { type: 'Directly authorised', colour: '#00a888' },
-]
-export const OTHER_COLOUR = '#9c9c9c'
 
 /** Seed headcount estimate as a number: a count, or the middle of a band
  *  like "11-50"; "1000+" counts as 1000. Null when missing or unreadable. */

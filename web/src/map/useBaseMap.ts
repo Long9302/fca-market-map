@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ErrorEvent, MapSourceDataEvent, MapStyleDataEvent } from 'react-map-gl/maplibre'
 import { OWN_SOURCE_IDS } from './boundaries'
-import { BASE_STYLE, FALLBACK_STYLE, STYLE_TIMEOUT_MS, TILE_FAILURES } from './style'
+import type { Theme } from '../theme/theme'
+import { MAP_THEMES } from './mapTheme'
+import { FALLBACK_STYLES, STYLE_TIMEOUT_MS, TILE_FAILURES } from './style'
 
 /** Our own sources, whose errors say nothing about the base map. */
 const OWN_SOURCES = new Set(OWN_SOURCE_IDS)
 
-/** The CARTO base map, falling back to the bundled UK outline when its style
+/** The CARTO base map for the theme, falling back to the bundled UK outline when its style
  *  fails or times out, or when its tiles keep failing before any loads. */
-export function useBaseMap() {
+export function useBaseMap(theme: Theme) {
   const [fallback, setFallback] = useState(false)
   const styleLoaded = useRef(false)
   const tileLoaded = useRef(false)
@@ -44,5 +46,5 @@ export function useBaseMap() {
     if (e.dataType === 'source' && e.tile && !OWN_SOURCES.has(e.sourceId)) tileLoaded.current = true
   }, [])
 
-  return { mapStyle: fallback ? FALLBACK_STYLE : BASE_STYLE, fallback, onStyleLoaded, onError, onData }
+  return { mapStyle: fallback ? FALLBACK_STYLES[theme] : MAP_THEMES[theme].baseStyle, fallback, onStyleLoaded, onError, onData }
 }

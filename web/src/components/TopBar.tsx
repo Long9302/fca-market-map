@@ -1,4 +1,5 @@
 import type { ReactNode, RefObject } from 'react'
+import { ThemeSwitch } from '../theme/ThemeSwitch'
 import { Link } from './Link'
 import { type ListNav, SearchBox } from './SearchBox'
 
@@ -41,7 +42,10 @@ export function TopBar({ crumbs, q, onSearch, nav, actions }: Props) {
         </ol>
       </nav>
       <SearchBox value={q} onSearch={onSearch} nav={nav} />
-      {actions && <div className="topbar-actions">{actions}</div>}
+      <div className="topbar-actions">
+        {actions}
+        <ThemeSwitch />
+      </div>
     </div>
   )
 }

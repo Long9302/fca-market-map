@@ -5,6 +5,24 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>fca-market-map</title>
+    <!-- Theme before first paint (no flash): the saved choice, else the OS
+         setting. Same key and rules as src/theme/theme.ts. -->
+    <script>
+      (function () {
+        var c = 'system'
+        try { c = localStorage.getItem('fca-map-theme') || 'system' } catch (e) {}
+        var t = c === 'light' || c === 'dark' ? c : 'dark'
+        if (t === 'dark' && c !== 'dark') {
+          try { if (matchMedia('(prefers-color-scheme: light)').matches) t = 'light' } catch (e) {}
+        }
+        document.documentElement.dataset.theme = t
+        document.documentElement.style.colorScheme = t
+      })()
+    </script>
+    <style>
+      html { background: #111217; color: #dcdde0; }
+      html[data-theme='light'] { background: #f6f7f9; color: #1d2026; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

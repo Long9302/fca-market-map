@@ -20,17 +20,14 @@ import {
   firstBaseLabelLayer,
   BOUNDARY_FILES,
   ONS_ATTRIBUTION,
-  districtFill,
-  districtLabel,
-  districtLine,
-  regionFill,
-  regionLabel,
-  regionLine,
+  boundaryLayers,
 } from './boundaries'
 import { baseLabelReadability } from './baseLabels'
 import { FallbackPlaces } from './FallbackPlaces'
 import { FirmPanel } from './FirmPanel'
 import { MapLegend } from './MapLegend'
+import { MAP_THEMES, type MapPalette } from './mapTheme'
+import { type Theme, useTheme } from '../theme/theme'
 import { useHoverPanel } from './useHoverPanel'
 import { PLACES_ATTRIBUTION, PLACES_FILE } from './places'
 import { useBaseMap } from './useBaseMap'
@@ -38,8 +35,6 @@ import { maplibregl } from './worker'
 import { fmt } from '../text'
 import {
   DEFAULT_RADIUS,
-  OTHER_COLOUR,
-  TYPE_COLOURS,
   UK_BOUNDS,
   UK_VIEW,
   headcount,
@@ -66,23 +61,19 @@ interface AreaHover {
   name: string
 }
 
-const colourExpr = [
-  'match',
-  ['get', 'type'],
-  ...TYPE_COLOURS.flatMap((t) => [t.type, t.colour]),
-  OTHER_COLOUR,
-] as unknown as string
+const colourExpr = (p: MapPalette) =>
+  ['match', ['get', 'type'], ...p.types.flatMap((t) => [t.type, t.colour]), p.other] as unknown as string
 
-function pointLayer(sized: boolean): LayerProps {
+function pointLayer(sized: boolean, p: MapPalette): LayerProps {
   return {
     id: 'firm-points',
     type: 'circle',
     paint: {
-      'circle-color': colourExpr,
+      'circle-color': colourExpr(p),
       'circle-radius': sized ? (['get', 'radius'] as unknown as number) : DEFAULT_RADIUS,
       'circle-opacity': 0.85,
       'circle-stroke-width': 1,
-      'circle-stroke-color': '#0f1113',
+      'circle-stroke-color': p.pointStroke,
     },
   }
 }
@@ -97,11 +88,20 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const [area, setArea] = useState<AreaHover | null>(null)
   const areas = useAreas(filters)
   const panel = useHoverPanel<PanelContent>()
-  const base = useBaseMap()
+  const { theme } = useTheme()
+  const palette = MAP_THEMES[theme]
+  const layers = useMemo(() => boundaryLayers(palette), [palette])
+  const base = useBaseMap(theme)
   // The base map's first label layer: our boundary layers go below it, so its
-  // place names draw on top. Firm points stay above everything.
-  const [baseLabels, setBaseLabels] = useState<string | null>(null)
-  const below = !base.fallback && baseLabels ? baseLabels : 'firm-points'
+  // place names draw on top. Firm points stay above everything. Recorded per
+  // theme: after a theme switch our layers sit under the firm points until
+  // the new base style has loaded and its label layer is known.
+  const [baseLabels, setBaseLabels] = useState<{ theme: Theme; id: string } | null>(null)
+  const below = !base.fallback && baseLabels?.theme === theme ? baseLabels.id : 'firm-points'
+  const themeRef = useRef(theme)
+  useEffect(() => {
+    themeRef.current = theme
+  }, [theme])
 
   const features = data.data?.features
   const index = useMemo(() => {
@@ -244,9 +244,18 @@ export default function MapTab({ filters }: { filters: Filters }) {
             onLoad={() => {
               base.onStyleLoaded()
               const map = mapRef.current?.getMap()
-              if (map && !base.fallback) {
-                baseLabelReadability(map)
-                setBaseLabels(firstBaseLabelLayer(map.getStyle().layers ?? []))
+              if (map) {
+                // Each base style (first load, theme switch, fallback):
+                // restyle its place labels and find where our layers go.
+                // Our sources and layers re-add themselves (react-map-gl).
+                const onStyle = () => {
+                  const t = themeRef.current
+                  baseLabelReadability(map, MAP_THEMES[t])
+                  const id = firstBaseLabelLayer(map.getStyle().layers ?? [])
+                  setBaseLabels(id ? { theme: t, id } : null)
+                }
+                map.on('style.load', onStyle)
+                onStyle()
               }
               updateView()
             }}
@@ -262,27 +271,27 @@ export default function MapTab({ filters }: { filters: Filters }) {
           >
             <NavigationControl position="top-right" showCompass={false} />
             <Source id="firms" type="geojson" data={points}>
-              <Layer {...pointLayer(sized)} />
+              <Layer {...pointLayer(sized, palette)} />
             </Source>
             {/* Boundaries and area names: above the base map's land and roads,
                 below its place labels (which also win label collisions), and
                 below the firm points. */}
             <Source id="regions" type="geojson" data={BOUNDARY_FILES.regions} promoteId="code" attribution={ONS_ATTRIBUTION}>
-              <Layer {...regionFill} beforeId={below} />
-              <Layer {...regionLine} beforeId={below} />
+              <Layer {...layers.regionFill} beforeId={below} />
+              <Layer {...layers.regionLine} beforeId={below} />
             </Source>
             <Source id="districts" type="geojson" data={BOUNDARY_FILES.districts} promoteId="code" attribution={ONS_ATTRIBUTION}>
-              <Layer {...districtFill} beforeId={below} />
-              <Layer {...districtLine} beforeId={below} />
+              <Layer {...layers.districtFill} beforeId={below} />
+              <Layer {...layers.districtLine} beforeId={below} />
             </Source>
             {/* Labels need the base map's glyphs: none in the offline fallback. */}
             {!base.fallback && (
               <>
                 <Source id="region-labels" type="geojson" data={BOUNDARY_FILES.regionLabels}>
-                  <Layer {...regionLabel} beforeId={below} />
+                  <Layer {...layers.regionLabel} beforeId={below} />
                 </Source>
                 <Source id="district-labels" type="geojson" data={BOUNDARY_FILES.districtLabels}>
-                  <Layer {...districtLabel} beforeId={below} />
+                  <Layer {...layers.districtLabel} beforeId={below} />
                 </Source>
               </>
             )}
@@ -339,7 +348,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
               </p>
             )}
           </div>
-          <MapLegend features={features} sized={sized} />
+          <MapLegend features={features} sized={sized} palette={palette} />
         </div>
         <FirmPanel
           title={panelView?.title ?? null}
