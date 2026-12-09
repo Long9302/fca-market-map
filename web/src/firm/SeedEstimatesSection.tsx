@@ -1,8 +1,10 @@
 import type { SeedEstimates } from '../api/types'
+import { NamedLink } from './NamedLink'
+import { shortUrl } from './urls'
 import { Row, Section } from './Section'
 
 /** Third-party seed estimates: kept apart from FCA data. */
-export function SeedEstimatesSection({ seed }: { seed: SeedEstimates | null }) {
+export function SeedEstimatesSection({ seed, firmName }: { seed: SeedEstimates | null; firmName: string | null }) {
   return (
     <Section title="Seed estimates (not FCA data)" className="card-seed">
       {seed === null ? (
@@ -12,22 +14,21 @@ export function SeedEstimatesSection({ seed }: { seed: SeedEstimates | null }) {
           <dl className="facts">
             <Row label="Headcount (estimate)">{seed.employee_count_estimate ?? '—'}</Row>
             <Row label="Year founded">{seed.year_founded ?? '—'}</Row>
-            <Row label="LinkedIn">{seed.linkedin ? <LinkedIn url={seed.linkedin} /> : '—'}</Row>
+            <Row label="LinkedIn">{seed.linkedin ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : '—'}</Row>
           </dl>
           <p className="muted small">{seed.note}</p>
+          <p className="muted small">
+            Website and LinkedIn were matched by name in the seed and may belong to a different company.
+          </p>
         </>
       )}
     </Section>
   )
 }
 
-function LinkedIn({ url }: { url: string }) {
-  const href = /^https?:\/\//i.test(url) ? url : `https://${url}`
-  return /^https?:\/\/([a-z0-9-]+\.)*linkedin\.com\//i.test(href) ? (
-    <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="external">
-      {url}
-    </a>
-  ) : (
-    <>{url}</>
-  )
+/** A LinkedIn link, only when the URL is http(s) on linkedin.com; otherwise plain text. */
+function LinkedIn({ url, firmName }: { url: string; firmName: string | null }) {
+  const onLinkedIn = /^https?:\/\/([a-z0-9-]+\.)*linkedin\.com(\/|$)/i.test(url.trim())
+  if (!onLinkedIn) return <span className="named-link-plain">{url}</span>
+  return <NamedLink raw={url} label={() => `${firmName ?? 'This firm'} on LinkedIn`} sub={shortUrl} />
 }

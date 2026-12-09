@@ -30,12 +30,12 @@ export function FirmPage({ frn }: { frn: string }) {
           <FirmHeader firm={firm.data} />
           <IssuesSection issues={firm.data.data_issues} />
           <div className="cards">
-            <ContactSection contacts={firm.data.contacts} />
+            <ContactSection contacts={firm.data.contacts} firmName={firm.data.name} />
             <LocationSection firm={firm.data} />
             <NetworkSection firm={firm.data} />
             <ServicesSection services={firm.data.services} />
             <RegisterPlaceholders />
-            <SeedEstimatesSection seed={firm.data.seed_estimates} />
+            <SeedEstimatesSection seed={firm.data.seed_estimates} firmName={firm.data.name} />
             {firm.data.members && <MembersSection members={firm.data.members} />}
           </div>
         </>

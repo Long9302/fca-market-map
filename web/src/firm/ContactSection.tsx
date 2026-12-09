@@ -1,16 +1,7 @@
 import type { Contact } from '../api/types'
+import { NamedLink } from './NamedLink'
+import { domainOf } from './urls'
 import { Row, Section } from './Section'
-
-/** Only http(s) links become clickable. */
-function webHref(site: string): string | null {
-  const url = /^https?:\/\//i.test(site) ? site : `https://${site}`
-  try {
-    const u = new URL(url)
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null
-  } catch {
-    return null
-  }
-}
 
 /** Address lines, adding town and postcode only when the lines lack them. */
 function address(c: Contact): string | null {
@@ -20,7 +11,7 @@ function address(c: Contact): string | null {
   return parts.filter(Boolean).join(', ') || null
 }
 
-export function ContactSection({ contacts }: { contacts: Contact[] }) {
+export function ContactSection({ contacts, firmName }: { contacts: Contact[]; firmName: string | null }) {
   return (
     <Section title="Contact and address">
       {contacts.length === 0 && <p className="muted">No contact details in the seed.</p>}
@@ -29,7 +20,7 @@ export function ContactSection({ contacts }: { contacts: Contact[] }) {
           <Row label="Address">{address(c)}</Row>
           <Row label="Phone">{c.phone && <a href={`tel:${c.phone.replace(/\s+/g, '')}`}>{c.phone}</a>}</Row>
           <Row label="Email">{c.email && <a href={`mailto:${c.email}`}>{c.email}</a>}</Row>
-          <Row label="Website">{c.website && <WebLink site={c.website} />}</Row>
+          <Row label="Website">{c.website && <NamedLink raw={c.website} label={(u) => firmName ?? domainOf(u)} sub={domainOf} />}</Row>
           <Row label="Contact">{c.contact_name}</Row>
         </dl>
       ))}
@@ -37,13 +28,3 @@ export function ContactSection({ contacts }: { contacts: Contact[] }) {
   )
 }
 
-function WebLink({ site }: { site: string }) {
-  const href = webHref(site)
-  return href ? (
-    <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="external">
-      {site}
-    </a>
-  ) : (
-    <>{site}</>
-  )
-}
