@@ -65,6 +65,13 @@ pub struct Summary {
     /// Directly authorised firms with a network (status_network_conflict),
     /// by status.
     pub status_network_conflict: Vec<(String, i64)>,
+    /// Firms in scope (seed firms meeting [`SCOPE_SERVICES`], plus network
+    /// stubs) and seed firms out of scope.
+    pub in_scope: i64,
+    pub out_of_scope: i64,
+    /// Out-of-scope seed firms missing each scope service (a firm missing
+    /// two counts under both).
+    pub missing_service: Vec<(String, i64)>,
     /// Set once geocoding has run.
     pub geo: Option<geocode::GeoSummary>,
     /// Firms in the search index, once built.
@@ -133,6 +140,17 @@ impl fmt::Display for Summary {
         for (status, n) in &self.status_network_conflict {
             write!(f, "\n  {n:>7}  {status}")?;
         }
+        write!(
+            f,
+            "\nScope (services include {}): {} in scope, {} out of scope",
+            SCOPE_SERVICES.join(", "),
+            self.in_scope,
+            self.out_of_scope
+        )?;
+        write!(f, "\nOut-of-scope firms by missing service:")?;
+        for (service, n) in &self.missing_service {
+            write!(f, "\n  {n:>7}  no {service}")?;
+        }
         if let Some(geo) = &self.geo {
             write!(f, "\n{geo}")?;
         }
@@ -149,6 +167,11 @@ pub const ISSUE_SELF_REFERENCE: &str = "network_self_reference";
 pub const ISSUE_NAME_UNLINKED: &str = "network_name_unlinked";
 pub const ISSUE_MULTIPLE_POSTCODES: &str = "multiple_postcodes";
 pub const ISSUE_INVALID_POSTCODE: &str = "invalid_postcode";
+/// A seed firm whose services don't include every one of [`SCOPE_SERVICES`];
+/// detail: the services it does list ("(none)" if none).
+pub const ISSUE_OUT_OF_SCOPE: &str = "out_of_scope_services";
+/// A seed firm is in scope only if its services include all of these.
+pub const SCOPE_SERVICES: [&str; 3] = ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"];
 /// A firm typed Directly authorised (closed ones included) that has a network
 /// link or names a network in the seed: its status and network disagree.
 pub const ISSUE_STATUS_NETWORK_CONFLICT: &str = "status_network_conflict";
@@ -531,6 +554,8 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         params![ISSUE_STATUS_NETWORK_CONFLICT, TYPE_DA],
     )?;
 
+    apply_scope(conn)?;
+
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
     let group = |sql: &str| -> rusqlite::Result<Vec<(String, i64)>> {
         conn.prepare(sql)?
@@ -584,6 +609,17 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
             .map(|(_, n)| n)
             .sum::<i64>()],
     )?;
+    summary.in_scope = count("SELECT COUNT(*) FROM firm WHERE in_scope = 1")?;
+    summary.out_of_scope = count("SELECT COUNT(*) FROM firm WHERE in_scope = 0")?;
+    for service in SCOPE_SERVICES {
+        let n = conn.query_row(
+            "SELECT COUNT(*) FROM firm f WHERE f.in_scope = 0
+               AND NOT EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = ?1)",
+            [service],
+            |r| r.get::<_, i64>(0),
+        )?;
+        summary.missing_service.push((service.to_string(), n));
+    }
     summary.self_referencing = conn
         .prepare(
             "SELECT d.frn, f.name FROM data_issue d LEFT JOIN firm f ON f.frn = d.frn
@@ -592,6 +628,35 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(summary)
+}
+
+/// Sets `firm.in_scope`: a seed firm is in scope only if its services include
+/// all of [`SCOPE_SERVICES`]; network stubs (no services in the seed) always
+/// are. Each out-of-scope firm gets an [`ISSUE_OUT_OF_SCOPE`] row listing the
+/// services it does have. Nothing is deleted.
+pub fn apply_scope(conn: &Connection) -> rusqlite::Result<()> {
+    let marks = SCOPE_SERVICES.map(|s| format!("'{s}'")).join(", ");
+    conn.execute(
+        &format!(
+            "UPDATE firm SET in_scope = CASE
+                 WHEN source = '{SOURCE_SEED}' THEN
+                     (SELECT COUNT(*) FROM firm_service s
+                      WHERE s.frn = firm.frn AND s.service IN ({marks})) = {n}
+                 ELSE 1 END",
+            n = SCOPE_SERVICES.len()
+        ),
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO data_issue (frn, issue, detail)
+         SELECT f.frn, ?1,
+                COALESCE((SELECT group_concat(service, ', ') FROM
+                            (SELECT service FROM firm_service s WHERE s.frn = f.frn ORDER BY service)),
+                         '(none)')
+         FROM firm f WHERE f.in_scope = 0 ORDER BY f.frn",
+        [ISSUE_OUT_OF_SCOPE],
+    )?;
+    Ok(())
 }
 
 /// Integer if it parses as one, otherwise the original text (e.g. "11-50").

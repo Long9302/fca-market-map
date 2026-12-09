@@ -26,6 +26,7 @@ expression: "s.json(\"/api/firms/900003\").await"
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900003",
   "frn": "900003",
   "has_location": true,
+  "in_scope": true,
   "is_active": true,
   "is_directly_authorised": false,
   "is_network": false,
@@ -45,6 +46,7 @@ expression: "s.json(\"/api/firms/900003\").await"
   },
   "postcode": "ZZ3 3CC",
   "region": "North West",
+  "scope_missing": [],
   "seed_estimates": {
     "employee_count_estimate": 3,
     "linkedin": null,
@@ -55,7 +57,10 @@ expression: "s.json(\"/api/firms/900003\").await"
   },
   "seed_network_name": "Testnet Partners Ltd",
   "services": [
-    "Pensions"
+    "ADVISORY",
+    "INVESTMENT",
+    "Pensions",
+    "RETIREMENT_PLANNING"
   ],
   "source": "gtm_seed",
   "status": "Appointed Representative",

@@ -15,6 +15,7 @@ expression: "s.json(\"/api/firms/999999\").await"
   "fca_url": null,
   "frn": "999999",
   "has_location": false,
+  "in_scope": true,
   "is_active": null,
   "is_directly_authorised": null,
   "is_network": true,
@@ -34,12 +35,14 @@ expression: "s.json(\"/api/firms/999999\").await"
         "status": "Appointed Representative - Introducer",
         "type": "Appointed Representative"
       }
-    ]
+    ],
+    "out_of_scope": 0
   },
   "name": "Phantom Network Ltd",
   "network": null,
   "postcode": null,
   "region": null,
+  "scope_missing": [],
   "seed_estimates": null,
   "seed_network_name": null,
   "services": [],

@@ -147,7 +147,13 @@ export interface Firm {
   contacts: Contact[]
   services: string[]
   network: NetworkLink | null
-  members: { count: number; list: Member[] } | null
+  /** In-scope members only; `out_of_scope` counts the members left out. */
+  members: { count: number; list: Member[]; out_of_scope?: number } | null
+  /** False for a firm hidden by default: its services lack one of
+   *  advisory, retirement planning and investment. */
+  in_scope?: boolean
+  /** The scope services it lacks (service codes); empty when in scope. */
+  scope_missing?: string[]
   data_issues: DataIssue[]
   seed_estimates: SeedEstimates | null
 }

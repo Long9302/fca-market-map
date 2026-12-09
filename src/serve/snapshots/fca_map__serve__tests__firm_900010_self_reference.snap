@@ -31,6 +31,7 @@ expression: "s.json(\"/api/firms/900010\").await"
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900010",
   "frn": "900010",
   "has_location": false,
+  "in_scope": true,
   "is_active": true,
   "is_directly_authorised": false,
   "is_network": false,
@@ -50,6 +51,7 @@ expression: "s.json(\"/api/firms/900010\").await"
   },
   "postcode": "ZZ10 1KK",
   "region": null,
+  "scope_missing": [],
   "seed_estimates": {
     "employee_count_estimate": null,
     "linkedin": null,
@@ -59,7 +61,11 @@ expression: "s.json(\"/api/firms/900010\").await"
     "year_founded": null
   },
   "seed_network_name": "Ivy Financial Ltd",
-  "services": [],
+  "services": [
+    "ADVISORY",
+    "INVESTMENT",
+    "RETIREMENT_PLANNING"
+  ],
   "source": "gtm_seed",
   "status": "Appointed Representative",
   "status_label": "Appointed Representative",

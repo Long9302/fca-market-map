@@ -39,6 +39,12 @@ export function FilterPanel({ q, filters, onChange }: Props) {
           checked={filters.has_location === true}
           onChange={(on) => onChange({ ...filters, has_location: on ? true : null })}
         />
+        <Toggle
+          label="Include firms without advisory, retirement and investment services"
+          hint="Normally hidden: outside the market map's scope"
+          checked={filters.include_out_of_scope}
+          onChange={(on) => onChange({ ...filters, include_out_of_scope: on })}
+        />
       </div>
 
       {options.isPending && <p className="muted facet">Loading filters…</p>}

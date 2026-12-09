@@ -211,8 +211,14 @@ async fn search_applies_filters() {
 #[tokio::test]
 async fn search_pages_default_to_50_and_browse_without_query() {
     let s = Server::start().await;
+    // 14 firms, 2 of them out of scope (hidden unless included).
     let v = s.json("/api/search?active_only=false").await;
-    assert_eq!(v["total"], 14);
+    assert_eq!(v["total"], 12);
+    let all = s
+        .json("/api/search?active_only=false&include_out_of_scope=true")
+        .await;
+    assert_eq!(all["total"], 14);
+    let v = all;
     assert_eq!(v["page"], 1);
     assert_eq!(v["page_size"], 50);
     assert_eq!(v["page_count"], 1);
@@ -229,6 +235,7 @@ async fn pages_join_up_without_duplicates_or_gaps() {
     let cases = [
         "active_only=false",
         "",
+        "include_out_of_scope=true&active_only=false",
         "q=ltd&active_only=false",
         "q=advice",
         "region=London&region=North+West&active_only=false",
@@ -400,7 +407,7 @@ async fn search_hits_carry_every_column_field() {
     let s = Server::start().await;
     for url in [
         "/api/search?active_only=false",
-        "/api/search?active_only=false&q=testnet",
+        "/api/search?active_only=false&include_out_of_scope=true&q=testnet",
     ] {
         let v = s.json(url).await;
         let hit = v["results"][0].as_object().unwrap();
@@ -573,7 +580,11 @@ async fn map_is_geojson_of_placed_firms() {
     let v = s.json("/api/map").await;
     assert_eq!(v["type"], "FeatureCollection");
     let features = v["features"].as_array().unwrap();
-    assert_eq!(features.len(), PLACED.len());
+    // 900002 (Testnet Partners, out of scope) is placed but hidden.
+    assert_eq!(features.len(), PLACED.len() - 1);
+    assert!(!features.iter().any(|f| f["properties"]["frn"] == "900002"));
+    let all = s.json("/api/map?include_out_of_scope=true").await;
+    assert_eq!(all["features"].as_array().unwrap().len(), PLACED.len());
     let f = features
         .iter()
         .find(|f| f["properties"]["frn"] == "900003")
@@ -644,7 +655,14 @@ async fn filter_options() {
     );
     assert_eq!(
         v["service"],
-        serde_json::json!(["Investments", "Mortgages", "Pensions"])
+        serde_json::json!([
+            "ADVISORY",
+            "INVESTMENT",
+            "Investments",
+            "Mortgages",
+            "Pensions",
+            "RETIREMENT_PLANNING"
+        ])
     );
     assert_eq!(
         v["type"],
@@ -670,7 +688,11 @@ async fn export_csv_rows() {
         .records()
         .map(|r| r.unwrap().iter().map(String::from).collect())
         .collect();
-    assert_eq!(rows.len(), 13, "14 firms minus the closed one");
+    assert_eq!(
+        rows.len(),
+        11,
+        "14 firms minus the closed one and the two out of scope"
+    );
     let col = |name: &str| api::EXPORT_COLUMNS.iter().position(|c| *c == name).unwrap();
     let row = |frn: &str| rows.iter().find(|r| r[0] == frn).unwrap().clone();
 
@@ -712,6 +734,9 @@ async fn same_filters_same_firms_everywhere() {
         "has_location=true",
         "has_location=false",
         "type=Network&has_location=false&active_only=false",
+        "include_out_of_scope=true",
+        "include_out_of_scope=true&active_only=false&network=900002",
+        "include_out_of_scope=false&service=Mortgages",
     ];
     for filters in cases {
         let search = s.json(&format!("/api/search?{filters}")).await;
@@ -748,8 +773,15 @@ async fn same_filters_same_firms_everywhere() {
 
     // Spot checks on what the filters mean.
     let count = |v: Value| v["total"].as_u64().unwrap();
-    assert_eq!(count(s.json("/api/overview").await), 13);
-    assert_eq!(count(s.json("/api/overview?active_only=false").await), 14);
+    assert_eq!(count(s.json("/api/overview").await), 11);
+    assert_eq!(count(s.json("/api/overview?active_only=false").await), 12);
+    assert_eq!(
+        count(
+            s.json("/api/overview?active_only=false&include_out_of_scope=true")
+                .await
+        ),
+        14
+    );
     assert_eq!(count(s.json("/api/overview?network=900002").await), 2);
     assert_eq!(
         count(
@@ -758,7 +790,7 @@ async fn same_filters_same_firms_everywhere() {
         ),
         3
     );
-    assert_eq!(count(s.json("/api/overview?has_location=true").await), 5);
+    assert_eq!(count(s.json("/api/overview?has_location=true").await), 4);
 }
 
 #[tokio::test]
@@ -774,12 +806,13 @@ async fn search_with_query_matches_export_for_same_filters() {
 #[tokio::test]
 async fn rebuilt_database_is_picked_up_without_restart() {
     let s = Server::start().await;
-    assert_eq!(s.json("/api/overview").await["total"], 13);
-    // Rebuild without two firms and swap it in, as `fca-map build` does.
+    assert_eq!(s.json("/api/overview").await["total"], 11);
+    // Rebuild without two firms (900011 already out of scope) and swap it
+    // in, as `fca-map build` does.
     let tmp = s.db.with_extension("sqlite.tmp");
     build_db(&tmp, &["900001", "900011"]);
     fs::rename(&tmp, &s.db).unwrap();
-    assert_eq!(s.json("/api/overview").await["total"], 11);
+    assert_eq!(s.json("/api/overview").await["total"], 10);
     assert_eq!(s.get("/api/firms/900001").await.status(), 404);
 }
 
@@ -950,7 +983,18 @@ async fn facet_counts_match_search_totals() {
 #[tokio::test]
 async fn areas_count_placed_firms_by_region_and_district() {
     let s = Server::start().await;
-    let v = s.json("/api/areas?active_only=false").await;
+    // 900002 (West Midlands) is out of scope: hidden by default.
+    let scoped = s.json("/api/areas?active_only=false").await;
+    assert_eq!(
+        scoped["regions"],
+        serde_json::json!([
+            { "name": "London", "count": 2 },
+            { "name": "North West", "count": 2 },
+        ])
+    );
+    let v = s
+        .json("/api/areas?active_only=false&include_out_of_scope=true")
+        .await;
     assert_eq!(
         v["regions"],
         serde_json::json!([
@@ -1088,4 +1132,84 @@ fn overview_charts_add_up(o: &Value, filters: &str) {
             .is_empty(),
         "{filters}"
     );
+}
+
+/// Scope: firms without advisory, retirement planning and investment are
+/// hidden everywhere by default, shown with include_out_of_scope=true, and
+/// still open directly with a note of what they lack.
+#[tokio::test]
+async fn out_of_scope_firms_are_hidden_by_default() {
+    let s = Server::start().await;
+    let hidden = ["900002", "900011"];
+    let everywhere = |q: &str| {
+        [
+            format!("/api/search?active_only=false&page_size=200{q}"),
+            format!("/api/map?active_only=false{q}"),
+        ]
+    };
+    for url in everywhere("") {
+        let body = s.json(&url).await.to_string();
+        for frn in hidden {
+            assert!(
+                !body.contains(&format!("\"frn\":\"{frn}\"")),
+                "{url} shows {frn}"
+            );
+        }
+    }
+    let export = s.csv("/api/export.csv?active_only=false").await;
+    assert!(export.iter().all(|r| !hidden.contains(&r[0].as_str())));
+    // Search text doesn't find them either, unless included.
+    assert_eq!(
+        s.json("/api/search?q=juniper&active_only=false").await["total"],
+        0
+    );
+    assert_eq!(
+        s.json("/api/search?q=juniper&active_only=false&include_out_of_scope=true")
+            .await["total"],
+        1
+    );
+    // Filter counts: the Mortgages service is only listed by out-of-scope 900002.
+    let f = s.json("/api/filters?active_only=false").await;
+    assert_eq!(f["counts"]["service"]["Mortgages"], Value::Null);
+    let f = s
+        .json("/api/filters?active_only=false&include_out_of_scope=true")
+        .await;
+    assert_eq!(f["counts"]["service"]["Mortgages"], 1);
+
+    // The firm page still opens, flagged with what it lacks.
+    let firm = s.json("/api/firms/900002").await;
+    assert_eq!(firm["in_scope"], false);
+    assert_eq!(
+        firm["scope_missing"],
+        serde_json::json!(["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"])
+    );
+    let issue = firm["data_issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["issue"] == "out_of_scope_services")
+        .unwrap();
+    assert_eq!(issue["detail"], "Mortgages");
+    let juniper = s.json("/api/firms/900011").await;
+    assert_eq!(juniper["in_scope"], false);
+    assert_eq!(
+        juniper["data_issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["issue"] == "out_of_scope_services")
+            .unwrap()["detail"],
+        "(none)"
+    );
+    let acme = s.json("/api/firms/900001").await;
+    assert_eq!(acme["in_scope"], true);
+    assert_eq!(acme["scope_missing"], serde_json::json!([]));
+
+    // Network stubs are always in scope (the seed lists no services for them).
+    assert_eq!(s.json("/api/firms/999999").await["in_scope"], true);
+
+    // An out-of-scope network keeps its in-scope members, and its member
+    // counts leave out-of-scope members out.
+    assert_eq!(firm["members"]["count"], 2);
+    assert_eq!(firm["members"]["out_of_scope"], 0);
 }

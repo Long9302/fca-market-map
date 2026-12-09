@@ -25,6 +25,11 @@ CREATE TABLE firm (
     district               TEXT,
     district_code          TEXT,
     has_location           INTEGER NOT NULL DEFAULT 0,
+    -- 1 if the firm is in scope: a seed firm listing all of ADVISORY,
+    -- RETIREMENT_PLANNING and INVESTMENT among its services, or a network
+    -- stub (the seed lists no services for those). Out-of-scope firms stay
+    -- in the database but are hidden by default.
+    in_scope               INTEGER NOT NULL DEFAULT 1,
     location_source        TEXT,
     fca_url                TEXT,
     source                 TEXT NOT NULL,

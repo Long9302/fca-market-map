@@ -27,6 +27,12 @@ export function MembersSection({ members }: { members: NonNullable<Firm['members
           ))}
         </ul>
       )}
+      {(members.out_of_scope ?? 0) > 0 && (
+        <p className="muted small">
+          Not listed: {fmt(members.out_of_scope!)} {members.out_of_scope === 1 ? 'member' : 'members'} without advisory,
+          retirement and investment services.
+        </p>
+      )}
     </Section>
   )
 }

@@ -45,6 +45,7 @@ EXP_ISSUES="invalid_postcode|8
 multiple_postcodes|376
 network_name_unlinked|6
 network_self_reference|4
+out_of_scope_services|639
 postcodes_far_apart|87
 seed_location_over_1km|1716
 status_network_conflict|9"
@@ -71,11 +72,21 @@ COLLECT_MIN_PLANNED=40
 
 # Serve (counts: search / overview / export, then map)
 SERVE_PORT=3917
-EXP_DEFAULT="4138 4138 4138 3904"
-EXP_ALL="4277 4277 4277 4039"
+# In scope only (the default): seed firms with advisory, retirement planning
+# and investment, plus network stubs.
+EXP_DEFAULT="3509 3509 3509 3314"
+EXP_ALL="3638 3638 3638 3440"
+# With include_out_of_scope=true: every firm, as before the scope rule.
+EXP_DEFAULT_WITH_OUT_OF_SCOPE="4138 4138 4138 3904"
+EXP_ALL_WITH_OUT_OF_SCOPE="4277 4277 4277 4039"
+# Scope: seed firms in / out (must add up to the seed's 4,171), stubs.
+EXP_SEED_IN_SCOPE=3532
+EXP_SEED_OUT_OF_SCOPE=639
+EXP_SEED_FIRMS=4171
 NETWORK_FRN=195351
-EXP_NETWORK="836 836 836 832"
-EXP_NETWORK_MEMBERS=862
+EXP_NETWORK="835 835 835 831"
+# In-scope members (the database keeps all 862 links; see EXP_MEMBERS).
+EXP_NETWORK_MEMBERS=861
 SELF_REF_FRN=652592
 SELF_REF_LABEL="Network unknown (data issue)"
 MAX_REQUEST_SECONDS=1
@@ -310,6 +321,40 @@ else
     check "network=$NETWORK_FRN: search/overview/export/map" "$EXP_NETWORK" "$(counts "network=$NETWORK_FRN")"
     check "overview placed = map (network=$NETWORK_FRN)" "$(json "$TMP/m.json" "len(d['features'])")" \
         "$(json "$TMP/o.json" "d['placement']['placed']")"
+    check "include_out_of_scope=true: search/overview/export/map (as before the scope rule)" \
+        "$EXP_DEFAULT_WITH_OUT_OF_SCOPE" "$(counts "include_out_of_scope=true")"
+    check "include_out_of_scope=true&active_only=false: search/overview/export/map (every firm)" \
+        "$EXP_ALL_WITH_OUT_OF_SCOPE" "$(counts "include_out_of_scope=true&active_only=false")"
+
+    # Scope: no out-of-scope seed firm shows with default filters (export,
+    # map, search, overview total), even with closed firms included.
+    q "SELECT frn FROM firm WHERE in_scope = 0" | sort >"$TMP/oos"
+    check "scope: out-of-scope firms in the database" "$EXP_SEED_OUT_OF_SCOPE" "$(wc -l <"$TMP/oos" | tr -d ' ')"
+    for base in "" "active_only=false"; do
+        fetch "/api/export.csv?$base" "$TMP/e.csv" >/dev/null
+        fetch "/api/map?$base" "$TMP/m.json" >/dev/null
+        python3 -c "import csv; [print(r[0]) for r in list(csv.reader(open('$TMP/e.csv')))[1:]]" | sort >"$TMP/shown"
+        json "$TMP/m.json" "'\n'.join(f['properties']['frn'] for f in d['features'])" | sort >>"$TMP/shown"
+        check "scope: no out-of-scope firm in export or map (${base:-default filters})" "0" \
+            "$(comm -12 "$TMP/oos" <(sort -u "$TMP/shown") | wc -l | tr -d ' ')"
+    done
+    OOS_NAME_FRN=$(q "SELECT frn FROM firm WHERE in_scope = 0 AND is_active = 1 AND name IS NOT NULL ORDER BY frn LIMIT 1")
+    OOS_NAME=$(q "SELECT name FROM firm WHERE frn = '$OOS_NAME_FRN'")
+    check "scope: searching an out-of-scope firm's FRN finds nothing by default, it with the toggle ($OOS_NAME_FRN)" \
+        "0 $OOS_NAME_FRN" \
+        "$(fetch "/api/search?q=$OOS_NAME_FRN" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']") $(fetch "/api/search?q=$OOS_NAME_FRN&include_out_of_scope=true" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['results'][0]['frn']")"
+    check "scope: an out-of-scope firm's page still opens, flagged ($OOS_NAME_FRN)" "200 False" \
+        "$(fetch "/api/firms/$OOS_NAME_FRN" "$TMP/f.json") $(json "$TMP/f.json" "d['in_scope']")"
+    check "scope: all $EXP_STUBS network stubs are in scope" "$EXP_STUBS $EXP_STUBS" \
+        "$(q "SELECT COUNT(*), SUM(in_scope) FROM firm WHERE source = 'gtm_seed_network'" | tr '|' ' ')"
+    check "scope: seed firms in scope + out of scope = $EXP_SEED_FIRMS" "$EXP_SEED_IN_SCOPE + $EXP_SEED_OUT_OF_SCOPE = $EXP_SEED_FIRMS" \
+        "$(q "SELECT SUM(in_scope = 1) || ' + ' || SUM(in_scope = 0) || ' = ' || COUNT(*) FROM firm WHERE source = 'gtm_seed'")"
+    check "scope: in-scope seed firms list all of ADVISORY, RETIREMENT_PLANNING, INVESTMENT" "0" \
+        "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed' AND f.in_scope = 1 AND (SELECT COUNT(*) FROM firm_service s WHERE s.frn = f.frn AND s.service IN ('ADVISORY', 'RETIREMENT_PLANNING', 'INVESTMENT')) <> 3")"
+    check "scope: every out-of-scope firm has an out_of_scope_services issue" "$EXP_SEED_OUT_OF_SCOPE" \
+        "$(q "SELECT COUNT(DISTINCT d.frn) FROM data_issue d JOIN firm f ON f.frn = d.frn WHERE d.issue = 'out_of_scope_services' AND f.in_scope = 0")"
+    check "scope: filters' network member counts are in-scope only ($NETWORK_FRN)" "$EXP_NETWORK_MEMBERS" \
+        "$(fetch "/api/filters" "$TMP/fo.json" >/dev/null; json "$TMP/fo.json" "next(n['members'] for n in d['network'] if n['frn'] == '$NETWORK_FRN')")"
 
     # Overview charts: market structure (firms by type) and size bands
     # (both measures, "Unknown" included) each add up to the filtered firm
@@ -329,10 +374,10 @@ else
     charts_add_up "network=$NETWORK_FRN"
     charts_add_up "region=Northern%20Ireland&type=Appointed%20Representative"
     check "overview: headcount known for (default filters) = firms with a numeric seed estimate" \
-        "$(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE COALESCE(f.is_active, 1) = 1 AND typeof(e.employee_count_estimate) = 'integer'")" \
+        "$(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE COALESCE(f.is_active, 1) = 1 AND f.in_scope = 1 AND typeof(e.employee_count_estimate) = 'integer'")" \
         "$(fetch "/api/overview" "$TMP/o.json" >/dev/null; json "$TMP/o.json" "d['size']['headcount']['known']")"
     check "overview: client-facing switch stays off while no firm has an FCA client-facing count" \
-        "$(q "SELECT CASE WHEN COUNT(client_facing_count) > 0 THEN 'True' ELSE 'False' END FROM firm WHERE COALESCE(is_active, 1) = 1")" \
+        "$(q "SELECT CASE WHEN COUNT(client_facing_count) > 0 THEN 'True' ELSE 'False' END FROM firm WHERE COALESCE(is_active, 1) = 1 AND in_scope = 1")" \
         "$(json "$TMP/o.json" "d['size']['client_facing_available']")"
 
     # /api/areas: region and district totals equal the map's point count.
@@ -348,10 +393,10 @@ else
     areas_vs_map "network=$NETWORK_FRN"
     areas_vs_map "region=Scotland"
     check "areas districts (default filters) = placed active firms in the database" \
-        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND COALESCE(is_active, 1) = 1")" \
+        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND COALESCE(is_active, 1) = 1 AND in_scope = 1")" \
         "$(fetch "/api/areas" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
     check "areas districts (region=Scotland, all firms) = Scotland placed firms in the database" \
-        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region = 'Scotland'")" \
+        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region = 'Scotland' AND in_scope = 1")" \
         "$(fetch "/api/areas?region=Scotland&active_only=false" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
 
     fetch "/api/firms/$NETWORK_FRN" "$TMP/f1.json" >/dev/null
@@ -390,7 +435,7 @@ else
         echo "  ${sz% *} bytes  ${sz#* } s  $u"
     done
     check "search results with a network = firms linked to one (no query, all firms)" \
-        "$(q "SELECT COUNT(DISTINCT member_frn) FROM network_member")" \
+        "$(q "SELECT COUNT(DISTINCT m.member_frn) FROM network_member m JOIN firm f ON f.frn = m.member_frn WHERE f.in_scope = 1")" \
         "$(fetch "/api/search?active_only=false&page_size=200" "$TMP/sa.json" >/dev/null; for p in $(seq 1 $(json "$TMP/sa.json" "d['page_count']")); do fetch "/api/search?active_only=false&page_size=200&page=$p" "$TMP/sp.json" >/dev/null; json "$TMP/sp.json" "sum(1 for r in d['results'] if r['network_frn'])"; done | paste -sd+ - | bc)"
     # An AR's network carries its member count (same as the network's page).
     AR_FRN=$(q "SELECT member_frn FROM network_member WHERE network_frn = '$NETWORK_FRN' AND link_source = 'seed_frn' ORDER BY member_frn LIMIT 1")

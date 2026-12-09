@@ -4,13 +4,13 @@ expression: "s.json(\"/api/overview\").await"
 ---
 {
   "by_active": {
-    "active": 10,
+    "active": 8,
     "closed": 0,
     "unknown": 3
   },
   "by_region": [
     {
-      "count": 8,
+      "count": 7,
       "region": null
     },
     {
@@ -20,15 +20,11 @@ expression: "s.json(\"/api/overview\").await"
     {
       "count": 2,
       "region": "North West"
-    },
-    {
-      "count": 1,
-      "region": "West Midlands"
     }
   ],
   "by_status": [
     {
-      "count": 7,
+      "count": 6,
       "status": "Appointed Representative"
     },
     {
@@ -36,21 +32,21 @@ expression: "s.json(\"/api/overview\").await"
       "status": "Unknown (not in seed)"
     },
     {
-      "count": 2,
-      "status": "Authorised"
+      "count": 1,
+      "status": "Appointed Representative - Introducer"
     },
     {
       "count": 1,
-      "status": "Appointed Representative - Introducer"
+      "status": "Authorised"
     }
   ],
   "by_type": [
     {
-      "count": 8,
+      "count": 7,
       "type": "Appointed Representative"
     },
     {
-      "count": 4,
+      "count": 3,
       "type": "Network"
     },
     {
@@ -65,23 +61,19 @@ expression: "s.json(\"/api/overview\").await"
     },
     "phone": {
       "filled": 3,
-      "share": 0.231
+      "share": 0.273
     },
     "postcode": {
-      "filled": 9,
-      "share": 0.692
+      "filled": 7,
+      "share": 0.636
     },
     "website": {
-      "filled": 3,
-      "share": 0.231
+      "filled": 2,
+      "share": 0.182
     }
   },
   "founded": {
     "by_decade": [
-      {
-        "count": 1,
-        "decade": 1990
-      },
       {
         "count": 1,
         "decade": 2000
@@ -91,7 +83,7 @@ expression: "s.json(\"/api/overview\").await"
         "decade": 2010
       }
     ],
-    "known": 3
+    "known": 2
   },
   "network_concentration": {
     "linked_ars": 5,
@@ -123,8 +115,8 @@ expression: "s.json(\"/api/overview\").await"
     ]
   },
   "placement": {
-    "not_placed": 8,
-    "placed": 5
+    "not_placed": 7,
+    "placed": 4
   },
   "region_by_type": [
     {
@@ -142,18 +134,11 @@ expression: "s.json(\"/api/overview\").await"
       "total": 2
     },
     {
-      "ar": 0,
-      "da": 0,
-      "network": 1,
-      "region": "West Midlands",
-      "total": 1
-    },
-    {
-      "ar": 5,
+      "ar": 4,
       "da": 0,
       "network": 3,
       "region": null,
-      "total": 8
+      "total": 7
     }
   ],
   "size": {
@@ -194,7 +179,7 @@ expression: "s.json(\"/api/overview\").await"
         },
         {
           "band": "Unknown",
-          "count": 13
+          "count": 11
         }
       ],
       "bands_by_region": [
@@ -232,23 +217,10 @@ expression: "s.json(\"/api/overview\").await"
             0,
             0,
             0,
-            1
-          ],
-          "region": "West Midlands",
-          "total": 1
-        },
-        {
-          "counts": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            8
+            7
           ],
           "region": null,
-          "total": 8
+          "total": 7
         }
       ],
       "by_network": [],
@@ -266,13 +238,7 @@ expression: "s.json(\"/api/overview\").await"
           "sum": 0
         },
         {
-          "firms": 1,
-          "known": 0,
-          "region": "West Midlands",
-          "sum": 0
-        },
-        {
-          "firms": 8,
+          "firms": 7,
           "known": 0,
           "region": null,
           "sum": 0
@@ -281,14 +247,14 @@ expression: "s.json(\"/api/overview\").await"
       "by_type": [
         {
           "average": null,
-          "firms": 8,
+          "firms": 7,
           "known": 0,
           "sum": 0,
           "type": "Appointed Representative"
         },
         {
           "average": null,
-          "firms": 4,
+          "firms": 3,
           "known": 0,
           "sum": 0,
           "type": "Network"
@@ -332,7 +298,7 @@ expression: "s.json(\"/api/overview\").await"
         },
         {
           "band": "Unknown",
-          "count": 11
+          "count": 9
         }
       ],
       "bands_by_region": [
@@ -370,23 +336,10 @@ expression: "s.json(\"/api/overview\").await"
             0,
             0,
             0,
-            1
-          ],
-          "region": "West Midlands",
-          "total": 1
-        },
-        {
-          "counts": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            8
+            7
           ],
           "region": null,
-          "total": 8
+          "total": 7
         }
       ],
       "by_network": [
@@ -412,13 +365,7 @@ expression: "s.json(\"/api/overview\").await"
           "sum": 3
         },
         {
-          "firms": 1,
-          "known": 0,
-          "region": "West Midlands",
-          "sum": 0
-        },
-        {
-          "firms": 8,
+          "firms": 7,
           "known": 0,
           "region": null,
           "sum": 0
@@ -427,14 +374,14 @@ expression: "s.json(\"/api/overview\").await"
       "by_type": [
         {
           "average": 3.0,
-          "firms": 8,
+          "firms": 7,
           "known": 1,
           "sum": 3,
           "type": "Appointed Representative"
         },
         {
           "average": null,
-          "firms": 4,
+          "firms": 3,
           "known": 0,
           "sum": 0,
           "type": "Network"
@@ -472,5 +419,5 @@ expression: "s.json(\"/api/overview\").await"
       "network_frn": "999999"
     }
   ],
-  "total": 13
+  "total": 11
 }

@@ -430,12 +430,13 @@ fn contacts_and_services() {
         &conn,
         "SELECT COUNT(*) FROM firm_service WHERE frn = '900001'",
     );
-    assert_eq!(acme, 2);
+    // Pensions and Investments, plus the three scope services.
+    assert_eq!(acme, 5);
     let bramble: i64 = one(
         &conn,
         "SELECT COUNT(*) FROM firm_service WHERE frn = '900003'",
     );
-    assert_eq!(bramble, 1);
+    assert_eq!(bramble, 4);
 }
 
 #[test]

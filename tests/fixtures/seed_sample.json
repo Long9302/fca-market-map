@@ -17,7 +17,7 @@
     "linkedIn": "https://www.linkedin.com/company/acme-wealth-example",
     "yearFounded": 2005,
     "employeeCount": 25,
-    "services": ["Pensions", "Investments", "Pensions"]
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "Pensions", "Investments", "Pensions"]
   },
   {
     "id": "seed-2",
@@ -57,7 +57,7 @@
     "linkedIn": null,
     "yearFounded": null,
     "employeeCount": 3,
-    "services": ["Pensions", ""]
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "Pensions", ""]
   },
   {
     "id": "seed-4",
@@ -77,7 +77,7 @@
     "linkedIn": "",
     "yearFounded": 2019,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-5",
@@ -97,7 +97,7 @@
     "linkedIn": "",
     "yearFounded": "",
     "employeeCount": "",
-    "services": null
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-6",
@@ -117,7 +117,7 @@
     "linkedIn": "",
     "yearFounded": null,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-7",
@@ -137,7 +137,7 @@
     "linkedIn": "",
     "yearFounded": null,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-8",
@@ -157,7 +157,7 @@
     "linkedIn": "",
     "yearFounded": null,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-9",
@@ -177,7 +177,7 @@
     "linkedIn": "",
     "yearFounded": null,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-10",
@@ -197,7 +197,7 @@
     "linkedIn": "",
     "yearFounded": null,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   },
   {
     "id": "seed-11",
