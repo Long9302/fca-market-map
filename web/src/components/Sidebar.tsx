@@ -1,3 +1,4 @@
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { TAB_PATHS, type Tab } from '../router'
 import { Link } from './Link'
@@ -29,14 +30,18 @@ export function Sidebar({ current, search, collapsed, onToggle }: Props) {
         )}
         <button
           type="button"
-          className="icon-button"
+          className="icon-button sidebar-toggle"
           onClick={onToggle}
           aria-expanded={!collapsed}
           aria-controls="sidebar-nav"
-          aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-          title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          <span aria-hidden="true">{collapsed ? '»' : '«'}</span>
+          {collapsed ? (
+            <PanelLeftOpen size={18} strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <PanelLeftClose size={18} strokeWidth={1.75} aria-hidden="true" />
+          )}
         </button>
       </div>
       <nav id="sidebar-nav" aria-label="Views">
