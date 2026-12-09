@@ -2,8 +2,8 @@ import type { Feature, Point } from 'geojson'
 import type { MapFirmProps } from '../api/types'
 import type { MapPalette } from './mapTheme'
 
-/** Colour key with a count per type, and the size note when sizing is on. */
-export function MapLegend({ features, sized, palette }: { features: Feature<Point, MapFirmProps>[] | undefined; sized: boolean; palette: MapPalette }) {
+/** Colour key with a count per type. */
+export function MapLegend({ features, palette }: { features: Feature<Point, MapFirmProps>[] | undefined; palette: MapPalette }) {
   const TYPE_COLOURS = palette.types
   const count = (type: string | null) => features?.filter((f) => f.properties.type === type).length
   const known = new Set(TYPE_COLOURS.map((t) => t.type))
@@ -27,9 +27,7 @@ export function MapLegend({ features, sized, palette }: { features: Feature<Poin
         )}
       </ul>
       <p className="muted small">
-        {sized
-          ? 'Size: seed headcount estimate (third-party, not a client-facing count). Smallest dots: no estimate.'
-          : 'Numbered circles are clusters: hover to list their firms, click to keep the list open.'}
+        Numbered circles are clusters: hover to list their firms, click to keep the list open.
       </p>
     </div>
   )

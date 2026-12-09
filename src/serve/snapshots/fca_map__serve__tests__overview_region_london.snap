@@ -3,11 +3,28 @@ source: src/serve/tests.rs
 expression: "s.json(\"/api/overview?region=London\").await"
 ---
 {
-  "advisers_vs_staff": {
-    "available": false,
-    "points": [],
-    "staff_heavy": 0,
-    "staff_heavy_share": 0.1
+  "best_prospects": {
+    "by_advisers": false,
+    "count": 1,
+    "filter": {
+      "prospects": true
+    },
+    "listed": 1,
+    "rules": [
+      "Directly authorised: decides for itself, not through a network",
+      "Pure advice: no accountancy, legal or software services",
+      "Has a phone number"
+    ],
+    "top": [
+      {
+        "advisers": null,
+        "frn": "900001",
+        "name": "Acme Wealth Ltd",
+        "phone": "01234 567890",
+        "region": "London",
+        "town": "Testville"
+      }
+    ]
   },
   "by_region": [
     {
@@ -54,83 +71,8 @@ expression: "s.json(\"/api/overview?region=London\").await"
     }
   },
   "firm_size": {
-    "available": true,
-    "bands": [
-      {
-        "band": "1",
-        "count": 0
-      },
-      {
-        "band": "2–5",
-        "count": 0
-      },
-      {
-        "band": "6–10",
-        "count": 0
-      },
-      {
-        "band": "11–50",
-        "count": 1
-      },
-      {
-        "band": "50+",
-        "count": 0
-      }
-    ],
-    "best_prospects": {
-      "count": 1,
-      "filter": {
-        "prospects": "headcount"
-      },
-      "listed": 1,
-      "rules": [
-        "Directly authorised: decides for itself, not through a network",
-        "Pure advice: no accountancy, legal or software services",
-        "2 or more staff (seed estimate; may include non-advisers)",
-        "Has a phone number"
-      ],
-      "top": [
-        {
-          "frn": "900001",
-          "name": "Acme Wealth Ltd",
-          "phone": "01234 567890",
-          "region": "London",
-          "town": "Testville",
-          "value": 25
-        }
-      ]
-    },
-    "by_network": [],
-    "by_region": [
-      {
-        "firms": 2,
-        "known": 1,
-        "region": "London",
-        "sum": 25
-      }
-    ],
-    "focus": [
-      {
-        "firms": 2,
-        "focus": "pure",
-        "known": 1,
-        "sum": 25
-      }
-    ],
-    "known": 1,
-    "label": "Headcount (seed estimate, not client-facing)",
-    "measure": "headcount",
-    "unknown": 1,
-    "zero": 0
-  },
-  "founded": {
-    "by_decade": [
-      {
-        "count": 1,
-        "decade": 2000
-      }
-    ],
-    "known": 1
+    "available": false,
+    "known": 0
   },
   "is_demo": false,
   "network_concentration": {
@@ -157,164 +99,6 @@ expression: "s.json(\"/api/overview?region=London\").await"
       "total": 2
     }
   ],
-  "size": {
-    "bands": [
-      "0",
-      "1",
-      "2–5",
-      "6–10",
-      "11–50",
-      "50+",
-      "Unknown"
-    ],
-    "client_facing": {
-      "bands": [
-        {
-          "band": "0",
-          "count": 0
-        },
-        {
-          "band": "1",
-          "count": 0
-        },
-        {
-          "band": "2–5",
-          "count": 0
-        },
-        {
-          "band": "6–10",
-          "count": 0
-        },
-        {
-          "band": "11–50",
-          "count": 0
-        },
-        {
-          "band": "50+",
-          "count": 0
-        },
-        {
-          "band": "Unknown",
-          "count": 2
-        }
-      ],
-      "bands_by_region": [
-        {
-          "counts": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            2
-          ],
-          "region": "London",
-          "total": 2
-        }
-      ],
-      "by_network": [],
-      "by_region": [
-        {
-          "firms": 2,
-          "known": 0,
-          "region": "London",
-          "sum": 0
-        }
-      ],
-      "by_type": [
-        {
-          "average": null,
-          "firms": 1,
-          "known": 0,
-          "sum": 0,
-          "type": "Appointed Representative"
-        },
-        {
-          "average": null,
-          "firms": 1,
-          "known": 0,
-          "sum": 0,
-          "type": "Directly authorised"
-        }
-      ],
-      "known": 0
-    },
-    "client_facing_available": false,
-    "headcount": {
-      "bands": [
-        {
-          "band": "0",
-          "count": 0
-        },
-        {
-          "band": "1",
-          "count": 0
-        },
-        {
-          "band": "2–5",
-          "count": 0
-        },
-        {
-          "band": "6–10",
-          "count": 0
-        },
-        {
-          "band": "11–50",
-          "count": 1
-        },
-        {
-          "band": "50+",
-          "count": 0
-        },
-        {
-          "band": "Unknown",
-          "count": 1
-        }
-      ],
-      "bands_by_region": [
-        {
-          "counts": [
-            0,
-            0,
-            0,
-            0,
-            1,
-            0,
-            1
-          ],
-          "region": "London",
-          "total": 2
-        }
-      ],
-      "by_network": [],
-      "by_region": [
-        {
-          "firms": 2,
-          "known": 1,
-          "region": "London",
-          "sum": 25
-        }
-      ],
-      "by_type": [
-        {
-          "average": null,
-          "firms": 1,
-          "known": 0,
-          "sum": 0,
-          "type": "Appointed Representative"
-        },
-        {
-          "average": 25.0,
-          "firms": 1,
-          "known": 1,
-          "sum": 25,
-          "type": "Directly authorised"
-        }
-      ],
-      "known": 1
-    }
-  },
   "top_networks": [
     {
       "members": 1,

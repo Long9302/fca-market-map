@@ -63,12 +63,10 @@ expression: "s.json(\"/api/firms/900010\").await"
   "postcode": "ZZ10 1KK",
   "region": null,
   "seed_estimates": {
-    "employee_count_estimate": null,
     "linkedin": null,
-    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "note": "From third-party seed data, not from the FCA Register.",
     "seed_latitude": null,
-    "seed_longitude": null,
-    "year_founded": null
+    "seed_longitude": null
   },
   "seed_network_name": "Ivy Financial Ltd",
   "services": [

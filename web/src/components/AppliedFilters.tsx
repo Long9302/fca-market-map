@@ -19,7 +19,6 @@ const TITLES: Record<ListKey, string> = {
 
 const SIZE_TITLES: Record<SizeKey, (v: string) => string> = {
   advisers: (v) => `Advisers (FCA): ${v.replace('-', '–')}`,
-  headcount: (v) => `Headcount (seed estimate): ${v.replace('-', '–')}`,
   focus: (v) => (v === 'pure' ? 'Pure advice' : 'Mixed advice'),
 }
 
@@ -58,8 +57,8 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
   if (filters.prospects) {
     chips.push({
       key: 'prospects',
-      text: `Best prospects (by ${filters.prospects === 'advisers' ? 'advisers' : 'headcount, seed estimate'})`,
-      remove: () => ({ ...filters, prospects: null }),
+      text: 'Best prospects',
+      remove: () => ({ ...filters, prospects: false }),
     })
   }
   if (filters.has_location !== null) {

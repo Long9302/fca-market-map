@@ -110,8 +110,6 @@ export interface DataIssue {
 
 export interface SeedEstimates {
   linkedin: string | null
-  year_founded: number | null
-  employee_count_estimate: string | number | null
   seed_latitude: number | null
   seed_longitude: number | null
   note: string
@@ -187,9 +185,6 @@ export interface MapFirmProps {
   is_active: boolean | null
   active_state: ActiveState
   network_frn: string | null
-  /** Third-party seed estimate (a number or a band like "11-50"); never a
-   *  client-facing count. */
-  employee_count_estimate: string | number | null
   region: string | null
   /** ONS local authority district code, e.g. "E09000033". */
   district_code: string | null
@@ -218,16 +213,25 @@ export interface Prospect {
   name: string | null
   town: string | null
   region: string | null
-  /** Advisers or staff, by the measure. */
-  value: number
+  /** FCA adviser count; null until the FCA Register is collected. */
+  advisers: number | null
   phone: string | null
 }
 
-/** Size by one measure (`measure`); advisers carry `available: false` and
- *  nothing else until the FCA Register is collected. */
+/** Best prospects: directly authorised, pure advice, a phone; plus 2 or
+ *  more advisers once adviser data exists (`by_advisers`). */
+export interface BestProspects {
+  count: number
+  rules: string[]
+  listed: number
+  top: Prospect[]
+  by_advisers: boolean
+  filter: { prospects: true }
+}
+
+/** Size by advisers (FCA client-facing count); `available: false` and
+ *  nothing else until the FCA Register has adviser counts. */
 export interface FirmSize {
-  measure: 'advisers' | 'headcount'
-  label: string
   available: boolean
   known: number
   bands?: { band: string; count: number }[]
@@ -236,26 +240,12 @@ export interface FirmSize {
   by_region?: { region: string | null; firms: number; known: number; sum: number }[]
   by_network?: { network_frn: string; name: string | null; firms: number; known: number; sum: number }[]
   focus?: { focus: 'pure' | 'mixed' | null; firms: number; known: number; sum: number }[]
-  best_prospects?: {
-    count: number
-    rules: string[]
-    listed: number
-    top: Prospect[]
-    filter: { prospects: 'advisers' | 'headcount' }
-  }
-}
-
-export interface AdvisersVsStaff {
-  available: boolean
-  staff_heavy_share: number
-  staff_heavy: number
-  points: { frn: string; name: string | null; advice_focus: 'pure' | 'mixed' | null; advisers: number; staff: number }[]
 }
 
 export interface OverviewResponse {
   is_demo?: boolean
   firm_size?: FirmSize
-  advisers_vs_staff?: AdvisersVsStaff
+  best_prospects?: BestProspects
   total: number
   by_type: { type: string | null; count: number }[]
   by_status: { status: string | null; count: number }[]
@@ -271,27 +261,4 @@ export interface OverviewResponse {
   }
   /** Firms per region by type, largest (DA + AR) first; no region last. */
   region_by_type: { region: string | null; da: number; ar: number; network: number; total: number }[]
-  /** Year founded (seed) by decade; `known` firms have one. */
-  founded: { known: number; by_decade: { decade: number; count: number }[] }
-  size: {
-    /** Band labels, in order; the last is "Unknown" (no value). */
-    bands: string[]
-    /** False until any firm has an FCA client-facing count. */
-    client_facing_available: boolean
-    /** Seed estimate: never a client-facing count. */
-    headcount: SizeMeasure
-    client_facing: SizeMeasure
-  }
-}
-
-/** Size aggregates for one measure. `known` = firms with a value; sums and
- *  averages cover those firms only. */
-export interface SizeMeasure {
-  known: number
-  bands: { band: string; count: number }[]
-  by_region: { region: string | null; firms: number; known: number; sum: number }[]
-  by_network: { network_frn: string; name: string | null; firms: number; known: number; sum: number }[]
-  by_type: { type: string | null; firms: number; known: number; sum: number; average: number | null }[]
-  /** Firm counts per band (in `size.bands` order) per region. */
-  bands_by_region: { region: string | null; counts: number[]; total: number }[]
 }

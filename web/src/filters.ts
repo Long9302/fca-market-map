@@ -11,20 +11,16 @@ export interface Filters {
   has_location: boolean | null
   /** Adviser size bands (FCA client-facing count), e.g. "2-5". */
   advisers: string[]
-  /** Headcount size bands (seed estimate), e.g. "2-5". */
-  headcount: string[]
   /** Advice focus: "pure" or "mixed". */
   focus: string[]
-  /** Only best prospects, sized by this measure; null = all firms. */
-  prospects: Measure | null
+  /** Only best prospects (the API's rule). */
+  prospects: boolean
 }
 
-/** The two size measures; never mixed in one chart or filter. */
-export type Measure = 'advisers' | 'headcount'
-
-/** Filters on size and advice focus (set from the overview's charts). */
-export type SizeKey = 'advisers' | 'headcount' | 'focus'
-export const SIZE_KEYS: SizeKey[] = ['advisers', 'headcount', 'focus']
+/** Filters on size and advice focus (set from the overview's charts). The
+ *  seed's headcount is never a filter. */
+export type SizeKey = 'advisers' | 'focus'
+export const SIZE_KEYS: SizeKey[] = ['advisers', 'focus']
 export const SIZE_BANDS = ['1', '2-5', '6-10', '11-50', '50+']
 
 /** A band label as the API gives it ("2–5") to its filter value ("2-5"). */
@@ -41,13 +37,13 @@ export const DEFAULT_FILTERS: Filters = {
   service: [],
   has_location: null,
   advisers: [],
-  headcount: [],
   focus: [],
-  prospects: null,
+  prospects: false,
 }
 
-function measureOf(v: string | null): Measure | null {
-  return v === 'advisers' || v === 'headcount' ? v : null
+/** `prospects` from a URL: true, or "advisers" / "headcount" from old links. */
+function prospectsOf(v: string | null): boolean {
+  return v === 'advisers' || v === 'headcount' || parseBool(v) === true
 }
 
 function parseBool(v: string | null): boolean | null {
@@ -77,8 +73,8 @@ const validSort = (v: string | null) =>
   v && (SORT_KEYS as readonly string[]).includes(v.replace(/^-/, '')) ? v : null
 
 /** Reads `q`, the filters, the list page and view from a query string;
- *  unknown keys are ignored (e.g. `active_only` from old links: closed firms
- *  aren't loaded any more). */
+ *  unknown keys are ignored (e.g. `active_only` and `headcount` from old
+ *  links: closed firms aren't loaded, and the seed's headcount isn't used). */
 export function fromSearch(search: string): { q: string; filters: Filters; page: number; view: ListView } {
   const p = new URLSearchParams(search)
   const list = (key: ListKey) =>
@@ -87,7 +83,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       .flatMap((v) => (key === 'network' ? v.split(',') : [v]))
       .map((v) => v.trim())
       .filter(Boolean)
-  const bands = (key: 'advisers' | 'headcount') =>
+  const bands = (key: 'advisers') =>
     p
       .getAll(key)
       .flatMap((v) => v.split(','))
@@ -106,9 +102,8 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       service: list('service'),
       has_location: parseBool(p.get('has_location')),
       advisers: bands('advisers'),
-      headcount: bands('headcount'),
       focus: p.getAll('focus').filter((v) => v === 'pure' || v === 'mixed'),
-      prospects: measureOf(p.get('prospects')),
+      prospects: prospectsOf(p.get('prospects')),
     },
   }
 }
@@ -121,7 +116,7 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   for (const key of LIST_KEYS) for (const v of f[key]) p.append(key, v)
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
   for (const key of SIZE_KEYS) for (const v of f[key]) p.append(key, v)
-  if (f.prospects) p.set('prospects', f.prospects)
+  if (f.prospects) p.set('prospects', 'true')
   return p
 }
 

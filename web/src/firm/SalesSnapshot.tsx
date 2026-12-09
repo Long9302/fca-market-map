@@ -18,11 +18,11 @@ const words = (codes: string[]) => codes.map((c) => OTHER[c] ?? c.toLowerCase().
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** What a salesperson needs first: how many advisers, who decides, what
- *  kind of firm, how big, what else it does and how to reach it. */
+ *  kind of firm, what else it does and how to reach it. (Never the seed's
+ *  headcount or year founded: unreliable.) */
 export function SalesSnapshot({ firm }: { firm: Firm }) {
   const advisers = firm.advisers
   const other = firm.other_services ?? []
-  const staff = firm.seed_estimates?.employee_count_estimate ?? null
   const has = (k: 'phone' | 'website') => firm.contacts.some((c) => c[k]?.trim())
   const reach = [
     { label: 'Phone', ok: has('phone') },
@@ -54,20 +54,9 @@ export function SalesSnapshot({ firm }: { firm: Firm }) {
               <span>
                 <span className="tag tag-mixed">Mixed</span> also{' '}
                 {words(other.filter((s) => MIXED.includes(s))).join(', ')}
-                <span className="muted small sheet-sub">Headcount may include non-advisers</span>
               </span>
             ) : (
               <NotKnown />
-            )}
-          </Row>
-          <Row label="Size">
-            {staff === null ? (
-              <NotKnown />
-            ) : (
-              <span>
-                {typeof staff === 'number' ? `${fmt(staff)} staff` : `${staff} staff`}{' '}
-                <span className="muted small">(seed estimate)</span>
-              </span>
             )}
           </Row>
           <Row label="Other lines of business">

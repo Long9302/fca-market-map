@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::filters::{self, ApiQuery, Facet, Filters, status_label_sql};
-use super::people::{self, Measure};
+use super::people;
 use super::{ApiError, AppState, with_db};
 use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
 use crate::search::{self, MatchKind};
@@ -23,8 +23,7 @@ pub const PAGE_SIZE: usize = 50;
 pub const MAX_PAGE_SIZE: usize = 200;
 pub const NETWORK_UNKNOWN: &str = "Network unknown (data issue)";
 pub const NETWORK_UNLINKED: &str = "Named in seed but not linked to a network FRN (data issue)";
-pub const SEED_NOTE: &str =
-    "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.";
+pub const SEED_NOTE: &str = "From third-party seed data, not from the FCA Register.";
 
 type Pairs = Query<Vec<(String, String)>>;
 
@@ -85,12 +84,7 @@ pub fn formula_safe(s: String) -> String {
 }
 
 /// Export columns written exactly as stored (never given the formula guard).
-pub const NUMERIC_EXPORT_COLUMNS: [&str; 4] = [
-    "latitude",
-    "longitude",
-    "client_facing_count",
-    "employee_count_estimate_seed",
-];
+pub const NUMERIC_EXPORT_COLUMNS: [&str; 3] = ["latitude", "longitude", "client_facing_count"];
 
 fn csv_cell(v: Sql) -> String {
     match v {
@@ -542,9 +536,8 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
 
     let seed = rows_json(
         conn,
-        "SELECT linkedin, year_founded, employee_count_estimate,
-                seed_latitude, seed_longitude
-         FROM seed_extra WHERE frn = ?1",
+        // Not the seed's headcount or year founded: unreliable, never shown.
+        "SELECT linkedin, seed_latitude, seed_longitude FROM seed_extra WHERE frn = ?1",
         frn,
     )?
     .into_iter()
@@ -585,17 +578,16 @@ fn rows_json(conn: &Connection, sql: &str, param: &str) -> rusqlite::Result<Vec<
 // ---------- /api/map ----------
 
 /// `GET /api/map?filters`: placed firms passing the filters, as GeoJSON
-/// (properties: frn, name, town, type, active state, network FRN, seed
-/// headcount estimate).
+/// (properties: frn, name, town, type, active state, network FRN, region,
+/// district).
 pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json<Value>, ApiError> {
     let ApiQuery { filters, .. } = parse(&pairs)?;
     with_db(&st, move |conn| {
         let (cond, params) = filters.sql();
         let sql = format!(
             "SELECT f.frn, f.name, f.type, f.is_active, m.network_frn,
-                    e.employee_count_estimate, f.longitude, f.latitude, c.town,
-                    f.region, f.district_code
-             FROM firm f {links} LEFT JOIN seed_extra e ON e.frn = f.frn {CONTACT_JOIN}
+                    f.longitude, f.latitude, c.town, f.region, f.district_code
+             FROM firm f {links} {CONTACT_JOIN}
              WHERE {cond} AND f.has_location = 1
                AND f.latitude IS NOT NULL AND f.longitude IS NOT NULL
              ORDER BY f.frn",
@@ -609,19 +601,18 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
                     "type": "Feature",
                     "geometry": {
                         "type": "Point",
-                        "coordinates": [r.get::<_, f64>(6)?, r.get::<_, f64>(7)?],
+                        "coordinates": [r.get::<_, f64>(5)?, r.get::<_, f64>(6)?],
                     },
                     "properties": {
                         "frn": r.get::<_, String>(0)?,
                         "name": r.get::<_, Option<String>>(1)?,
-                        "town": r.get::<_, Option<String>>(8)?,
+                        "town": r.get::<_, Option<String>>(7)?,
                         "type": r.get::<_, Option<String>>(2)?,
                         "is_active": is_active,
                         "active_state": active_state(is_active),
                         "network_frn": r.get::<_, Option<String>>(4)?,
-                        "employee_count_estimate": json_value(r.get(5)?),
-                        "region": r.get::<_, Option<String>>(9)?,
-                        "district_code": r.get::<_, Option<String>>(10)?,
+                        "region": r.get::<_, Option<String>>(8)?,
+                        "district_code": r.get::<_, Option<String>>(9)?,
                     },
                 }))
             })?
@@ -684,39 +675,15 @@ pub async fn overview(
     State(st): State<AppState>,
     Query(pairs): Pairs,
 ) -> Result<Json<Value>, ApiError> {
-    // `measure` picks the size measure for `firm_size`; the rest are filters.
-    let mut measure = Measure::Headcount;
-    let mut rest = Vec::new();
-    for (key, value) in pairs {
-        if key == "measure" {
-            measure = Measure::parse(&value).map_err(ApiError::BadRequest)?;
-        } else {
-            rest.push((key, value));
-        }
-    }
+    // Sizes are advisers only now: an old front end's `measure` is ignored.
+    let rest: Vec<(String, String)> = pairs.into_iter().filter(|(k, _)| k != "measure").collect();
     let ApiQuery { filters, .. } = parse(&rest)?;
-    with_db(&st, move |conn| {
-        overview_json(conn, &filters, measure).map(Json)
-    })
-    .await
+    with_db(&st, move |conn| overview_json(conn, &filters).map(Json)).await
 }
 
-fn overview_json(
-    conn: &Connection,
-    filters: &Filters,
-    measure: Measure,
-) -> Result<Value, ApiError> {
+fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError> {
     let (cond, params) = filters.sql();
-    // The selection, with the seed's headcount estimate and year founded
-    // (numbers only: a text estimate such as "11-50" counts as unknown).
-    let cte = format!(
-        "WITH sel AS (SELECT f.*,
-              CASE WHEN typeof(e.employee_count_estimate) IN ('integer', 'real')
-                        AND e.employee_count_estimate >= 0
-                   THEN CAST(e.employee_count_estimate AS INTEGER) END AS headcount,
-              CASE WHEN typeof(e.year_founded) = 'integer' THEN e.year_founded END AS founded
-            FROM firm f LEFT JOIN seed_extra e ON e.frn = f.frn WHERE {cond})"
-    );
+    let cte = format!("WITH sel AS (SELECT f.* FROM firm f WHERE {cond})");
     // Two-column (label, count) rows.
     let counts = |sql: &str| -> rusqlite::Result<Vec<(Option<String>, i64)>> {
         let mut stmt = conn.prepare(&format!("{cte} {sql}"))?;
@@ -827,32 +794,14 @@ fn overview_json(
     .map(|r| json!({ "region": r[0], "da": r[1], "ar": r[2], "network": r[3], "total": r[4] }))
     .collect();
 
-    // Year founded by decade, with how many firms have one.
-    let founded_known = int(&rows("SELECT COUNT(founded) FROM sel")?[0][0]);
-    let by_decade: Vec<Value> = rows(
-        "SELECT founded / 10 * 10, COUNT(*) FROM sel WHERE founded IS NOT NULL GROUP BY 1 ORDER BY 1",
-    )?
-    .into_iter()
-    .map(|r| json!({ "decade": r[0], "count": r[1] }))
-    .collect();
-
-    let client_facing_known = int(&rows("SELECT COUNT(client_facing_count) FROM sel")?[0][0]);
-
     Ok(json!({
         "is_demo": people::is_demo(conn)?,
         "total": total,
-        "firm_size": people::firm_size(&rows, measure)?,
-        "advisers_vs_staff": people::advisers_vs_staff(&rows)?,
+        "firm_size": people::firm_size(&rows)?,
+        "best_prospects": people::best_prospects(&rows, people::has_adviser_data(conn)?)?,
         "by_type": labelled("type", by_type),
         "network_concentration": { "linked_ars": linked_ars, "top": concentration },
         "region_by_type": region_by_type,
-        "founded": { "known": founded_known, "by_decade": by_decade },
-        "size": {
-            "bands": SIZE_BANDS.iter().map(|b| b.0).collect::<Vec<_>>(),
-            "client_facing_available": client_facing_known > 0,
-            "headcount": size_measure(&rows, "headcount")?,
-            "client_facing": size_measure(&rows, "client_facing_count")?,
-        },
         "by_status": labelled("status", by_status),
         "top_networks": top_networks,
         "by_region": labelled("region", by_region),
@@ -869,126 +818,12 @@ fn overview_json(
 const DA: &str = "Directly authorised";
 const AR: &str = "Appointed Representative";
 
-/// Size bands (label, low, high), inclusive; a firm with no value is in
-/// "Unknown", so the bands always add up to the firm count.
-const SIZE_BANDS: [(&str, i64, i64); 7] = [
-    ("0", 0, 0),
-    ("1", 1, 1),
-    ("2–5", 2, 5),
-    ("6–10", 6, 10),
-    ("11–50", 11, 50),
-    ("50+", 51, i64::MAX),
-    ("Unknown", -1, -1),
-];
-
 fn share(n: i64, of: i64) -> f64 {
     if of == 0 {
         0.0
     } else {
         (n as f64 / of as f64 * 1000.0).round() / 1000.0
     }
-}
-
-/// SQL giving a firm's size band label from `col` (NULL or negative → "Unknown").
-fn band_sql(col: &str) -> String {
-    let arms: String = SIZE_BANDS
-        .iter()
-        .filter(|b| b.1 >= 0)
-        .map(|(label, lo, hi)| format!(" WHEN {col} BETWEEN {lo} AND {hi} THEN '{label}'"))
-        .collect();
-    format!("CASE{arms} ELSE 'Unknown' END")
-}
-
-/// The size aggregates for one measure: `headcount` (seed estimate) or
-/// `client_facing_count` (FCA Register). The two are never combined.
-/// `known` counts firms with a value; sums and averages use those firms only.
-fn size_measure(
-    rows: &dyn Fn(&str) -> rusqlite::Result<Vec<Vec<Value>>>,
-    col: &str,
-) -> rusqlite::Result<Value> {
-    let int = |v: &Value| v.as_i64().unwrap_or(0);
-    let band = band_sql(col);
-    let known = int(&rows(&format!("SELECT COUNT({col}) FROM sel"))?[0][0]);
-    let band_counts: std::collections::HashMap<String, i64> =
-        rows(&format!("SELECT {band}, COUNT(*) FROM sel GROUP BY 1"))?
-            .into_iter()
-            .map(|r| (r[0].as_str().unwrap_or_default().to_string(), int(&r[1])))
-            .collect();
-    let bands: Vec<Value> = SIZE_BANDS
-        .iter()
-        .map(|b| json!({ "band": b.0, "count": band_counts.get(b.0).copied().unwrap_or(0) }))
-        .collect();
-    let by_region: Vec<Value> = rows(&format!(
-        "SELECT region, COUNT(*), COUNT({col}), COALESCE(SUM({col}), 0)
-         FROM sel GROUP BY region ORDER BY region IS NULL, 4 DESC, 2 DESC, region"
-    ))?
-    .into_iter()
-    .map(|r| json!({ "region": r[0], "firms": r[1], "known": r[2], "sum": r[3] }))
-    .collect();
-    let by_network: Vec<Value> = rows(&format!(
-        "SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn), COUNT(f.{col}), COALESCE(SUM(f.{col}), 0)
-         FROM sel f JOIN network_member m ON m.member_frn = f.frn
-         LEFT JOIN firm n ON n.frn = m.network_frn
-         GROUP BY m.network_frn HAVING COUNT(f.{col}) > 0
-         ORDER BY 5 DESC, n.name, m.network_frn LIMIT 10"
-    ))?
-    .into_iter()
-    .map(|r| json!({ "network_frn": r[0], "name": r[1], "firms": r[2], "known": r[3], "sum": r[4] }))
-    .collect();
-    let by_type: Vec<Value> = rows(&format!(
-        "SELECT type, COUNT(*), COUNT({col}), COALESCE(SUM({col}), 0)
-         FROM sel GROUP BY type ORDER BY 2 DESC, type"
-    ))?
-    .into_iter()
-    .map(|r| {
-        let (known, sum) = (int(&r[2]), int(&r[3]));
-        let average = if known == 0 {
-            Value::Null
-        } else {
-            json!((sum as f64 / known as f64 * 10.0).round() / 10.0)
-        };
-        json!({ "type": r[0], "firms": r[1], "known": r[2], "sum": r[3], "average": average })
-    })
-    .collect();
-    // Bands per region: counts in SIZE_BANDS order.
-    let mut per_region: Vec<(Value, Vec<i64>, i64)> = Vec::new();
-    for r in rows(&format!(
-        "SELECT region, {band}, COUNT(*) FROM sel GROUP BY 1, 2"
-    ))? {
-        let i = SIZE_BANDS
-            .iter()
-            .position(|b| Some(b.0) == r[1].as_str())
-            .unwrap_or(SIZE_BANDS.len() - 1);
-        let row = match per_region.iter_mut().find(|p| p.0 == r[0]) {
-            Some(row) => row,
-            None => {
-                per_region.push((r[0].clone(), vec![0; SIZE_BANDS.len()], 0));
-                per_region.last_mut().expect("just pushed")
-            }
-        };
-        row.1[i] += int(&r[2]);
-        row.2 += int(&r[2]);
-    }
-    per_region.sort_by(|a, b| {
-        a.0.is_null()
-            .cmp(&b.0.is_null())
-            .then(b.2.cmp(&a.2))
-            .then_with(|| a.0.as_str().cmp(&b.0.as_str()))
-    });
-    let bands_by_region: Vec<Value> = per_region
-        .into_iter()
-        .map(
-            |(region, counts, total)| json!({ "region": region, "counts": counts, "total": total }),
-        )
-        .collect();
-    Ok(json!({
-        "known": known,
-        "bands": bands,
-        "by_region": by_region,
-        "by_network": by_network,
-        "by_type": by_type,
-        "bands_by_region": bands_by_region,
-    }))
 }
 
 // ---------- /api/filters ----------
@@ -1097,7 +932,7 @@ pub fn facet_counts(
 
 // ---------- /api/export.csv ----------
 
-pub const EXPORT_COLUMNS: [&str; 22] = [
+pub const EXPORT_COLUMNS: [&str; 21] = [
     "frn",
     "name",
     "status",
@@ -1117,7 +952,6 @@ pub const EXPORT_COLUMNS: [&str; 22] = [
     "website",
     "client_facing_count",
     "client_facing_source",
-    "employee_count_estimate_seed",
     "source",
     "fca_url",
 ];
@@ -1142,8 +976,8 @@ pub async fn export_csv(
                     c.address_lines, c.town, f.postcode, f.region, f.latitude, f.longitude,
                     c.phone, c.email, c.website,
                     f.client_facing_count, f.client_facing_source,
-                    e.employee_count_estimate, f.source, f.fca_url
-             FROM firm f {links} {CONTACT_JOIN} LEFT JOIN seed_extra e ON e.frn = f.frn
+                    f.source, f.fca_url
+             FROM firm f {links} {CONTACT_JOIN}
              WHERE {cond}
              ORDER BY f.frn",
             status = status_label_sql(),

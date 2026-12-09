@@ -73,12 +73,10 @@ expression: "s.json(\"/api/firms/900002\").await"
   "postcode": "ZZ2 2BB",
   "region": "West Midlands",
   "seed_estimates": {
-    "employee_count_estimate": "11-50",
     "linkedin": null,
-    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "note": "From third-party seed data, not from the FCA Register.",
     "seed_latitude": 52.1,
-    "seed_longitude": -1.5,
-    "year_founded": 1998
+    "seed_longitude": -1.5
   },
   "seed_network_name": null,
   "services": [

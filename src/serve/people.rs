@@ -2,8 +2,8 @@
 //! of /api/overview and /api/firms/{frn}.
 //!
 //! Adviser counts come only from people's client-facing roles
-//! (`firm.client_facing_count`); the seed's headcount estimate is a separate
-//! measure and is never used in their place.
+//! (`firm.client_facing_count`). The seed's headcount estimate and year
+//! founded are unreliable and never read.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -471,46 +471,6 @@ pub fn firm_people(conn: &Connection, frn: &str) -> rusqlite::Result<Vec<(&'stat
     ])
 }
 
-/// The size measures /api/overview's `measure` parameter takes.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Measure {
-    /// The seed's headcount estimate (third-party; not client-facing).
-    Headcount,
-    /// Advisers: current client-facing people from the FCA Register.
-    Advisers,
-}
-
-impl Measure {
-    pub fn parse(v: &str) -> Result<Self, String> {
-        match v.trim() {
-            "" | "headcount" => Ok(Self::Headcount),
-            "advisers" => Ok(Self::Advisers),
-            other => Err(format!(
-                "measure must be headcount or advisers, got {other:?}"
-            )),
-        }
-    }
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Headcount => "headcount",
-            Self::Advisers => "advisers",
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            Self::Headcount => "Headcount (seed estimate, not client-facing)",
-            Self::Advisers => "Advisers (client-facing, FCA Register)",
-        }
-    }
-    /// The `sel` column holding this measure.
-    fn col(self) -> &'static str {
-        match self {
-            Self::Headcount => "headcount",
-            Self::Advisers => "client_facing_count",
-        }
-    }
-}
-
 /// Adviser size bands (label, low, high), inclusive. Firms with 0 and with
 /// no value are counted apart (`zero`, `unknown`).
 pub const ADVISER_BANDS: [(&str, i64, i64); 5] = [
@@ -524,24 +484,26 @@ pub const ADVISER_BANDS: [(&str, i64, i64); 5] = [
 /// Best prospects listed in the overview (the rest are in the export).
 pub const PROSPECTS_LISTED: usize = 20;
 
-/// Advisers at most this share of staff: likely a mixed firm.
-pub const STAFF_HEAVY_SHARE: f64 = 0.1;
-/// Most firms listed in `advisers_vs_staff.points`.
-pub const MAX_POINTS: usize = 5000;
-
 type Rows<'a> = &'a dyn Fn(&str) -> rusqlite::Result<Vec<Vec<Value>>>;
 
-/// The overview's `firm_size` block for one measure, over `sel` (the
-/// filtered firms with `headcount` and `client_facing_count`). For advisers
-/// with no counts in the selection: `available: false` and nothing else.
-pub fn firm_size(rows: Rows, measure: Measure) -> rusqlite::Result<Value> {
+/// True once any firm has an FCA adviser count.
+pub fn has_adviser_data(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM firm WHERE client_facing_count IS NOT NULL)",
+        [],
+        |r| r.get(0),
+    )
+}
+
+/// The overview's `firm_size` block: advisers (FCA client-facing counts)
+/// over `sel`, the filtered firms. Without adviser counts in the selection:
+/// `available: false` and nothing else.
+pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
     let int = |v: &Value| v.as_i64().unwrap_or(0);
-    let col = measure.col();
+    let col = "client_facing_count";
     let known = int(&rows(&format!("SELECT COUNT({col}) FROM sel"))?[0][0]);
-    let head = json!({ "measure": measure.key(), "label": measure.label() });
-    if measure == Measure::Advisers && known == 0 {
-        return Ok(json!({ "measure": measure.key(), "label": measure.label(),
-                          "available": false, "known": 0 }));
+    if known == 0 {
+        return Ok(json!({ "available": false, "known": 0 }));
     }
     let band_arms: String = ADVISER_BANDS
         .iter()
@@ -586,83 +548,55 @@ pub fn firm_size(rows: Rows, measure: Measure) -> rusqlite::Result<Value> {
     .into_iter()
     .map(|r| json!({ "focus": r[0], "firms": r[1], "known": r[2], "sum": r[3] }))
     .collect();
-    // Best prospects (the `prospects` filter's rule), biggest first.
-    let prospect = prospect_sql(&format!("f.{col}"));
-    let prospects = int(&rows(&format!("SELECT COUNT(*) FROM sel f WHERE {prospect}"))?[0][0]);
+    Ok(json!({
+        "available": true,
+        "known": known,
+        "bands": bands,
+        "zero": get("zero"),
+        "unknown": get("unknown"),
+        "by_region": by_region,
+        "by_network": by_network,
+        "focus": focus,
+    }))
+}
+
+/// The overview's `best_prospects` among `sel` (the `prospects` filter's
+/// rule): the count, the rules in words and the first PROSPECTS_LISTED,
+/// most advisers first once adviser data exists, else by name.
+pub fn best_prospects(rows: Rows, advisers: bool) -> rusqlite::Result<Value> {
+    let prospect = prospect_sql();
+    let count = rows(&format!("SELECT COUNT(*) FROM sel f WHERE {prospect}"))?[0][0]
+        .as_i64()
+        .unwrap_or(0);
+    let order = if advisers {
+        "f.client_facing_count DESC, f.name, f.frn"
+    } else {
+        "f.name, f.frn"
+    };
     let top: Vec<Value> = rows(&format!(
-        "SELECT f.frn, f.name, c.town, f.region, f.{col},
+        "SELECT f.frn, f.name, c.town, f.region, f.client_facing_count,
                 (SELECT pc.phone FROM firm_contact pc
                  WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1)
          FROM sel f LEFT JOIN firm_contact c
            ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
-         WHERE {prospect} ORDER BY f.{col} DESC, f.name, f.frn LIMIT {PROSPECTS_LISTED}"
+         WHERE {prospect} ORDER BY {order} LIMIT {PROSPECTS_LISTED}"
     ))?
     .into_iter()
     .map(|r| {
         json!({ "frn": r[0], "name": r[1], "town": r[2], "region": r[3],
-                "value": r[4], "phone": r[5] })
+                "advisers": r[4], "phone": r[5] })
     })
     .collect();
-    let size_rule = match measure {
-        Measure::Headcount => {
-            format!("{PROSPECT_MIN} or more staff (seed estimate; may include non-advisers)")
-        }
-        Measure::Advisers => format!("{PROSPECT_MIN} or more advisers (FCA Register)"),
-    };
-    let rules = [
+    let mut rules = vec![
         "Directly authorised: decides for itself, not through a network".to_string(),
         "Pure advice: no accountancy, legal or software services".to_string(),
-        size_rule,
         "Has a phone number".to_string(),
     ];
-    let mut out = head;
-    let obj = out.as_object_mut().expect("object");
-    for (k, v) in [
-        ("available", json!(known > 0)),
-        ("known", json!(known)),
-        ("bands", json!(bands)),
-        ("zero", json!(get("zero"))),
-        ("unknown", json!(get("unknown"))),
-        ("by_region", json!(by_region)),
-        ("by_network", json!(by_network)),
-        ("focus", json!(focus)),
-        (
-            "best_prospects",
-            json!({ "count": prospects, "rules": rules, "listed": top.len(),
-                    "top": top, "filter": { "prospects": measure.key() } }),
-        ),
-    ] {
-        obj.insert(k.into(), v);
+    if advisers {
+        rules.push(format!("{PROSPECT_MIN} or more advisers (FCA Register)"));
     }
-    Ok(out)
-}
-
-/// Advisers beside staff (seed headcount) for each firm that has both, to
-/// spot mixed firms: many staff, few advisers. The two are shown side by
-/// side, never combined into one count.
-pub fn advisers_vs_staff(rows: Rows) -> rusqlite::Result<Value> {
-    let points: Vec<Value> = rows(&format!(
-        "SELECT frn, name, advice_focus, client_facing_count, headcount FROM sel
-         WHERE client_facing_count IS NOT NULL AND headcount IS NOT NULL
-         ORDER BY headcount DESC, frn LIMIT {MAX_POINTS}"
-    ))?
-    .into_iter()
-    .map(|r| {
-        json!({ "frn": r[0], "name": r[1], "advice_focus": r[2],
-                "advisers": r[3], "staff": r[4] })
-    })
-    .collect();
-    let staff_heavy = points
-        .iter()
-        .filter(|p| {
-            let (a, s) = (p["advisers"].as_f64(), p["staff"].as_f64());
-            matches!((a, s), (Some(a), Some(s)) if s > 0.0 && a / s <= STAFF_HEAVY_SHARE)
-        })
-        .count();
-    Ok(json!({
-        "available": !points.is_empty(),
-        "staff_heavy_share": STAFF_HEAVY_SHARE,
-        "staff_heavy": staff_heavy,
-        "points": points,
-    }))
+    Ok(
+        json!({ "count": count, "rules": rules, "listed": top.len(), "top": top,
+               "by_advisers": advisers, "filter": { "prospects": true } }),
+    )
 }

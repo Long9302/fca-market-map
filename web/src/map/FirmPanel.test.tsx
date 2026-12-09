@@ -14,7 +14,6 @@ function firm(i: number, over: Partial<MapFirmProps> = {}): MapFirmProps {
     is_active: true,
     active_state: 'active',
     network_frn: null,
-    employee_count_estimate: null,
     region: 'Yorkshire and The Humber',
     district_code: 'E08000035',
     ...over,

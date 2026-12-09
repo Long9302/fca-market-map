@@ -43,8 +43,6 @@ function firm(over: Partial<Firm> = {}): Firm {
     data_issues: [],
     seed_estimates: {
       linkedin: null,
-      year_founded: null,
-      employee_count_estimate: 12,
       seed_latitude: null,
       seed_longitude: null,
       note: 'Seed note.',
@@ -123,14 +121,14 @@ describe('firm page as a single list', () => {
     expect(container.querySelector('.panel, .panels, .tile, .tiles')).toBeNull()
   })
 
-  it('sections come in order: Sales snapshot, Contact, Location, Business, Seed estimates', () => {
+  it('sections come in order: Sales snapshot, Contact, Location, Business, Seed data', () => {
     render(<FirmDetails firm={firm()} />)
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
       'Sales snapshot',
       'Contact',
       'Location',
       'Business',
-      'Seed estimates · may be wrong',
+      'Seed data · may be wrong',
     ])
   })
 
@@ -138,11 +136,11 @@ describe('firm page as a single list', () => {
     render(<FirmDetails firm={firm()} />)
     const labels = screen.getAllByRole('term').map((t) => t.textContent)
     expect(labels).toEqual([
-      'Advisers', 'Who decides', 'Advice focus', 'Size', 'Other lines of business', 'Reachability',
+      'Advisers', 'Who decides', 'Advice focus', 'Other lines of business', 'Reachability',
       'Phone', 'Website', 'Address',
       'Region', 'District', 'On map',
       'Type', 'Network', 'Services', 'Client-facing count', 'People and roles', 'Permissions',
-      'Headcount', 'Year founded', 'LinkedIn',
+      'LinkedIn',
     ])
   })
 
@@ -182,15 +180,16 @@ describe('firm page as a single list', () => {
 
   it('unknown seed values say "Not known"', () => {
     render(<FirmDetails firm={firm({ seed_estimates: null, services: [] })} />)
-    for (const label of ['Phone', 'Website', 'Address', 'Services', 'Headcount', 'Year founded', 'LinkedIn']) {
+    for (const label of ['Phone', 'Website', 'Address', 'Services', 'LinkedIn']) {
       expect(value(label)).toHaveTextContent(/^Not known$/)
     }
   })
 
-  it('headcount is a seed estimate, never a client-facing count', () => {
+  it('never shows the seed headcount or year founded; keeps LinkedIn and its caveat', () => {
     render(<FirmDetails firm={firm()} />)
-    expect(value('Headcount')).toHaveTextContent('12 (estimate, not a client-facing count)')
-    expect(value('Client-facing count')).not.toHaveTextContent('12')
+    expect(screen.queryByText(/headcount|year founded|staff|founded/i)).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Seed data · may be wrong' })).toBeInTheDocument()
+    expect(screen.getByText(/may belong to a different company/)).toBeInTheDocument()
   })
 
   it('network links to the network with its member count', () => {
@@ -266,18 +265,18 @@ describe('sales snapshot', () => {
   const snap = () => screen.getByRole('heading', { name: 'Sales snapshot' }).closest('section') as HTMLElement
   const val = (label: string) => within(snap()).getByText(label, { selector: 'dt' }).parentElement!.querySelector('dd')!
 
-  it('AR on the real data: advisers awaiting FCA, buys through its network, size as a seed estimate', () => {
+  it('AR on the real data: advisers awaiting FCA, buys through its network, no size row', () => {
     render(<FirmDetails firm={firm({ advice_focus: 'pure', other_services: [], advisers: { count: null, source: 'awaiting_fca_register', list: [] } })} />)
     expect(val('Advisers')).toHaveTextContent('Awaiting FCA Register')
     expect(val('Who decides')).toHaveTextContent('Buys through Example Network Ltd')
     expect(within(val('Who decides')).getByRole('link')).toHaveAttribute('href', '/firm/195351')
     expect(val('Advice focus')).toHaveTextContent('Pure advice')
-    expect(val('Size')).toHaveTextContent('12 staff (seed estimate)')
+    expect(within(snap()).queryByText('Size')).toBeNull()
     expect(val('Other lines of business')).toHaveTextContent('None')
     expect(within(snap()).queryByText('Adviser names')).toBeNull()
   })
 
-  it('DA, mixed: decides for itself, what else it does, headcount caveat, reachability ticks', () => {
+  it('DA, mixed: decides for itself, what else it does, reachability ticks', () => {
     render(
       <FirmDetails
         firm={firm({
@@ -287,12 +286,12 @@ describe('sales snapshot', () => {
           advice_focus: 'mixed',
           other_services: ['ACCOUNTANT', 'LEGAL', 'CORPORATE_ADVISORY'],
           contacts: [contact({ phone: '0113 496 0000' })],
-          seed_estimates: { linkedin: 'https://www.linkedin.com/company/x', year_founded: null, employee_count_estimate: 90, seed_latitude: null, seed_longitude: null, note: '' },
+          seed_estimates: { linkedin: 'https://www.linkedin.com/company/x', seed_latitude: null, seed_longitude: null, note: '' },
         })}
       />,
     )
     expect(val('Who decides')).toHaveTextContent(/^Decides for itself$/)
-    expect(val('Advice focus')).toHaveTextContent('Mixed also accountancy, legalHeadcount may include non-advisers')
+    expect(val('Advice focus')).toHaveTextContent(/^Mixed also accountancy, legal$/)
     expect(val('Other lines of business')).toHaveTextContent('Accountancy, legal, corporate advisory')
     expect(val('Reachability')).toHaveTextContent('✓ Phone: yes✗ Website: no✓ LinkedIn: yes')
   })

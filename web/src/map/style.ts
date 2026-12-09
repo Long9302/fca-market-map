@@ -34,19 +34,4 @@ export const UK_VIEW = { longitude: -3.2, latitude: 54.6, zoom: 4.6 }
 export const UK_BOUNDS: [number, number, number, number] = [-14, 48.5, 5, 61.5]
 
 
-/** Seed headcount estimate as a number: a count, or the middle of a band
- *  like "11-50"; "1000+" counts as 1000. Null when missing or unreadable. */
-export function headcount(v: string | number | null): number | null {
-  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? v : null
-  if (!v) return null
-  const nums = v.match(/\d[\d,]*/g)?.map((n) => Number(n.replaceAll(',', '')))
-  if (!nums?.length) return null
-  return nums.length >= 2 ? (nums[0] + nums[1]) / 2 : nums[0]
-}
-
 export const DEFAULT_RADIUS = 5
-/** Radius by headcount: grows with log size, 4–16 px; 3 px when unknown. */
-export function headcountRadius(n: number | null): number {
-  if (n === null) return 3
-  return Math.min(16, 4 + 1.6 * Math.log2(1 + n))
-}

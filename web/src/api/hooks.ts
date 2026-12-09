@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ApiError, api } from './client'
-import { type Filters, type Measure, toParams } from '../filters'
+import { type Filters, toParams } from '../filters'
 
 /** Filter options with live counts for the current query and filters. */
 export function useFilterOptions(q: string, filters: Filters) {
@@ -55,10 +55,9 @@ export function useAreas(filters: Filters) {
   })
 }
 
-/** Totals for the overview (filters only), with firm size by `measure`. */
-export function useOverview(filters: Filters, measure: Measure = 'headcount', enabled = true) {
+/** Totals for the overview (filters only). */
+export function useOverview(filters: Filters, enabled = true) {
   const params = toParams('', filters)
-  params.set('measure', measure)
   return useQuery({
     enabled,
     queryKey: ['overview', params.toString()],

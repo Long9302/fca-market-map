@@ -35,16 +35,9 @@ import { PLACES_ATTRIBUTION, PLACES_FILE } from './places'
 import { useBaseMap } from './useBaseMap'
 import { maplibregl } from './worker'
 import { fmt } from '../text'
-import {
-  DEFAULT_RADIUS,
-  UK_BOUNDS,
-  UK_VIEW,
-  headcount,
-  headcountRadius,
-} from './style'
+import { DEFAULT_RADIUS, UK_BOUNDS, UK_VIEW } from './style'
 
-/** Point properties for the layer: the API's plus a precomputed radius. */
-type PointProps = MapFirmProps & { radius: number }
+type PointProps = MapFirmProps
 
 /** Delay before a pan or zoom is written to the URL. */
 export const URL_DELAY_MS = 300
@@ -69,13 +62,13 @@ interface AreaHover {
 const colourExpr = (p: MapPalette) =>
   ['match', ['get', 'type'], ...p.types.flatMap((t) => [t.type, t.colour]), p.other] as unknown as string
 
-function pointLayer(sized: boolean, p: MapPalette): LayerProps {
+function pointLayer(p: MapPalette): LayerProps {
   return {
     id: 'firm-points',
     type: 'circle',
     paint: {
       'circle-color': colourExpr(p),
-      'circle-radius': sized ? (['get', 'radius'] as unknown as number) : DEFAULT_RADIUS,
+      'circle-radius': DEFAULT_RADIUS,
       'circle-opacity': 0.85,
       'circle-stroke-width': 1,
       'circle-stroke-color': p.pointStroke,
@@ -91,7 +84,6 @@ export default function MapTab({ filters }: { filters: Filters }) {
   // Open where the URL (or, failing that, this session) left the map;
   // with neither, show the whole UK.
   const [opening] = useState(() => initialView(window.location.search))
-  const [sized, setSized] = useState(opening?.sized ?? false)
   const { search } = useLocation()
   const [overPoint, setOverPoint] = useState(false)
   const [area, setArea] = useState<AreaHover | null>(null)
@@ -115,12 +107,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const features = data.data?.features
   const index = useMemo(() => {
     const sc = new Supercluster<PointProps>({ radius: 50, maxZoom: 11 })
-    sc.load(
-      (features ?? []).map((f) => {
-        const n = headcount(f.properties.employee_count_estimate)
-        return { ...f, properties: { ...f.properties, radius: headcountRadius(n) } }
-      }),
-    )
+    sc.load(features ?? [])
     return sc
   }, [features])
 
@@ -136,13 +123,12 @@ export default function MapTab({ filters }: { filters: Filters }) {
   // moment after panning or zooming stops (and right away before opening a
   // firm, so Back returns here), and to sessionStorage for the sidebar link.
   const position = useRef<MapPosition | null>(null)
-  const sizedRef = useRef(sized)
   const urlTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const writeView = useCallback(() => {
     clearTimeout(urlTimer.current)
     const p = position.current
     if (!p) return
-    const v: MapView = { position: p, sized: sizedRef.current }
+    const v: MapView = { position: p }
     saveView(v)
     // A late timer after leaving the map must not touch another page's URL.
     if (window.location.pathname !== TAB_PATHS.map) return
@@ -155,16 +141,15 @@ export default function MapTab({ filters }: { filters: Filters }) {
     clearTimeout(urlTimer.current)
     urlTimer.current = setTimeout(writeView, URL_DELAY_MS)
   }, [writeView])
-  // Toggling the mode, or a filter change (whose new URL has no position).
+  // A filter change (whose new URL has no position).
   useEffect(() => {
-    sizedRef.current = sized
     scheduleWrite()
-  }, [sized, search, scheduleWrite])
+  }, [search, scheduleWrite])
   useEffect(
     () => () => {
       // Leaving the map with a write pending: keep it for the sidebar link.
       clearTimeout(urlTimer.current)
-      if (position.current) saveView({ position: position.current, sized: sizedRef.current })
+      if (position.current) saveView({ position: position.current })
     },
     [],
   )
@@ -279,10 +264,6 @@ export default function MapTab({ filters }: { filters: Filters }) {
             <span className="muted"> · {fmt(notShown)} firms not shown on map (no location)</span>
           )}
         </span>
-        <label className="map-size-toggle">
-          <input type="checkbox" role="switch" checked={sized} onChange={(e) => setSized(e.target.checked)} />
-          <span>Size by headcount estimate (seed, not client-facing)</span>
-        </label>
       </div>
       {data.isError && <p className="state error">Map data failed: {data.error.message}</p>}
       <div className="map-body">
@@ -325,7 +306,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
           >
             <NavigationControl position="top-right" showCompass={false} />
             <Source id="firms" type="geojson" data={points}>
-              <Layer {...pointLayer(sized, palette)} />
+              <Layer {...pointLayer(palette)} />
             </Source>
             {/* Boundaries and area names: above the base map's land and roads,
                 below its place labels (which also win label collisions), and
@@ -402,7 +383,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
               </p>
             )}
           </div>
-          <MapLegend features={features} sized={sized} palette={palette} />
+          <MapLegend features={features} palette={palette} />
         </div>
         <FirmPanel
           title={panelView?.title ?? null}

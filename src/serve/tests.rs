@@ -563,13 +563,26 @@ async fn firm_labels() {
     assert_eq!(v["members"]["count"], 2);
     assert_eq!(v["client_facing_count"], Value::Null);
     assert_eq!(v["client_facing_source"], "none");
+    // Seed data shown: LinkedIn and the seed's coordinates. Never the
+    // seed's headcount or year founded (unreliable), though still stored.
+    let seed = v["seed_estimates"].as_object().unwrap();
+    let mut keys: Vec<_> = seed.keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["linkedin", "note", "seed_latitude", "seed_longitude"]
+    );
     assert!(
-        v["seed_estimates"]["note"]
+        seed["note"]
             .as_str()
             .unwrap()
-            .contains("Seed estimates")
+            .contains("not from the FCA Register")
     );
-    assert_eq!(v["seed_estimates"]["employee_count_estimate"], "11-50");
+    let stored: String = query_one(
+        &s.db,
+        "SELECT employee_count_estimate FROM seed_extra WHERE frn = '900002'",
+    );
+    assert_eq!(stored, "11-50");
 }
 
 #[tokio::test]
@@ -612,7 +625,6 @@ async fn map_is_geojson_of_placed_firms() {
     assert_eq!(p["type"], "Appointed Representative");
     assert_eq!(p["active_state"], "active");
     assert_eq!(p["network_frn"], "900002");
-    assert_eq!(p["employee_count_estimate"], 3);
     assert_eq!(p["region"], "North West");
     assert_eq!(p["district_code"], "E08000003");
     // Only the listed keys: nothing that reads as a client-facing count.
@@ -623,7 +635,6 @@ async fn map_is_geojson_of_placed_firms() {
         [
             "active_state",
             "district_code",
-            "employee_count_estimate",
             "frn",
             "is_active",
             "name",
@@ -719,7 +730,11 @@ async fn export_csv_rows() {
     assert_eq!(r[col("town")], "Testville");
     assert_eq!(r[col("phone")], "01234 567890");
     assert_eq!(r[col("region")], "London");
-    assert_eq!(r[col("employee_count_estimate_seed")], "25");
+    assert!(
+        !api::EXPORT_COLUMNS
+            .iter()
+            .any(|c| c.contains("employee") || c.contains("founded"))
+    );
     assert_eq!(r[col("client_facing_count")], "");
     assert_eq!(r[col("client_facing_source")], "none");
     assert_eq!(row("999999")[col("active")], "unknown");
@@ -883,9 +898,7 @@ async fn export_protects_text_cells_not_numbers() {
     conn.execute_batch(
         "UPDATE firm SET name = '=HYPERLINK(\"http://x.example\",\"click\")' WHERE frn = '900001';
          UPDATE firm_contact SET phone = '+44 20 7946 0000', website = '@evil'
-           WHERE frn = '900001';
-         -- A text value starting with '-' in a numeric column stays as it is.
-         UPDATE seed_extra SET employee_count_estimate = '-5' WHERE frn = '900001';",
+           WHERE frn = '900001';",
     )
     .unwrap();
     drop(conn);
@@ -899,11 +912,9 @@ async fn export_protects_text_cells_not_numbers() {
     );
     assert_eq!(r[col("phone")], "'+44 20 7946 0000");
     assert_eq!(r[col("website")], "'@evil");
-    // Numbers are untouched: a negative longitude, the latitude, and the
-    // numeric seed estimate column (even holding text).
+    // Numbers are untouched: a negative longitude and the latitude.
     assert_eq!(r[col("longitude")], "-0.12");
     assert_eq!(r[col("latitude")], "51.5");
-    assert_eq!(r[col("employee_count_estimate_seed")], "-5");
     // Other rows: negative longitudes unchanged everywhere, and no text cell
     // left starting with a formula character.
     for row in &rows {
@@ -1060,57 +1071,14 @@ fn overview_charts_add_up(o: &Value, filters: &str) {
         shares.windows(2).all(|w| w[0] <= w[1]) && shares.iter().all(|&x| x <= 1.0),
         "{filters}"
     );
-    // Founded.
-    assert!(n(&o["founded"]["known"]) <= total, "{filters}");
-    assert_eq!(
-        sum(&o["founded"]["by_decade"], "count"),
-        n(&o["founded"]["known"]),
-        "{filters}"
-    );
-    // Size, per measure: bands (with "Unknown") add up to the firm count.
-    let size = &o["size"];
-    assert_eq!(
-        size["client_facing_available"], false,
-        "no FCA counts yet: {filters}"
-    );
-    for m in ["headcount", "client_facing"] {
-        let s = &size[m];
-        assert_eq!(sum(&s["bands"], "count"), total, "{m} bands: {filters}");
-        assert_eq!(
-            sum(&s["by_region"], "firms"),
-            total,
-            "{m} by_region: {filters}"
-        );
-        assert_eq!(sum(&s["by_type"], "firms"), total, "{m} by_type: {filters}");
-        assert_eq!(
-            sum(&s["by_type"], "known"),
-            n(&s["known"]),
-            "{m} known: {filters}"
-        );
-        assert_eq!(
-            sum(&s["bands_by_region"], "total"),
-            total,
-            "{m} bands_by_region: {filters}"
-        );
-        for r in s["bands_by_region"].as_array().unwrap() {
-            let counts: i64 = r["counts"].as_array().unwrap().iter().map(n).sum();
-            assert_eq!(counts, n(&r["total"]), "{m}: {filters}");
-        }
-        let unknown = s["bands"].as_array().unwrap().last().unwrap();
-        assert_eq!(unknown["band"], "Unknown");
-        assert_eq!(
-            n(&unknown["count"]),
-            total - n(&s["known"]),
-            "{m}: {filters}"
-        );
+    // Nothing from the seed's headcount or year founded.
+    for gone in ["founded", "size", "advisers_vs_staff"] {
+        assert!(o.get(gone).is_none(), "{gone}: {filters}");
     }
-    // No client-facing values: every client-facing firm is "Unknown".
-    assert_eq!(n(&size["client_facing"]["known"]), 0, "{filters}");
-    assert!(
-        size["client_facing"]["by_network"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
+    // No adviser counts in the real data: no size block yet.
+    assert_eq!(
+        o["firm_size"],
+        serde_json::json!({ "available": false, "known": 0 }),
         "{filters}"
     );
 }
@@ -1273,14 +1241,14 @@ async fn movements_feed_newest_first_with_filters() {
 #[tokio::test]
 async fn firm_page_advisers_focus_and_movements() {
     let s = Server::start_demo().await;
-    // The accountancy: 90 staff (seed estimate), one adviser.
+    // The accountancy: one adviser (its seed headcount is never shown).
     let f = s.json("/api/firms/DEMO-F007").await;
     assert_eq!(f["advice_focus"], "mixed");
     assert_eq!(f["other_services"], serde_json::json!(["ACCOUNTANT"]));
     assert_eq!(f["advisers"]["count"], 1);
     assert_eq!(f["advisers"]["source"], "counted_from_roles");
     assert_eq!(f["advisers"]["list"].as_array().unwrap().len(), 1);
-    assert_eq!(f["seed_estimates"]["employee_count_estimate"], 90);
+    assert!(f["seed_estimates"].get("employee_count_estimate").is_none());
 
     // The list matches the count for every firm; directors who advise show
     // both roles, adviser role first.
@@ -1353,38 +1321,36 @@ async fn firm_page_advisers_focus_and_movements() {
 }
 
 #[tokio::test]
-async fn overview_measures_headcount_and_advisers() {
+async fn overview_firm_size_and_prospects_by_advisers() {
     let s = Server::start_demo().await;
-    let sum_of = |v: &Value, key: &str| -> i64 {
-        v[key]
+    let sum_of = |v: &Value, list: &str, key: &str| -> i64 {
+        v[list]
             .as_array()
             .unwrap()
             .iter()
-            .map(|x| x["count"].as_i64().unwrap())
+            .map(|x| x[key].as_i64().unwrap())
             .sum()
     };
-    for (q, measure, col) in [
-        ("measure=advisers", "advisers", "f.client_facing_count"),
-        ("", "headcount", "e.employee_count_estimate"),
-        (
-            "measure=headcount&region=London",
-            "headcount",
-            "e.employee_count_estimate",
-        ),
-        (
-            "measure=advisers&network=DEMO-N001",
-            "advisers",
-            "f.client_facing_count",
-        ),
+    // An old front end's `measure` is ignored: advisers is the only measure.
+    for q in [
+        "",
+        "region=London",
+        "network=DEMO-N001",
+        "measure=headcount",
     ] {
         let v = s.json(&format!("/api/overview?{q}")).await;
         let fs = &v["firm_size"];
-        assert_eq!(fs["measure"], measure, "{q}");
         assert_eq!(fs["available"], true, "{q}");
+        assert!(
+            fs.get("measure").is_none() && fs.get("best_prospects").is_none(),
+            "{q}"
+        );
         // Bands + 0 + unknown = every firm in the selection.
         let total = v["total"].as_i64().unwrap();
         assert_eq!(
-            sum_of(fs, "bands") + fs["zero"].as_i64().unwrap() + fs["unknown"].as_i64().unwrap(),
+            sum_of(fs, "bands", "count")
+                + fs["zero"].as_i64().unwrap()
+                + fs["unknown"].as_i64().unwrap(),
             total,
             "{q}"
         );
@@ -1395,35 +1361,16 @@ async fn overview_measures_headcount_and_advisers() {
             .map(|b| b["band"].as_str().unwrap())
             .collect();
         assert_eq!(bands, ["1", "2–5", "6–10", "11–50", "50+"]);
-        // Region sums: the measure's total over the selection.
-        let region_sum: i64 = fs["by_region"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["sum"].as_i64().unwrap())
-            .sum();
-        let focus_sum: i64 = fs["focus"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["sum"].as_i64().unwrap())
-            .sum();
-        let focus_firms: i64 = fs["focus"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["firms"].as_i64().unwrap())
-            .sum();
+        let region_sum = sum_of(fs, "by_region", "sum");
         assert_eq!(
-            (region_sum, focus_sum, focus_firms),
-            (region_sum, region_sum, total),
+            (sum_of(fs, "focus", "sum"), sum_of(fs, "focus", "firms")),
+            (region_sum, total),
             "{q}"
         );
         let in_sel = s
             .json(&format!(
                 "/api/search?{}&page_size=200",
-                q.replace("measure=advisers", "")
-                    .replace("measure=headcount", "")
+                q.replace("measure=headcount", "")
             ))
             .await["results"]
             .as_array()
@@ -1435,63 +1382,56 @@ async fn overview_measures_headcount_and_advisers() {
         let expected: i64 = query_one(
             &s.db,
             &format!(
-                "SELECT COALESCE(SUM({col}), 0) FROM firm f JOIN seed_extra e ON e.frn = f.frn
-                 WHERE f.frn IN ({in_sel})"
+                "SELECT COALESCE(SUM(client_facing_count), 0) FROM firm WHERE frn IN ({in_sel})"
             ),
         );
         assert_eq!(region_sum, expected, "{q}");
         assert!(fs["by_network"].as_array().unwrap().len() <= 10);
-        let rules = fs["best_prospects"]["rules"].as_array().unwrap();
+        let rules = v["best_prospects"]["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 4, "{q}");
-        assert!(rules[2].as_str().unwrap().starts_with("2 or more"), "{q}");
+        assert_eq!(rules[3], "2 or more advisers (FCA Register)", "{q}");
     }
-    let v = s.json("/api/overview?measure=headcount").await;
-    assert_eq!(
-        v["firm_size"]["label"],
-        "Headcount (seed estimate, not client-facing)"
-    );
-    let v = s.json("/api/overview?measure=advisers").await;
-    assert_eq!(
-        v["firm_size"]["label"],
-        "Advisers (client-facing, FCA Register)"
-    );
-    // Best prospects: directly authorised, pure, 2+ advisers, a phone.
+
+    // Best prospects with adviser data: directly authorised, pure, a phone,
+    // 2+ advisers; most advisers first.
+    let v = s.json("/api/overview").await;
     let expected: i64 = query_one(
         &s.db,
-        "SELECT COUNT(*) FROM firm f WHERE COALESCE(is_active, 1) = 1
-           AND type = 'Directly authorised' AND advice_focus = 'pure' AND client_facing_count >= 2
+        "SELECT COUNT(*) FROM firm f
+         WHERE type = 'Directly authorised' AND advice_focus = 'pure' AND client_facing_count >= 2
            AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
     );
-    let bp = &v["firm_size"]["best_prospects"];
+    let bp = &v["best_prospects"];
     assert!(expected > 0);
     assert_eq!(bp["count"], expected);
-    assert_eq!(bp["filter"], serde_json::json!({ "prospects": "advisers" }));
+    assert_eq!(bp["by_advisers"], true);
+    assert_eq!(bp["filter"], serde_json::json!({ "prospects": true }));
     let top = bp["top"].as_array().unwrap();
     assert_eq!(top.len() as i64, expected.min(20));
     assert!(
         top.windows(2)
-            .all(|w| w[0]["value"].as_i64() >= w[1]["value"].as_i64())
+            .all(|w| w[0]["advisers"].as_i64() >= w[1]["advisers"].as_i64())
     );
     assert!(top.iter().all(|f| {
         f["phone"]
             .as_str()
             .is_some_and(|p| p.starts_with("01632 960"))
     }));
-    // The prospects filter selects exactly these firms everywhere.
-    let listed = s.json("/api/search?prospects=advisers&page_size=200").await;
-    assert_eq!(listed["total"], expected);
-    let export = s.csv("/api/export.csv?prospects=advisers").await;
-    assert_eq!(export.len() as i64, expected);
-    let mut first: Vec<&str> = top.iter().map(|f| f["frn"].as_str().unwrap()).collect();
-    first.sort();
-    let mut all: Vec<String> = listed["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["frn"].as_str().unwrap().to_string())
-        .collect();
-    all.sort();
-    assert!(first.iter().all(|f| all.iter().any(|a| a == f)));
+    // The prospects filter selects exactly these firms everywhere; old
+    // links (prospects=advisers / headcount) give the same firms.
+    for q in [
+        "prospects=true",
+        "prospects=advisers",
+        "prospects=headcount",
+    ] {
+        let listed = s.json(&format!("/api/search?{q}&page_size=200")).await;
+        assert_eq!(listed["total"], expected, "{q}");
+        assert_eq!(
+            s.csv(&format!("/api/export.csv?{q}")).await.len() as i64,
+            expected,
+            "{q}"
+        );
+    }
     let focus: Vec<&str> = v["firm_size"]["focus"]
         .as_array()
         .unwrap()
@@ -1499,39 +1439,46 @@ async fn overview_measures_headcount_and_advisers() {
         .map(|f| f["focus"].as_str().unwrap())
         .collect();
     assert_eq!(focus, ["pure", "mixed"]);
-    // Advisers vs staff: the 90-staff accountancy is staff-heavy.
-    let avs = &v["advisers_vs_staff"];
-    assert_eq!(avs["available"], true);
-    let acc = avs["points"]
+
+    // Real database: no adviser counts, so no size block, and best prospects
+    // drop the adviser rule (nothing replaces it).
+    let real = Server::start().await;
+    let v = real.json("/api/overview").await;
+    assert_eq!(
+        v["firm_size"],
+        serde_json::json!({ "available": false, "known": 0 })
+    );
+    let bp = &v["best_prospects"];
+    assert_eq!(
+        bp["rules"],
+        serde_json::json!([
+            "Directly authorised: decides for itself, not through a network",
+            "Pure advice: no accountancy, legal or software services",
+            "Has a phone number",
+        ])
+    );
+    assert_eq!(bp["by_advisers"], false);
+    let expected: i64 = query_one(
+        &real.db,
+        "SELECT COUNT(*) FROM firm f WHERE type = 'Directly authorised' AND advice_focus = 'pure'
+           AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(c.phone) <> '')",
+    );
+    assert!(expected > 0);
+    assert_eq!(bp["count"], expected);
+    let names: Vec<&str> = bp["top"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["frn"] == "DEMO-F007")
-        .unwrap();
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "by name without adviser counts");
     assert_eq!(
-        (
-            acc["advisers"].as_i64(),
-            acc["staff"].as_i64(),
-            acc["advice_focus"].as_str()
-        ),
-        (Some(1), Some(90), Some("mixed"))
+        real.json("/api/search?prospects=headcount").await["total"],
+        expected
     );
-    assert!(avs["staff_heavy"].as_u64().unwrap() >= 1);
-
-    // Real database: no client-facing counts, so advisers aren't available.
-    let real = Server::start().await;
-    let v = real.json("/api/overview?measure=advisers").await;
-    assert_eq!(
-        v["firm_size"],
-        serde_json::json!({ "measure": "advisers", "label": "Advisers (client-facing, FCA Register)",
-                            "available": false, "known": 0 })
-    );
-    assert_eq!(v["advisers_vs_staff"]["available"], false);
-    assert_eq!(
-        real.json("/api/overview").await["firm_size"]["available"],
-        true
-    );
-    assert_eq!(real.get("/api/overview?measure=staff").await.status(), 400);
+    assert_eq!(real.get("/api/overview?measure=staff").await.status(), 200);
 }
 
 // ---------- excluded firms, movement flag ----------
@@ -1711,10 +1658,8 @@ async fn size_band_focus_and_prospect_filters() {
             "advisers=1&advisers=50%2B",
             "(client_facing_count = 1 OR client_facing_count > 50)",
         ),
-        (
-            "headcount=11-50",
-            "f.frn IN (SELECT frn FROM seed_extra WHERE employee_count_estimate BETWEEN 11 AND 50)",
-        ),
+        // The seed's headcount isn't a filter any more: old links ignore it.
+        ("headcount=11-50", "1 = 1"),
         ("focus=mixed", "advice_focus = 'mixed'"),
         (
             "focus=pure&advisers=6-10",
@@ -1738,29 +1683,7 @@ async fn size_band_focus_and_prospect_filters() {
             "{q}"
         );
     }
-    // Headcount prospects: same rule, sized by the seed estimate.
-    let expected: i64 = query_one(
-        &s.db,
-        "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn
-         WHERE COALESCE(f.is_active, 1) = 1 AND f.type = 'Directly authorised'
-           AND f.advice_focus = 'pure' AND e.employee_count_estimate >= 2
-           AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
-    );
-    assert_eq!(total("prospects=headcount").await, expected);
-    let o = s.json("/api/overview?measure=headcount").await;
-    assert_eq!(o["firm_size"]["best_prospects"]["count"], expected);
-    assert!(
-        o["firm_size"]["best_prospects"]["rules"][2]
-            .as_str()
-            .unwrap()
-            .contains("seed estimate")
-    );
-    for bad in [
-        "advisers=3-4",
-        "headcount=big",
-        "focus=other",
-        "prospects=staff",
-    ] {
+    for bad in ["advisers=3-4", "focus=other", "prospects=staff"] {
         assert_eq!(
             s.get(&format!("/api/search?{bad}")).await.status(),
             400,

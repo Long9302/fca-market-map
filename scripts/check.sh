@@ -78,9 +78,13 @@ EXP_DEFAULT="3491 3491 3491 3298"
 NETWORK_FRN=195351
 EXP_NETWORK="835 835 835 831"
 EXP_NETWORK_MEMBERS=835
-# Best prospects by headcount: directly authorised, pure advice, 2+ staff
-# (seed estimate), a phone number.
-EXP_PROSPECTS=1187
+# Best prospects: directly authorised, pure advice, a phone number (plus 2+
+# advisers once the FCA Register has adviser counts; the real data has none).
+# Was 1187 while the rule also needed 2+ staff by the seed's headcount.
+EXP_PROSPECTS=1442
+# A firm with both a seed headcount and a year founded stored (seed_extra),
+# neither of which the API may return.
+SEED_EXTRA_FRN=1000611
 SELF_REF_FRN=652592
 SELF_REF_LABEL="Network unknown (data issue)"
 MAX_REQUEST_SECONDS=1
@@ -344,18 +348,37 @@ else
         "$(json "$TMP/o.json" "d['placement']['placed']")"
     check "filters' network member count ($NETWORK_FRN)" "$EXP_NETWORK_MEMBERS" \
         "$(fetch "/api/filters" "$TMP/fo.json" >/dev/null; json "$TMP/fo.json" "next(n['members'] for n in d['network'] if n['frn'] == '$NETWORK_FRN')")"
-    # Best prospects (headcount until the FCA Register has advisers): the
-    # overview's count, the call-list export and the database agree.
-    check "best prospects by headcount: overview = call-list export = database" \
-        "$EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS" \
-        "$(fetch "/api/overview?measure=headcount" "$TMP/bp.json" >/dev/null; json "$TMP/bp.json" "d['firm_size']['best_prospects']['count']") $(fetch "/api/export.csv?prospects=headcount" "$TMP/bp.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp.csv')))) - 1)") $(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn
+    # Best prospects: the overview's count, the call-list export and the
+    # database agree; old links' prospects=headcount mean the same rule.
+    check "best prospects: overview = call-list export = old-link export = database" \
+        "$EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS" \
+        "$(fetch "/api/overview" "$TMP/bp.json" >/dev/null; json "$TMP/bp.json" "d['best_prospects']['count']") $(fetch "/api/export.csv?prospects=true" "$TMP/bp.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp.csv')))) - 1)") $(fetch "/api/export.csv?prospects=headcount" "$TMP/bp2.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp2.csv')))) - 1)") $(q "SELECT COUNT(*) FROM firm f
             WHERE f.type = 'Directly authorised' AND f.advice_focus = 'pure'
-              AND typeof(e.employee_count_estimate) IN ('integer', 'real') AND e.employee_count_estimate >= 2
               AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(COALESCE(c.phone, '')) <> '')")"
-    check "best prospects: top 20 listed, each directly authorised, pure, with a phone" "20 0" \
-        "$(json "$TMP/bp.json" "len(d['firm_size']['best_prospects']['top'])") $(json "$TMP/bp.json" "sum(1 for p in d['firm_size']['best_prospects']['top'] if not p['phone'])")"
-    check "advisers unavailable on the real database (switch shows awaiting FCA Register)" "0 False" \
-        "$(fetch "/api/meta" "$TMP/meta.json" >/dev/null; json "$TMP/meta.json" "d['firms_with_advisers_counted']") $(fetch "/api/overview?measure=advisers" "$TMP/oa.json" >/dev/null; json "$TMP/oa.json" "d['firm_size']['available']")"
+    check "best prospects: 3 rules, no size rule while there are no adviser counts" \
+        "Directly authorised: decides for itself, not through a network|Pure advice: no accountancy, legal or software services|Has a phone number" \
+        "$(json "$TMP/bp.json" "'|'.join(d['best_prospects']['rules'])")"
+    check "best prospects: top 20 listed, each with a phone" "20 0" \
+        "$(json "$TMP/bp.json" "len(d['best_prospects']['top'])") $(json "$TMP/bp.json" "sum(1 for p in d['best_prospects']['top'] if not p['phone'])")"
+    check "advisers unavailable on the real database: no firm size block yet" "0 {'available': False, 'known': 0}" \
+        "$(fetch "/api/meta" "$TMP/meta.json" >/dev/null; json "$TMP/meta.json" "d['firms_with_advisers_counted']") $(json "$TMP/bp.json" "d['firm_size']")"
+    # The seed's headcount and year founded stay in the database for
+    # reference, but no API response carries them.
+    check "seed headcount and year founded still stored for $SEED_EXTRA_FRN" "yes" \
+        "$(q "SELECT CASE WHEN employee_count_estimate IS NOT NULL AND year_founded IS NOT NULL THEN 'yes' ELSE 'no' END
+              FROM seed_extra WHERE frn = '$SEED_EXTRA_FRN'")"
+    for u in "/api/firms/$SEED_EXTRA_FRN" "/api/firms/$NETWORK_FRN" "/api/search?page_size=200" \
+        "/api/search?q=financial" "/api/map" "/api/overview" "/api/overview?network=$NETWORK_FRN" \
+        "/api/overview?prospects=true" "/api/filters" "/api/areas" "/api/meta" "/api/movements" \
+        "/api/movements/summary" "/api/export.csv"; do
+        fetch "$u" "$TMP/no_hc.out" >/dev/null
+        # JSON keys and column names only: firm and place names such as
+        # "Stafford Financial Management" may contain the words.
+        check "no headcount or year founded in $u" "0" \
+            "$(grep -oiE '"(headcount|year_founded|founded|staff|[a-z_]*_staff|staff_[a-z_]*)" *:|employee_count|year_founded' "$TMP/no_hc.out" | wc -l | tr -d ' ')"
+    done
+    check "old links: headcount=11-50 is ignored, measure=headcount too" "$EXP_ALL_FIRMS $EXP_ALL_FIRMS" \
+        "$(fetch "/api/search?headcount=11-50" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']") $(fetch "/api/overview?measure=headcount" "$TMP/o.json" >/dev/null; json "$TMP/o.json" "d['total']")"
     check "the scope toggle is gone (include_out_of_scope is an unknown filter)" "400" \
         "$(fetch "/api/search?include_out_of_scope=true" "$TMP/s.json")"
     check "/api/movements: off on the real database, with a reason" "False no people data yet" \
@@ -363,9 +386,8 @@ else
     check "/api/movements/summary: off on the real database, with a reason" "False no people data yet" \
         "$(fetch "/api/movements/summary" "$TMP/mv.json" >/dev/null; json "$TMP/mv.json" "d['enabled'], d['reason']" | tr -d "(),'")"
 
-    # Overview charts: market structure (firms by type) and size bands
-    # (both measures, "Unknown" included) each add up to the filtered firm
-    # count, i.e. /api/search's total.
+    # Overview charts: market structure (firms by type) and firms by region
+    # each add up to the filtered firm count, i.e. /api/search's total.
     charts_add_up() {
         fetch "/api/search?$1" "$TMP/s.json" >/dev/null
         fetch "/api/overview?$1" "$TMP/o.json" >/dev/null
@@ -373,18 +395,12 @@ else
         n=$(json "$TMP/s.json" "d['total']")
         check "overview market structure total = filtered firms (${1:-default})" "$n" \
             "$(json "$TMP/o.json" "sum(t['count'] for t in d['by_type'])")"
-        check "overview size bands total = filtered firms, headcount and client-facing (${1:-default})" "$n $n" \
-            "$(json "$TMP/o.json" "' '.join(str(sum(b['count'] for b in d['size'][m]['bands'])) for m in ['headcount', 'client_facing'])")"
+        check "overview firms by region total = filtered firms (${1:-default})" "$n" \
+            "$(json "$TMP/o.json" "sum(r['count'] for r in d['by_region'])")"
     }
     charts_add_up ""
     charts_add_up "network=$NETWORK_FRN"
     charts_add_up "region=Northern%20Ireland&type=Appointed%20Representative"
-    check "overview: headcount known for (default filters) = firms with a numeric seed estimate" \
-        "$(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE typeof(e.employee_count_estimate) = 'integer'")" \
-        "$(fetch "/api/overview" "$TMP/o.json" >/dev/null; json "$TMP/o.json" "d['size']['headcount']['known']")"
-    check "overview: client-facing switch stays off while no firm has an FCA client-facing count" \
-        "$(q "SELECT CASE WHEN COUNT(client_facing_count) > 0 THEN 'True' ELSE 'False' END FROM firm")" \
-        "$(json "$TMP/o.json" "d['size']['client_facing_available']")"
 
     # /api/areas: region and district totals equal the map's point count.
     areas_vs_map() {

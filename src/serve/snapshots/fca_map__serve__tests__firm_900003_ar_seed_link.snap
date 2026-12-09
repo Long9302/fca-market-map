@@ -58,12 +58,10 @@ expression: "s.json(\"/api/firms/900003\").await"
   "postcode": "ZZ3 3CC",
   "region": "North West",
   "seed_estimates": {
-    "employee_count_estimate": 3,
     "linkedin": null,
-    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "note": "From third-party seed data, not from the FCA Register.",
     "seed_latitude": 53.0,
-    "seed_longitude": -2.0,
-    "year_founded": null
+    "seed_longitude": -2.0
   },
   "seed_network_name": "Testnet Partners Ltd",
   "services": [

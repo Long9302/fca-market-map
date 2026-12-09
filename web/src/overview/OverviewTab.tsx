@@ -1,16 +1,13 @@
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useMeta, useOverview } from '../api/hooks'
-import type { AdvisersVsStaff, FirmSize, OverviewResponse } from '../api/types'
+import type { BestProspects, FirmSize, OverviewResponse } from '../api/types'
 import { ExportButton } from '../components/ExportButton'
 import { Link } from '../components/Link'
 import { StatTiles } from '../components/StatTiles'
-import { type Filters, type Measure, bandValue } from '../filters'
+import { type Filters, bandValue } from '../filters'
 import { firmPath } from '../router'
 import { fmt, titleCase } from '../text'
 import { type Bar, Bars } from './Bars'
-import { approx } from './format'
-import { MeasureSwitch } from './MeasureSwitch'
-import { MEASURES } from './measures'
 
 interface Props {
   filters: Filters
@@ -20,23 +17,25 @@ interface Props {
 const pct = (share: number) => `${Math.round(share * 100)}%`
 const plural = (n: number, one: string) => `${fmt(n)} ${n === 1 ? one : `${one}s`}`
 
-/** The overview, for sales: who to call, then size, where and networks.
- *  One measure at a time (advisers or headcount), chosen in any section
- *  header; advisers by default once the FCA Register has them. */
+/** Where adviser figures come from, on every adviser chart. */
+const ADVISERS_SOURCE = 'Advisers: client-facing people on the FCA Register'
+
+export const NO_ADVISERS_YET = 'Firm size by advisers will appear once FCA Register data is available.'
+
+/** The overview, for sales: who to call, then size (advisers only, once
+ *  the FCA Register has them), where and networks. The seed's headcount
+ *  and year founded are unreliable and never shown. */
 export function OverviewTab({ filters, onFilters }: Props) {
   const meta = useMeta()
-  const advisersAvailable = (meta.data?.firms_with_advisers_counted ?? 0) > 0
-  const [chosen, setChosen] = useState<Measure | null>(null)
-  const measure: Measure = advisersAvailable ? (chosen ?? 'advisers') : 'headcount'
-  // Wait for /api/meta, so the first request already uses the right measure.
-  const overview = useOverview(filters, measure, !meta.isPending)
+  const overview = useOverview(filters)
 
   if (meta.isPending || overview.isPending) return <p className="panel state">Loading overview…</p>
   if (overview.isError) return <p className="panel state error">Overview failed: {overview.error.message}</p>
   const o = overview.data
   const size = o.firm_size
+  const prospects = o.best_prospects
   // A server from before these charts sends none of their data.
-  if (!size) {
+  if (!size || !prospects) {
     return (
       <section className="overview" aria-label="Overview">
         <Headlines o={o} />
@@ -44,67 +43,61 @@ export function OverviewTab({ filters, onFilters }: Props) {
       </section>
     )
   }
-
+  // Adviser data anywhere in the database (these filters may hold none).
+  const advisersAvailable = (meta.data?.firms_with_advisers_counted ?? 0) > 0 || size.available
   const head = (title: string, note?: ReactNode) => (
     <div className="overview-section-head">
       <h2 className="overview-section">{title}</h2>
       {note}
-      <MeasureSwitch value={measure} onChange={setChosen} advisersAvailable={advisersAvailable} />
     </div>
   )
-  const awaiting = !advisersAvailable && <span className="muted small">Advisers: awaiting FCA Register</span>
-  const shared = { size, measure, filters, onFilters }
+  const shared = { filters, onFilters }
 
   return (
     <section className={overview.isPlaceholderData ? 'overview stale' : 'overview'} aria-label="Overview">
       <Headlines o={o} />
 
-      {head('Who to call', awaiting)}
-      <Prospects {...shared} />
+      {head('Who to call')}
+      <Prospects bp={prospects} filters={filters} />
 
-      {head('Firm size', awaiting)}
+      {head('Firm size')}
+      {!advisersAvailable ? (
+        <p className="panel state">{NO_ADVISERS_YET}</p>
+      ) : !size.available ? (
+        <p className="panel state">No adviser counts for these filters.</p>
+      ) : (
+        <div className="overview-charts">
+          <SizeBands size={size} {...shared} />
+          <PureVsMixed size={size} {...shared} />
+          <AdvisersByNetwork size={size} {...shared} />
+        </div>
+      )}
+
+      {head('Where')}
       <div className="overview-charts">
-        <SizeBands {...shared} />
-        <AdvisersVsStaffPanel avs={o.advisers_vs_staff} advisersAvailable={advisersAvailable} />
-        <PureVsMixed {...shared} />
+        <ByRegion o={o} size={size} {...shared} />
       </div>
 
-      {head('Where', awaiting)}
+      {head('Networks')}
       <div className="overview-charts">
-        <ByRegion {...shared} />
-      </div>
-
-      {head('Networks', awaiting)}
-      <div className="overview-charts">
-        <ByNetwork {...shared} />
+        <ByNetwork o={o} {...shared} />
       </div>
 
       <p className="note">
-        Figures from the internal GTM seed (December 2025), IFA-only and skewed towards St. James's Place. Headcount is
-        the seed's estimate and may include non-advisers.
+        Figures from the internal GTM seed (December 2025), IFA-only and skewed towards St. James's Place. Adviser
+        counts come only from the FCA Register.
       </p>
     </section>
   )
 }
 
-interface ChartProps {
-  size: FirmSize
-  measure: Measure
+interface FilterProps {
   filters: Filters
   onFilters: (f: Filters) => void
 }
 
-/** "seed estimate" on every headcount chart; the source on adviser ones. */
-const caveat = (m: Measure) => MEASURES[m].caveat
-
-/** The measure's total as shown: headcount sums are rounded estimates. */
-const total = (m: Measure, n: number) => (m === 'headcount' ? `${approx(n)} staff` : plural(n, 'adviser'))
-
-function Prospects({ size, measure, filters }: ChartProps) {
-  const bp = size.best_prospects
-  if (!bp) return <p className="panel state">No adviser counts for these filters.</p>
-  const unit = measure === 'advisers' ? 'Advisers' : 'Staff (seed estimate)'
-  const callList: Filters = { ...filters, prospects: bp.filter.prospects }
+function Prospects({ bp, filters }: { bp: BestProspects; filters: Filters }) {
+  const callList: Filters = { ...filters, prospects: true }
   return (
     <section className="panel prospects" aria-labelledby="prospects-title">
       <div className="prospects-head">
@@ -129,21 +122,23 @@ function Prospects({ size, measure, filters }: ChartProps) {
         ))}
       </ul>
       {bp.top.length === 0 ? (
-        <p className="muted small">No firms meet all four rules with these filters.</p>
+        <p className="muted small">No firms meet all {bp.rules.length} rules with these filters.</p>
       ) : (
         <div className="table-scroll">
           <table className="prospect-table">
             <caption className="muted small">
-              {bp.count > bp.listed ? `Top ${bp.listed} of ${fmt(bp.count)}, largest first` : 'Largest first'}
-              {measure === 'headcount' && ' · headcount is a seed estimate'}
+              {bp.count > bp.listed ? `First ${bp.listed} of ${fmt(bp.count)}, ` : ''}
+              {bp.by_advisers ? 'most advisers first' : 'by name'}
             </caption>
             <thead>
               <tr>
                 <th scope="col">Firm</th>
                 <th scope="col">Location</th>
-                <th scope="col" className="num">
-                  {unit}
-                </th>
+                {bp.by_advisers && (
+                  <th scope="col" className="num">
+                    Advisers
+                  </th>
+                )}
                 <th scope="col">Phone</th>
               </tr>
             </thead>
@@ -154,7 +149,7 @@ function Prospects({ size, measure, filters }: ChartProps) {
                     <Link href={firmPath(p.frn)}>{p.name ?? `FRN ${p.frn}`}</Link>
                   </td>
                   <td>{[p.town && titleCase(p.town), p.region].filter(Boolean).join(', ') || <span className="muted">Not known</span>}</td>
-                  <td className="num">{fmt(p.value)}</td>
+                  {bp.by_advisers && <td className="num">{p.advisers === null ? '' : fmt(p.advisers)}</td>}
                   <td>{p.phone ? <a href={`tel:${p.phone.replace(/\s+/g, '')}`}>{p.phone}</a> : null}</td>
                 </tr>
               ))}
@@ -166,98 +161,34 @@ function Prospects({ size, measure, filters }: ChartProps) {
   )
 }
 
-function SizeBands({ size, measure, filters, onFilters }: ChartProps) {
-  const key = measure // the filter key matches the measure
-  const unit = measure === 'advisers' ? 'advisers' : 'staff'
-  const selected = filters[key]
+function SizeBands({ size, filters, onFilters }: FilterProps & { size: FirmSize }) {
+  const selected = filters.advisers
   return (
     <Bars
-      title={measure === 'advisers' ? 'Adviser size bands' : 'Size bands (headcount, seed estimate)'}
-      subtitle={`${caveat(measure)} · firms per band · known for ${fmt(size.known)} firms`}
+      title="Adviser size bands"
+      subtitle={`${ADVISERS_SOURCE} · firms per band · known for ${fmt(size.known)} firms`}
       actionHint="Show only firms in this band"
       bars={(size.bands ?? []).map((b) => {
         const value = bandValue(b.band)
         return {
           key: b.band,
-          label: `${b.band} ${b.band === '1' && unit === 'advisers' ? 'adviser' : unit}`,
+          label: `${b.band} ${b.band === '1' ? 'adviser' : 'advisers'}`,
           value: b.count,
           valueText: plural(b.count, 'firm'),
           selected: selected.length === 1 && selected[0] === value,
-          onSelect: () => onFilters({ ...filters, [key]: [value] }),
+          onSelect: () => onFilters({ ...filters, advisers: [value] }),
         }
       })}
     />
   )
 }
 
-/** Mixed firms with many staff but few advisers: the seed's headcount
- *  overstates them as advice firms. Staff and advisers side by side. */
-function AdvisersVsStaffPanel({ avs, advisersAvailable }: { avs?: AdvisersVsStaff; advisersAvailable: boolean }) {
-  const title = 'Advisers vs staff'
-  if (!advisersAvailable || !avs?.available) {
-    return (
-      <figure className="panel bars">
-        <figcaption className="chart-head">
-          <span className="chart-titles">
-            <span className="panel-title">{title}</span>
-            <span className="chart-subtitle">Many staff, few advisers: firms whose headcount overstates their advice team</span>
-          </span>
-        </figcaption>
-        <p className="muted small">Advisers: awaiting FCA Register.</p>
-      </figure>
-    )
-  }
-  const rows = [...avs.points]
-    .filter((p) => p.staff > 0 && p.advisers / p.staff <= avs.staff_heavy_share)
-    .sort((a, b) => a.advisers / a.staff - b.advisers / b.staff || b.staff - a.staff)
-    .slice(0, 10)
-  return (
-    <figure className="panel bars">
-      <figcaption className="chart-head">
-        <span className="chart-titles">
-          <span className="panel-title">{title}</span>
-          <span className="chart-subtitle">
-            Firms where advisers are {pct(avs.staff_heavy_share)} of staff or fewer ({fmt(avs.staff_heavy)}) · staff: seed
-            estimate; advisers: FCA Register
-          </span>
-        </span>
-      </figcaption>
-      {rows.length === 0 ? (
-        <p className="muted small">None for these filters.</p>
-      ) : (
-        <table className="avs-table">
-          <thead>
-            <tr>
-              <th scope="col">Firm</th>
-              <th scope="col">Staff · advisers</th>
-              <th scope="col">Focus</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((p) => (
-              <tr key={p.frn} className={p.advice_focus === 'mixed' ? 'avs-mixed' : undefined}>
-                <td>
-                  <Link href={firmPath(p.frn)}>{p.name ?? `FRN ${p.frn}`}</Link>
-                </td>
-                <td>
-                  {fmt(p.staff)} staff · {plural(p.advisers, 'adviser')}
-                </td>
-                <td>{p.advice_focus === 'mixed' ? <span className="tag tag-mixed">Mixed</span> : 'Pure'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </figure>
-  )
-}
-
-function PureVsMixed({ size, measure, filters, onFilters }: ChartProps) {
+function PureVsMixed({ size, filters, onFilters }: FilterProps & { size: FirmSize }) {
   const label = { pure: 'Pure advice', mixed: 'Mixed (also accountancy, legal or software)' }
   return (
     <Bars
       title="Pure vs mixed advice firms"
-      subtitle={`Firms by advice focus · ${caveat(measure)}`}
+      subtitle={`Firms by advice focus · ${ADVISERS_SOURCE}`}
       actionHint="Show only these firms"
       bars={(size.focus ?? [])
         .filter((f) => f.focus !== null)
@@ -267,7 +198,7 @@ function PureVsMixed({ size, measure, filters, onFilters }: ChartProps) {
             key: focus,
             label: label[focus],
             value: f.firms,
-            valueText: `${plural(f.firms, 'firm')} · ${total(measure, f.sum)}`,
+            valueText: `${plural(f.firms, 'firm')} · ${plural(f.sum, 'adviser')}`,
             selected: filters.focus.length === 1 && filters.focus[0] === focus,
             onSelect: () => onFilters({ ...filters, focus: [focus] }),
           }
@@ -276,30 +207,45 @@ function PureVsMixed({ size, measure, filters, onFilters }: ChartProps) {
   )
 }
 
-function ByRegion({ size, measure, filters, onFilters }: ChartProps) {
-  // Bar length: advisers when that measure is on, otherwise firms. The seed's
-  // staff estimate is only a secondary label, never the bar.
-  const advisers = measure === 'advisers'
+function AdvisersByNetwork({ size, filters, onFilters }: FilterProps & { size: FirmSize }) {
   return (
     <Bars
-      title={advisers ? 'Advisers by region' : 'Firms by region'}
-      subtitle={
-        advisers
-          ? `${caveat(measure)} · bar: advisers per region`
-          : 'Bar: firms per region · staff: seed estimate, may include non-advisers'
-      }
+      title="Advisers by network (top 10)"
+      subtitle={`${ADVISERS_SOURCE} · sum over member firms`}
+      actionHint="Show only this network's members"
+      empty="No network members with adviser counts for these filters."
+      bars={(size.by_network ?? []).map((n) => ({
+        key: n.network_frn,
+        label: n.name ?? `FRN ${n.network_frn}`,
+        value: n.sum,
+        valueText: `${plural(n.sum, 'adviser')} · ${plural(n.firms, 'firm')}`,
+        selected: filters.network.length === 1 && filters.network[0] === n.network_frn,
+        onSelect: () => onFilters({ ...filters, network: [n.network_frn] }),
+      }))}
+    />
+  )
+}
+
+/** Firms per region (bar length); advisers as a second label once counted. */
+function ByRegion({ o, size, filters, onFilters }: FilterProps & { o: OverviewResponse; size: FirmSize }) {
+  const advisers = new Map((size.available ? (size.by_region ?? []) : []).map((r) => [r.region, r.sum]))
+  return (
+    <Bars
+      title="Firms by region"
+      subtitle={size.available ? `Bar: firms per region · ${ADVISERS_SOURCE}` : 'Bar: firms per region'}
       actionHint="Show only this region"
-      bars={[...(size.by_region ?? [])]
+      bars={[...o.by_region]
         // Longest bar first; firms with no region last.
-        .sort((a, b) => Number(a.region === null) - Number(b.region === null) || (advisers ? b.sum - a.sum : b.firms - a.firms))
+        .sort((a, b) => Number(a.region === null) - Number(b.region === null) || b.count - a.count)
         .map((r) => {
           const region = r.region
+          const n = advisers.get(region)
           return {
             key: region ?? '(none)',
             label: region ?? 'No region (not placed)',
-            value: advisers ? r.sum : r.firms,
-            valueText: advisers ? `${plural(r.sum, 'adviser')} · ${plural(r.firms, 'firm')}` : plural(r.firms, 'firm'),
-            note: advisers ? undefined : `~${fmt(r.sum)} staff, seed estimate`,
+            value: r.count,
+            valueText: plural(r.count, 'firm'),
+            note: n === undefined ? undefined : plural(n, 'adviser'),
             selected: region !== null && filters.region.length === 1 && filters.region[0] === region,
             onSelect: region === null ? undefined : () => onFilters({ ...filters, region: [region] }),
           }
@@ -308,18 +254,19 @@ function ByRegion({ size, measure, filters, onFilters }: ChartProps) {
   )
 }
 
-function ByNetwork({ size, measure, filters, onFilters }: ChartProps) {
+/** Member firms per network (top 10). */
+function ByNetwork({ o, filters, onFilters }: FilterProps & { o: OverviewResponse }) {
   return (
     <Bars
-      title={measure === 'advisers' ? 'Advisers by network (top 10)' : 'Headcount by network (top 10, seed estimate)'}
-      subtitle={`${caveat(measure)} · sum over member firms`}
+      title="Member firms by network (top 10)"
+      subtitle="Firms linked to each network"
       actionHint="Show only this network's members"
-      empty="No network members with a value for these filters."
-      bars={(size.by_network ?? []).map((n) => ({
+      empty="No network members for these filters."
+      bars={o.top_networks.map((n) => ({
         key: n.network_frn,
         label: n.name ?? `FRN ${n.network_frn}`,
-        value: n.sum,
-        valueText: `${total(measure, n.sum)} · ${plural(n.firms, 'firm')}`,
+        value: n.members,
+        valueText: plural(n.members, 'firm'),
         selected: filters.network.length === 1 && filters.network[0] === n.network_frn,
         onSelect: () => onFilters({ ...filters, network: [n.network_frn] }),
       }))}

@@ -24,8 +24,6 @@ function contact(website: string | null): Contact {
 function seed(linkedin: string | null): SeedEstimates {
   return {
     linkedin,
-    year_founded: null,
-    employee_count_estimate: null,
     seed_latitude: null,
     seed_longitude: null,
     note: 'Seed note.',

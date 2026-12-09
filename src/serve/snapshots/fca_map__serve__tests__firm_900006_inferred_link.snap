@@ -58,12 +58,10 @@ expression: "s.json(\"/api/firms/900006\").await"
   "postcode": "ZZ6 6FF",
   "region": "London",
   "seed_estimates": {
-    "employee_count_estimate": null,
     "linkedin": null,
-    "note": "Seed estimates from third-party data, not from the FCA Register. Not a client-facing count.",
+    "note": "From third-party seed data, not from the FCA Register.",
     "seed_latitude": null,
-    "seed_longitude": null,
-    "year_founded": null
+    "seed_longitude": null
   },
   "seed_network_name": "Testnet Partners Ltd",
   "services": [

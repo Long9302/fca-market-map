@@ -75,7 +75,7 @@ const clickFirm = (frn: string) =>
 const FIRM = {
   type: 'Feature',
   geometry: { type: 'Point', coordinates: [-2.24, 53.48] },
-  properties: { frn: '123456', name: 'Oak Wealth Ltd', town: 'Manchester', type: 'Directly authorised', is_active: true, active_state: 'active', network_frn: null, employee_count_estimate: null, region: 'North West', district_code: 'E08000003' },
+  properties: { frn: '123456', name: 'Oak Wealth Ltd', town: 'Manchester', type: 'Directly authorised', is_active: true, active_state: 'active', network_frn: null, region: 'North West', district_code: 'E08000003' },
 }
 
 /** The map page and the firm page, routed as the app does. */
@@ -123,9 +123,10 @@ describe('map position in the URL', () => {
       expect(parseAt(bad)).toBeNull()
     }
     expect(formatAt({ latitude: 53.480123, longitude: -2.2400999, zoom: 11.5 })).toBe('53.4801,-2.2401,11.5')
-    const s = withMapView('?region=London', { position: MANCHESTER, sized: true })
-    expect(s).toBe('?region=London&at=53.48%2C-2.24%2C11.5&size=headcount')
-    expect(viewFromSearch(s)).toEqual({ position: MANCHESTER, sized: true })
+    // An old link's size=headcount is dropped (no headcount sizing any more).
+    const s = withMapView('?region=London&size=headcount', { position: MANCHESTER })
+    expect(s).toBe('?region=London&at=53.48%2C-2.24%2C11.5')
+    expect(viewFromSearch(s)).toEqual({ position: MANCHESTER })
     expect(stripMapView(s)).toBe('?region=London')
     expect(stripMapView('?at=1,2,3')).toBe('')
   })
@@ -163,17 +164,17 @@ describe('map position in the URL', () => {
     expect(screen.getByRole('complementary', { name: 'Firms at a point' })).toHaveClass('firm-panel-empty')
   })
 
-  it('"Back to results" returns to the same position and mode', async () => {
+  it('"Back to results" returns to the same position; no headcount toggle', async () => {
     draw('/map?at=53.48,-2.24,11.5&size=headcount')
     await screen.findByTestId('map')
     expect(lastOpened()).toEqual(MANCHESTER)
-    expect(screen.getByRole('switch')).toBeChecked()
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByText(/headcount/i)).toBeNull()
     clickFirm('123456')
     fireEvent.click(screen.getByRole('link', { name: '← Back to results' }))
     await screen.findByTestId('map')
     expect(lastOpened()).toEqual(MANCHESTER)
     expect(fake.zoom).toBe(11.5)
-    expect(screen.getByRole('switch')).toBeChecked()
   })
 
   it('the sidebar Map link (filters only) reopens at the last position this session', async () => {

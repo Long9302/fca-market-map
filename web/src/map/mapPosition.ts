@@ -1,5 +1,5 @@
-// The map's view (centre, zoom and display mode), kept in the map page's URL
-// (`at=lat,lng,zoom`, `size=headcount`) so Back, "Back to results" and shared
+// The map's view (centre and zoom), kept in the map page's URL
+// (`at=lat,lng,zoom`) so Back, "Back to results" and shared
 // links open where the user left it, and in sessionStorage for when they come
 // back through the sidebar's Map link (whose URL has only the filters).
 
@@ -13,13 +13,11 @@ export interface MapPosition {
 
 export interface MapView {
   position: MapPosition
-  /** Points sized by the headcount estimate (otherwise plain clusters). */
-  sized: boolean
 }
 
-/** URL keys owned by the map; other views ignore and drop them. */
+/** URL keys owned by the map; other views ignore and drop them. (`size` is
+ *  from old links, when points could be sized by the seed's headcount.) */
 export const MAP_KEYS = ['at', 'size'] as const
-const SIZED = 'headcount'
 const STORAGE_KEY = 'map-view'
 const [WEST, SOUTH, EAST, NORTH] = UK_BOUNDS
 
@@ -43,8 +41,7 @@ export const formatAt = (p: MapPosition) =>
 export function withMapView(search: string, view: MapView): string {
   const p = new URLSearchParams(search)
   p.set('at', formatAt(view.position))
-  if (view.sized) p.set('size', SIZED)
-  else p.delete('size')
+  p.delete('size')
   return `?${p}`
 }
 
@@ -59,7 +56,7 @@ export function stripMapView(search: string): string {
 export function viewFromSearch(search: string): MapView | null {
   const p = new URLSearchParams(search)
   const position = parseAt(p.get('at'))
-  return position ? { position, sized: p.get('size') === SIZED } : null
+  return position ? { position } : null
 }
 
 export function saveView(view: MapView) {

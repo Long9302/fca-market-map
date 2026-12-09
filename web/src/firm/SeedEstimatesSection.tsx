@@ -1,25 +1,14 @@
 import type { SeedEstimates } from '../api/types'
 import { NamedLink } from './NamedLink'
 import { shortUrl } from './urls'
-import { NotKnown, Row, Rows, Section, Known } from './Section'
+import { NotKnown, Row, Rows, Section } from './Section'
 
-/** Third-party seed estimates: kept apart from FCA data. Headcount is never
- *  a client-facing count. */
+/** Third-party seed data, kept apart from FCA data. The seed's headcount
+ *  and year founded are unreliable and never shown. */
 export function SeedEstimatesSection({ seed, firmName }: { seed: SeedEstimates | null; firmName: string | null }) {
-  const headcount = seed?.employee_count_estimate
   return (
-    <Section title="Seed estimates · may be wrong">
+    <Section title="Seed data · may be wrong">
       <Rows>
-        <Row label="Headcount">
-          {headcount === null || headcount === undefined || headcount === '' ? (
-            <NotKnown />
-          ) : (
-            <span>
-              {headcount} <span className="muted small">(estimate, not a client-facing count)</span>
-            </span>
-          )}
-        </Row>
-        <Row label="Year founded"><Known>{seed?.year_founded}</Known></Row>
         <Row label="LinkedIn">
           {seed?.linkedin?.trim() ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : <NotKnown />}
         </Row>
