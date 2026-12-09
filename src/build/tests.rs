@@ -556,7 +556,7 @@ fn invalid_postcode_nulled_and_original_kept() {
 
 #[test]
 fn directly_authorised_with_network_is_a_conflict() {
-    let firms: Vec<SeedFirm> = serde_json::from_value(serde_json::json!([
+    let firms: Vec<SeedFirm> = firms_json(serde_json::json!([
         // The network itself (Directly authorised status, but is_network).
         { "regulatoryNumber": "800001", "name": "Conflict Net Ltd",
           "regulatoryStatus": "Authorised" },
@@ -583,8 +583,7 @@ fn directly_authorised_with_network_is_a_conflict() {
         { "regulatoryNumber": "800007", "name": "Named AR Ltd",
           "regulatoryStatus": "Appointed Representative",
           "network": { "name": "Conflict Net Ltd" } }
-    ]))
-    .unwrap();
+    ]));
     let mut conn = Connection::open_in_memory().unwrap();
     let summary = load(&mut conn, firms).unwrap();
 
@@ -653,4 +652,616 @@ fn directly_authorised_with_network_is_a_conflict() {
         "SELECT COUNT(*) FROM data_issue WHERE issue = 'network_name_unlinked'",
     );
     assert_eq!(unlinked, 0);
+}
+
+// ---------- advice focus ----------
+
+/// Seed firms from JSON, each given the three scope services (added to any
+/// it lists) so it is loaded.
+fn firms_json(mut v: serde_json::Value) -> Vec<SeedFirm> {
+    for firm in v.as_array_mut().unwrap() {
+        let services = firm
+            .as_object_mut()
+            .unwrap()
+            .entry("services")
+            .or_insert_with(|| serde_json::json!([]));
+        for s in SCOPE_SERVICES {
+            services.as_array_mut().unwrap().push(s.into());
+        }
+    }
+    serde_json::from_value(v).unwrap()
+}
+
+#[test]
+fn advice_focus_pure_or_mixed() {
+    let firms = firms_json(serde_json::json!([
+        { "regulatoryNumber": "1", "regulatoryStatus": "Authorised",
+          "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "INSURANCE", "MORTGAGES", "OTHER"] },
+        { "regulatoryNumber": "2", "regulatoryStatus": "Authorised",
+          "services": ["ADVISORY", "LEGAL", "CORPORATE_ADVISORY"] },
+        { "regulatoryNumber": "3", "regulatoryStatus": "Appointed Representative",
+          "network": { "name": "Stub Net", "regulatoryNumber": "9" }, "services": ["SOFTWARE"] },
+        { "regulatoryNumber": "4", "regulatoryStatus": "Authorised", "services": [] },
+        { "regulatoryNumber": "5", "regulatoryStatus": "Authorised", "services": ["ACCOUNTANT"] },
+        // Corporate advisory alone doesn't make a firm mixed, but is listed.
+        { "regulatoryNumber": "6", "regulatoryStatus": "Authorised",
+          "services": ["CORPORATE_ADVISORY", "INSURANCE"] },
+    ]));
+    let mut conn = Connection::open_in_memory().unwrap();
+    let summary = load(&mut conn, firms).unwrap();
+    let focus = |frn: &str| -> (Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT advice_focus, other_services FROM firm WHERE frn = ?1",
+            [frn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    // Insurance and mortgages don't make a firm mixed.
+    assert_eq!(focus("1"), (Some("pure".into()), Some("[]".into())));
+    // Listed in MIXED_SERVICES order.
+    assert_eq!(
+        focus("2"),
+        (
+            Some("mixed".into()),
+            Some(r#"["LEGAL","CORPORATE_ADVISORY"]"#.into())
+        )
+    );
+    assert_eq!(
+        focus("3"),
+        (Some("mixed".into()), Some(r#"["SOFTWARE"]"#.into()))
+    );
+    assert_eq!(focus("4"), (Some("pure".into()), Some("[]".into())));
+    assert_eq!(
+        focus("5"),
+        (Some("mixed".into()), Some(r#"["ACCOUNTANT"]"#.into()))
+    );
+    assert_eq!(
+        focus("6"),
+        (
+            Some("pure".into()),
+            Some(r#"["CORPORATE_ADVISORY"]"#.into())
+        )
+    );
+    // Network stub: no services in the seed, so no focus.
+    assert_eq!(focus("9"), (None, None));
+    assert_eq!(
+        summary.advice_focus,
+        vec![("mixed".to_string(), 3), ("pure".to_string(), 3)]
+    );
+    assert_eq!(
+        summary.mixed_by_service,
+        vec![
+            ("ACCOUNTANT".to_string(), 1),
+            ("LEGAL".to_string(), 1),
+            ("SOFTWARE".to_string(), 1),
+        ]
+    );
+    let text = summary.to_string();
+    assert!(text.contains("Advice focus (mixed: services include any of ACCOUNTANT, LEGAL, SOFTWARE):\n        3  mixed\n        3  pure"), "{text}");
+}
+
+// ---------- people, snapshots, movements ----------
+
+/// An empty database with the schema, firms F1-F4, and people P1-P9.
+fn people_db() -> Connection {
+    let firms = firms_json(serde_json::json!(["F1", "F2", "F3", "F4"].map(
+        |f| serde_json::json!({
+            "regulatoryNumber": f, "regulatoryStatus": "Authorised", "employeeCount": 40
+        })
+    )));
+    let mut conn = Connection::open_in_memory().unwrap();
+    load(&mut conn, firms).unwrap();
+    for i in 1..=9 {
+        conn.execute(
+            "INSERT INTO person (irn, name, status) VALUES (?1, ?2, 'Active')",
+            [format!("P{i}"), format!("Person {i}")],
+        )
+        .unwrap();
+    }
+    conn
+}
+
+fn add_role(
+    conn: &Connection,
+    irn: &str,
+    frn: &str,
+    cf: bool,
+    from: Option<&str>,
+    to: Option<&str>,
+) {
+    conn.execute(
+        "INSERT INTO person_role (irn, frn, role, is_client_facing, status, effective_from, effective_to)
+         VALUES (?1, ?2, ?3, ?4, 'Active', ?5, ?6)",
+        rusqlite::params![irn, frn, if cf { "CF30 Customer" } else { "SMF16 Compliance Oversight" }, cf, from, to],
+    )
+    .unwrap();
+}
+
+fn snap(irn: &str, frn: &str, cf: bool) -> people::SnapshotRole {
+    people::SnapshotRole {
+        irn: irn.into(),
+        frn: frn.into(),
+        role: Some(
+            if cf {
+                "CF30 Customer"
+            } else {
+                "SMF16 Compliance Oversight"
+            }
+            .into(),
+        ),
+        is_client_facing: cf,
+        status: Some("Active".into()),
+    }
+}
+
+/// irn, type, from_frn, to_frn, effective_date
+type MovementRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+fn movements(conn: &Connection) -> Vec<MovementRow> {
+    conn.prepare(
+        "SELECT irn, type, from_frn, to_frn, effective_date FROM movement ORDER BY irn, type, movement_id",
+    )
+    .unwrap()
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+#[test]
+fn movements_between_two_snapshots() {
+    let conn = people_db();
+    let s = |v: &str| Some(v.to_string());
+    // Previous snapshot (2026-01-01), as an earlier build stored it.
+    people::insert_snapshot(
+        &conn,
+        "2026-01-01",
+        "test",
+        &[
+            snap("P1", "F1", true),  // moves F1 -> F2 within 90 days (role dates)
+            snap("P2", "F1", true),  // leaves F1, joins F3 131 days later: left + joined
+            snap("P4", "F2", true),  // leaves (gone from the latest)
+            snap("P5", "F3", false), // not client-facing either time: no movement
+            snap("P6", "F3", true),  // stays
+            snap("P7", "F1", true),  // moves F1 -> F4, no role dates: snapshot gap (31 days)
+            snap("P8", "F4", true),  // stops being client-facing at F4: left
+        ],
+    )
+    .unwrap();
+    add_role(
+        &conn,
+        "P1",
+        "F1",
+        true,
+        Some("2019-01-01"),
+        Some("2026-01-05"),
+    );
+    add_role(&conn, "P1", "F2", true, Some("2026-01-20"), None);
+    add_role(
+        &conn,
+        "P2",
+        "F1",
+        true,
+        Some("2018-01-01"),
+        Some("2025-09-01"),
+    );
+    add_role(&conn, "P2", "F3", true, Some("2026-01-10"), None);
+    add_role(&conn, "P3", "F2", true, Some("2026-01-15"), None); // joins
+    add_role(
+        &conn,
+        "P4",
+        "F2",
+        true,
+        Some("2015-01-01"),
+        Some("2026-01-25"),
+    );
+    add_role(&conn, "P5", "F4", false, Some("2020-01-01"), None);
+    add_role(&conn, "P6", "F3", true, Some("2016-01-01"), None);
+    add_role(&conn, "P6", "F3", false, Some("2016-01-01"), None); // two roles, one person
+    add_role(&conn, "P7", "F4", true, None, None);
+    add_role(&conn, "P8", "F4", false, Some("2020-01-01"), None);
+    add_role(&conn, "P9", "F3", true, Some("2026-01-31"), None); // joins
+
+    let summary = people::process(&conn, "2026-02-01", "test", Ok(())).unwrap();
+    assert_eq!(
+        summary.outcome,
+        Some(people::SnapshotOutcome::Appended(2, "2026-02-01".into()))
+    );
+    assert_eq!(
+        summary.period,
+        Some(("2026-01-01".into(), "2026-02-01".into()))
+    );
+    assert_eq!(
+        movements(&conn),
+        vec![
+            (
+                "P1".into(),
+                "moved".into(),
+                s("F1"),
+                s("F2"),
+                s("2026-01-20")
+            ),
+            ("P2".into(), "joined".into(), None, s("F3"), s("2026-01-10")),
+            ("P2".into(), "left".into(), s("F1"), None, s("2025-09-01")),
+            ("P3".into(), "joined".into(), None, s("F2"), s("2026-01-15")),
+            ("P4".into(), "left".into(), s("F2"), None, s("2026-01-25")),
+            (
+                "P7".into(),
+                "moved".into(),
+                s("F1"),
+                s("F4"),
+                s("2026-02-01")
+            ),
+            ("P8".into(), "left".into(), s("F4"), None, s("2026-02-01")),
+            ("P9".into(), "joined".into(), None, s("F3"), s("2026-01-31")),
+        ]
+    );
+    assert_eq!(
+        summary.period_movements,
+        vec![
+            ("moved".to_string(), 2),
+            ("joined".to_string(), 3),
+            ("left".to_string(), 3)
+        ]
+    );
+    let name: String = one(&conn, "SELECT name FROM movement WHERE irn = 'P1'");
+    assert_eq!(name, "Person 1");
+
+    // Per firm: (joined, left, moved_in, moved_out), moves included.
+    let per_firm = |frn: &str| -> (i64, i64, i64, i64) {
+        conn.query_row(
+            "SELECT joined, left_firm, moved_in, moved_out FROM firm_movement WHERE frn = ?1",
+            [frn],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(per_firm("F1"), (0, 3, 0, 2));
+    assert_eq!(per_firm("F2"), (2, 1, 1, 0));
+    assert_eq!(per_firm("F3"), (2, 0, 0, 0));
+    assert_eq!(per_firm("F4"), (1, 1, 1, 0));
+    let period: (String, String) = conn
+        .query_row(
+            "SELECT period_start, period_end FROM firm_movement LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(period, ("2026-01-01".into(), "2026-02-01".into()));
+
+    // Client-facing counts: distinct current client-facing people; firms
+    // with role data only (F1's roles have all ended: 0).
+    let cf = |frn: &str| -> (Option<i64>, String) {
+        conn.query_row(
+            "SELECT client_facing_count, client_facing_source FROM firm WHERE frn = ?1",
+            [frn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(cf("F1"), (Some(0), "counted_from_roles".into()));
+    assert_eq!(cf("F2"), (Some(2), "counted_from_roles".into()));
+    assert_eq!(cf("F3"), (Some(3), "counted_from_roles".into()));
+    assert_eq!(cf("F4"), (Some(1), "counted_from_roles".into()));
+    assert_eq!((summary.firms_counted, summary.client_facing_total), (4, 6));
+
+    // The last collection run had errors: no snapshot (so nobody reads as
+    // leaving), and the movements found already aren't found twice.
+    let again = people::process(
+        &conn,
+        "2026-02-02",
+        "test",
+        Err("last collection run (#3) had 2 errors".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        again.outcome,
+        Some(people::SnapshotOutcome::Skipped(
+            "last collection run (#3) had 2 errors".into()
+        ))
+    );
+    assert_eq!(again.snapshots, 2);
+    assert!(
+        again
+            .to_string()
+            .contains("this build: skipped (last collection run (#3) had 2 errors)")
+    );
+    assert_eq!(movements(&conn).len(), 8);
+    assert_eq!(per_firm("F1"), (0, 3, 0, 2));
+}
+
+#[test]
+fn no_roles_no_snapshot_and_no_counts() {
+    let (conn, _) = sample_db();
+    let summary = people::process(&conn, "2026-02-01", "test", Ok(())).unwrap();
+    assert_eq!(
+        summary.outcome,
+        Some(people::SnapshotOutcome::Skipped("no role data".into()))
+    );
+    assert_eq!(summary.period, None);
+    let n: i64 = one(&conn, "SELECT COUNT(*) FROM snapshot");
+    assert_eq!(n, 0);
+    // Headcount (seed employeeCount) is never used as a client-facing count.
+    let n: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM firm WHERE client_facing_count IS NOT NULL OR client_facing_source <> 'none'",
+    );
+    assert_eq!(n, 0);
+    assert!(
+        summary
+            .to_string()
+            .contains("this build: skipped (no role data)")
+    );
+}
+
+#[test]
+fn snapshots_and_movements_carry_over_between_builds() {
+    let dir = temp_dir("carry");
+    let previous = dir.join("market.sqlite");
+    {
+        let conn = Connection::open(&previous).unwrap();
+        conn.execute_batch(schema::SCHEMA).unwrap();
+        people::insert_snapshot(&conn, "2026-01-01", "test", &[snap("P1", "F1", true)]).unwrap();
+        conn.execute(
+            "INSERT INTO movement (detected_at, irn, name, type, from_frn, to_frn, effective_date)
+             VALUES ('2026-01-01', 'P0', 'Old Mover', 'left', 'F3', NULL, '2025-12-20')",
+            [],
+        )
+        .unwrap();
+    }
+    let conn = people_db();
+    people::carry_over(&conn, &previous).unwrap();
+    add_role(&conn, "P1", "F2", true, Some("2026-01-10"), None);
+    add_role(
+        &conn,
+        "P1",
+        "F1",
+        true,
+        Some("2020-01-10"),
+        Some("2026-01-09"),
+    );
+    let summary = people::process(&conn, "2026-02-01", "test", Ok(())).unwrap();
+    assert_eq!(summary.snapshots, 2);
+    assert_eq!(
+        movements(&conn)
+            .into_iter()
+            .map(|m| (m.0, m.1))
+            .collect::<Vec<_>>(),
+        vec![
+            ("P0".to_string(), "left".to_string()),
+            ("P1".to_string(), "moved".to_string())
+        ]
+    );
+    // A missing previous database is fine (first build).
+    people::carry_over(&conn, &dir.join("missing.sqlite")).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- demo database ----------
+
+const DEMO_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo");
+
+#[test]
+fn demo_database_from_fixture() {
+    let (firms, demo_people) = demo::read(Path::new(DEMO_DIR)).unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    let summary = demo::load_demo(&mut conn, firms, &demo_people).unwrap();
+
+    let is_demo: i64 = one(&conn, "SELECT value FROM build_stat WHERE key = 'is_demo'");
+    assert_eq!(is_demo, 1);
+    // Invented only: firm IDs DEMO-F... / DEMO-N... (never numeric, so never
+    // a real FRN), IRNs start DEMO, no postcodes.
+    let n: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM firm WHERE frn NOT GLOB 'DEMO-[FN][0-9][0-9][0-9]'
+            OR postcode IS NOT NULL",
+    );
+    assert_eq!(n, 0);
+    let n: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM person WHERE irn NOT LIKE 'DEMO%'",
+    );
+    assert_eq!(n, 0);
+    let (firms, networks, people): (i64, i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM firm WHERE is_network = 0),
+                    (SELECT COUNT(*) FROM firm WHERE is_network = 1),
+                    (SELECT COUNT(*) FROM person)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((firms, networks), (40, 2));
+    assert!((190..=210).contains(&people), "{people} people");
+    // Every firm placed at its invented coordinates, with a region.
+    let n: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region IS NOT NULL
+           AND location_source = 'demo_invented' AND latitude BETWEEN 49.8 AND 60.9
+           AND longitude BETWEEN -8.7 AND 1.8",
+    );
+    assert_eq!(n, 42);
+
+    // Two snapshots a month apart: 15 moves, 5 joiners, 5 leavers, plus
+    // one adviser who left and joined 116 days apart (left + joined).
+    let p = summary.people.as_ref().unwrap();
+    assert_eq!(p.snapshots, 2);
+    assert_eq!(p.period, Some(("2026-10-15".into(), "2026-11-15".into())));
+    assert_eq!(
+        p.period_movements,
+        vec![
+            ("moved".to_string(), 15),
+            ("joined".to_string(), 6),
+            ("left".to_string(), 5 + 1)
+        ]
+    );
+    let gap: Vec<(String, Option<String>, Option<String>, String)> = conn
+        .prepare(
+            "SELECT type, from_frn, to_frn, effective_date FROM movement
+             WHERE irn = (SELECT irn FROM person_role WHERE effective_to = '2026-07-10')
+             ORDER BY type",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        gap,
+        vec![
+            (
+                "joined".into(),
+                None,
+                Some("DEMO-F020".into()),
+                "2026-11-03".into()
+            ),
+            (
+                "left".into(),
+                Some("DEMO-F010".into()),
+                None,
+                "2026-07-10".into()
+            ),
+        ]
+    );
+
+    // The mixed firm with 90 staff and one adviser.
+    let (focus, other, advisers, staff): (String, String, i64, i64) = conn
+        .query_row(
+            "SELECT f.advice_focus, f.other_services, f.client_facing_count, e.employee_count_estimate
+             FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE f.frn = 'DEMO-F007'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (focus.as_str(), other.as_str(), advisers, staff),
+        ("mixed", r#"["ACCOUNTANT"]"#, 1, 90)
+    );
+    // Every size band has a firm: 1, 2-5, 6-10, 11-50, 50+ (and some 0).
+    for (lo, hi) in [(0, 0), (1, 1), (2, 5), (6, 10), (11, 50), (51, 10_000)] {
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM firm WHERE client_facing_count BETWEEN ?1 AND ?2",
+                [lo, hi],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(n > 0, "no firm with {lo}-{hi} advisers");
+    }
+    // A firm with no role data keeps no count (never the headcount).
+    let n: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM firm WHERE client_facing_count IS NULL AND client_facing_source = 'none'",
+    );
+    assert!(n >= 1);
+    let search: usize = summary.search_indexed.unwrap();
+    assert_eq!(search, 42);
+}
+
+#[test]
+fn last_collection_run_must_finish_without_errors() {
+    let dir = temp_dir("collection");
+    let raw = dir.join("raw.sqlite");
+    assert_eq!(
+        people::last_collection(&raw),
+        Err("no collection run recorded".into())
+    );
+    let conn = Connection::open(&raw).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE collection_run (run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL,
+                                      finished_at TEXT, requests_made INTEGER, errors INTEGER);",
+    )
+    .unwrap();
+    assert_eq!(
+        people::last_collection(&raw),
+        Err("no collection run recorded".into())
+    );
+    let run = |finished: Option<&str>, errors: Option<i64>| {
+        conn.execute(
+            "INSERT INTO collection_run (started_at, finished_at, errors) VALUES ('t', ?1, ?2)",
+            rusqlite::params![finished, errors],
+        )
+        .unwrap();
+    };
+    run(Some("t"), Some(0));
+    assert_eq!(people::last_collection(&raw), Ok(()));
+    run(None, None);
+    assert_eq!(
+        people::last_collection(&raw),
+        Err("last collection run (#2) did not finish".into())
+    );
+    run(Some("t"), Some(3));
+    assert_eq!(
+        people::last_collection(&raw),
+        Err("last collection run (#3) had 3 errors".into())
+    );
+    drop(conn);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn out_of_scope_seed_firms_are_not_loaded_but_stubs_stay() {
+    let mut v = serde_json::json!([
+        // In scope, linked to a stub.
+        { "regulatoryNumber": "1", "regulatoryStatus": "Appointed Representative",
+          "network": { "name": "Shared Net", "regulatoryNumber": "91" },
+          "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"] },
+        // Out of scope: the only firm naming network 92; also a seed network
+        // (firm 4 names it) that is itself out of scope.
+        { "regulatoryNumber": "2", "regulatoryStatus": "Appointed Representative",
+          "postcode": "ZZ1 1AA, ZZ1 1AB",
+          "network": { "name": "Lonely Net", "regulatoryNumber": "92" },
+          "services": ["ADVISORY", "INVESTMENT", "MORTGAGES"] },
+        { "regulatoryNumber": "3", "regulatoryStatus": "Authorised", "services": [] },
+        { "regulatoryNumber": "4", "regulatoryStatus": "Appointed Representative",
+          "network": { "name": "Firm Three", "regulatoryNumber": "3" },
+          "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"] },
+    ]);
+    let firms: Vec<SeedFirm> = serde_json::from_value(v.take()).unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    let summary = load(&mut conn, firms).unwrap();
+    let list = |sql: &str| -> Vec<String> {
+        conn.prepare(sql)
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    // Firms 2 and 3 aren't loaded at all; both stubs (91, 92) are.
+    assert_eq!(
+        list("SELECT frn FROM firm ORDER BY frn"),
+        ["1", "4", "91", "92"]
+    );
+    for table in ["firm_contact", "firm_service", "seed_extra", "data_issue"] {
+        let n: i64 = one(
+            &conn,
+            &format!("SELECT COUNT(*) FROM {table} WHERE frn IN ('2', '3')"),
+        );
+        assert_eq!(n, 0, "{table}");
+    }
+    // Links: only loaded firms, to loaded networks (firm 4's network, 3,
+    // wasn't loaded).
+    assert_eq!(
+        list("SELECT member_frn || '>' || network_frn FROM network_member ORDER BY 1"),
+        ["1>91"]
+    );
+    assert_eq!(summary.firms_loaded, 2);
+    assert_eq!(summary.network_stubs, 2);
+    assert_eq!(summary.multi_postcode, 0);
+    // Nothing about excluded firms is recorded or printed.
+    let text = summary.to_string();
+    assert!(!text.to_lowercase().contains("scope"), "{text}");
+    assert!(
+        list("SELECT name FROM pragma_table_info('firm')")
+            .iter()
+            .all(|c| c != "in_scope")
+    );
 }

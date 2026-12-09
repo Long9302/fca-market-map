@@ -484,11 +484,6 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .firm-popup .maplibregl-popup-tip { display: none; }
 .maplibregl-ctrl-attrib { font-size: 10.5px; }
 
-.scope-note {
-  margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border-strong); border-left: 3px solid var(--warn);
-  border-radius: var(--radius); background: var(--raised); font-size: 12.5px; line-height: 1.45;
-}
-
 /* ---------- overview ---------- */
 .overview-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 8px; }
 .bars { margin: 0; }

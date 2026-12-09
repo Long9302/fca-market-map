@@ -11,9 +11,6 @@ export interface Filters {
   active_only: boolean
   /** null = any. */
   has_location: boolean | null
-  /** Default false: only firms offering advisory, retirement planning and
-   *  investment (plus network stubs). True also shows the rest. */
-  include_out_of_scope: boolean
 }
 
 export type ListKey = 'network' | 'region' | 'type' | 'status' | 'service'
@@ -27,7 +24,6 @@ export const DEFAULT_FILTERS: Filters = {
   service: [],
   active_only: true,
   has_location: null,
-  include_out_of_scope: false,
 }
 
 function parseBool(v: string | null): boolean | null {
@@ -71,14 +67,14 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
     page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
     view: { sort: validSort(p.get('sort')), cols: p.get('cols') },
     filters: {
-      network: list('network').filter((v) => /^\d+$/.test(v)),
+      // FRNs are digits; demo IDs look like DEMO-N001.
+      network: list('network').filter((v) => /^(\d+|DEMO-[A-Z0-9]+)$/i.test(v)),
       region: list('region'),
       type: list('type'),
       status: list('status'),
       service: list('service'),
       active_only: parseBool(p.get('active_only')) ?? true,
       has_location: parseBool(p.get('has_location')),
-      include_out_of_scope: parseBool(p.get('include_out_of_scope')) ?? false,
     },
   }
 }
@@ -91,7 +87,6 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   for (const key of LIST_KEYS) for (const v of f[key]) p.append(key, v)
   if (!f.active_only) p.set('active_only', 'false')
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
-  if (f.include_out_of_scope) p.set('include_out_of_scope', 'true')
   return p
 }
 
@@ -112,7 +107,6 @@ export function activeFilterCount(f: Filters): number {
   return (
     LIST_KEYS.reduce((n, k) => n + f[k].length, 0) +
     (f.active_only ? 0 : 1) +
-    (f.has_location === null ? 0 : 1) +
-    (f.include_out_of_scope ? 1 : 0)
+    (f.has_location === null ? 0 : 1)
   )
 }

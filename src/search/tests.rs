@@ -165,8 +165,13 @@ fn name_without_spaces_matches() {
 }
 
 /// A small DB of invented firms for ranking tests.
+/// Each firm gets the three scope services, so all are loaded.
 fn ranking_db(firms_json: &str) -> Connection {
-    let firms: Vec<SeedFirm> = serde_json::from_str(firms_json).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(firms_json).unwrap();
+    for firm in v.as_array_mut().unwrap() {
+        firm["services"] = serde_json::json!(crate::build::SCOPE_SERVICES);
+    }
+    let firms: Vec<SeedFirm> = serde_json::from_value(v).unwrap();
     let mut conn = Connection::open_in_memory().unwrap();
     load(&mut conn, firms).unwrap();
     build_index(&conn).unwrap();

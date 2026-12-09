@@ -6,6 +6,7 @@
 
 mod api;
 pub mod filters;
+mod people;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -24,10 +25,21 @@ pub const HOST: [u8; 4] = [127, 0, 0, 1];
 #[derive(Clone)]
 pub struct AppState {
     db: Arc<PathBuf>,
+    /// MOVEMENT_ENABLED=true at startup: movements are served from the real
+    /// database (once it has people data). The demo database always is.
+    movement_enabled: bool,
 }
 
-pub fn router(db: PathBuf, static_dir: Option<&Path>) -> Router {
-    let state = AppState { db: Arc::new(db) };
+/// MOVEMENT_ENABLED from the environment (or .env): true only if "true".
+pub fn movement_enabled_from_env() -> bool {
+    std::env::var("MOVEMENT_ENABLED").is_ok_and(|v| v.trim().eq_ignore_ascii_case("true"))
+}
+
+pub fn router(db: PathBuf, static_dir: Option<&Path>, movement_enabled: bool) -> Router {
+    let state = AppState {
+        db: Arc::new(db),
+        movement_enabled,
+    };
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/search", get(api::search))
@@ -37,6 +49,9 @@ pub fn router(db: PathBuf, static_dir: Option<&Path>) -> Router {
         .route("/api/overview", get(api::overview))
         .route("/api/filters", get(api::filter_options))
         .route("/api/export.csv", get(api::export_csv))
+        .route("/api/movements", get(people::movements))
+        .route("/api/movements/summary", get(people::movements_summary))
+        .route("/api/meta", get(people::meta))
         .route("/api", get(api_not_found))
         .route("/api/{*rest}", get(api_not_found))
         .with_state(state);
@@ -56,7 +71,9 @@ pub async fn run(db: PathBuf, port: u16, static_dir: &Path) -> std::io::Result<(
     } else {
         tracing::info!("{} not built: API only", static_dir.display());
     }
-    let app = router(db, Some(static_dir));
+    let movement_enabled = movement_enabled_from_env();
+    tracing::info!("MOVEMENT_ENABLED: {movement_enabled}");
+    let app = router(db, Some(static_dir), movement_enabled);
     let addr = SocketAddr::from((HOST, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("serving on http://{addr}");

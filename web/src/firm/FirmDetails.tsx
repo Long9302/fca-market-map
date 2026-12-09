@@ -6,7 +6,6 @@ import { IssuesSection } from './IssuesSection'
 import { LocationSection } from './LocationSection'
 import { MembersSection } from './MembersSection'
 import { registerSearchUrl } from './register'
-import { ScopeNote } from './ScopeNote'
 import { SeedEstimatesSection } from './SeedEstimatesSection'
 
 /** The firm as one vertical list: header, then sections of label/value rows. */
@@ -14,7 +13,6 @@ export function FirmDetails({ firm }: { firm: Firm }) {
   return (
     <>
       <FirmHeader firm={firm} />
-      <ScopeNote firm={firm} />
       <ContactSection contacts={firm.contacts} firmName={firm.name} />
       <LocationSection firm={firm} />
       <BusinessSection firm={firm} />

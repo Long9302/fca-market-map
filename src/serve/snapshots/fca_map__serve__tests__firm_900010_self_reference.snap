@@ -5,6 +5,12 @@ expression: "s.json(\"/api/firms/900010\").await"
 {
   "active": true,
   "active_state": "active",
+  "advice_focus": "pure",
+  "advisers": {
+    "count": null,
+    "list": [],
+    "source": "none"
+  },
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -31,8 +37,8 @@ expression: "s.json(\"/api/firms/900010\").await"
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900010",
   "frn": "900010",
   "has_location": false,
-  "in_scope": true,
   "is_active": true,
+  "is_demo": false,
   "is_directly_authorised": false,
   "is_network": false,
   "last_checked": null,
@@ -40,6 +46,11 @@ expression: "s.json(\"/api/firms/900010\").await"
   "location_source": null,
   "longitude": null,
   "members": null,
+  "movements": {
+    "in": [],
+    "latest_period": null,
+    "out": []
+  },
   "name": "Ivy Financial Ltd",
   "network": {
     "confirmed": false,
@@ -49,9 +60,9 @@ expression: "s.json(\"/api/firms/900010\").await"
     "member_count": null,
     "name": null
   },
+  "other_services": [],
   "postcode": "ZZ10 1KK",
   "region": null,
-  "scope_missing": [],
   "seed_estimates": {
     "employee_count_estimate": null,
     "linkedin": null,

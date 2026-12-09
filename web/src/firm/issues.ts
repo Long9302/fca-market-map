@@ -19,10 +19,6 @@ export function describeIssue({ issue, detail }: DataIssue): string {
     }
     case 'seed_location_over_1km':
       return `The seed's own coordinates are ${d} from its postcode; the postcode location is used.`
-    case 'out_of_scope_services':
-      return d === '(none)'
-        ? 'Out of scope: the seed lists no services for this firm (advisory, retirement planning and investment are all needed).'
-        : `Out of scope: the seed lists ${d.split(', ').map((s) => s.replaceAll('_', ' ').toLowerCase()).join(', ')}, not all of advisory, retirement planning and investment.`
     case 'network_self_reference':
       return `The seed gives the firm itself as its network (“${d}”), so its real network is unknown.`
     case 'network_name_unlinked': {

@@ -37,7 +37,7 @@
     "linkedIn": "",
     "yearFounded": "1998",
     "employeeCount": "11-50",
-    "services": ["Mortgages"]
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "Mortgages"]
   },
   {
     "id": "seed-3",
@@ -217,6 +217,26 @@
     "linkedIn": "",
     "yearFounded": null,
     "employeeCount": null,
-    "services": []
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
+  },
+  {
+    "id": "excluded-1",
+    "regulatoryNumber": "900012",
+    "name": "Excluded Mortgage Brokers Ltd",
+    "type": "firm",
+    "regulatoryStatus": "Appointed Representative",
+    "network": {"name": "Testnet Partners Ltd", "regulatoryNumber": "900002"},
+    "fcaUrl": null,
+    "address": "1 Nowhere Street",
+    "city": "Excludeton",
+    "postcode": "ZZ9 9ZZ, ZZ9 9ZY",
+    "latitude": "52.0",
+    "longitude": "-1.0",
+    "phone": "01000 000012",
+    "website": "https://example.com/excluded",
+    "linkedIn": null,
+    "yearFounded": 2001,
+    "employeeCount": 7,
+    "services": ["MORTGAGES", "INSURANCE"]
   }
 ]

@@ -169,12 +169,15 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
         found.entry(hit.frn.clone()).or_insert((hit, score));
     };
 
-    if !frn_query.is_empty() && frn_query.chars().all(|c| c.is_ascii_digit()) {
+    // An FRN: digits, or a demo ID such as DEMO-F001 (any case).
+    let looks_like_frn = frn_query.chars().all(|c| c.is_ascii_digit())
+        || (frn_query.len() > 5 && frn_query[..5].eq_ignore_ascii_case("DEMO-"));
+    if !frn_query.is_empty() && looks_like_frn {
         let sql = format!(
             "{SELECT}, 0.0 FROM firm f
              LEFT JOIN firm_contact c ON c.frn = f.frn
              LEFT JOIN firm_search s ON s.frn = f.frn
-             WHERE f.frn = ?1"
+             WHERE f.frn = ?1 COLLATE NOCASE"
         );
         let mut stmt = conn.prepare(&sql)?;
         let mut rows = stmt.query([frn_query])?;

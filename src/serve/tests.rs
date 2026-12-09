@@ -107,11 +107,32 @@ impl Server {
         let dir = TempDir::new("db");
         let db = dir.0.join("market.sqlite");
         build_db(&db, &[]);
+        Self::serve(dir, db, static_dir, false).await
+    }
+
+    /// Serve a demo database built from tests/fixtures/demo.
+    async fn start_demo() -> Self {
+        let dir = TempDir::new("demo");
+        let db = dir.0.join("demo.sqlite");
+        crate::build::demo::run(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/demo")),
+            &db,
+        )
+        .unwrap();
+        Self::serve(dir, db, None, false).await
+    }
+
+    async fn serve(
+        dir: TempDir,
+        db: PathBuf,
+        static_dir: Option<&Path>,
+        movement_enabled: bool,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind(std::net::SocketAddr::from((HOST, 0)))
             .await
             .unwrap();
         let addr = listener.local_addr().unwrap();
-        let app = router(db.clone(), static_dir);
+        let app = router(db.clone(), static_dir, movement_enabled);
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {
             base: format!("http://{addr}"),
@@ -211,14 +232,8 @@ async fn search_applies_filters() {
 #[tokio::test]
 async fn search_pages_default_to_50_and_browse_without_query() {
     let s = Server::start().await;
-    // 14 firms, 2 of them out of scope (hidden unless included).
     let v = s.json("/api/search?active_only=false").await;
-    assert_eq!(v["total"], 12);
-    let all = s
-        .json("/api/search?active_only=false&include_out_of_scope=true")
-        .await;
-    assert_eq!(all["total"], 14);
-    let v = all;
+    assert_eq!(v["total"], 14);
     assert_eq!(v["page"], 1);
     assert_eq!(v["page_size"], 50);
     assert_eq!(v["page_count"], 1);
@@ -235,7 +250,6 @@ async fn pages_join_up_without_duplicates_or_gaps() {
     let cases = [
         "active_only=false",
         "",
-        "include_out_of_scope=true&active_only=false",
         "q=ltd&active_only=false",
         "q=advice",
         "region=London&region=North+West&active_only=false",
@@ -407,7 +421,7 @@ async fn search_hits_carry_every_column_field() {
     let s = Server::start().await;
     for url in [
         "/api/search?active_only=false",
-        "/api/search?active_only=false&include_out_of_scope=true&q=testnet",
+        "/api/search?active_only=false&q=testnet",
     ] {
         let v = s.json(url).await;
         let hit = v["results"][0].as_object().unwrap();
@@ -580,11 +594,7 @@ async fn map_is_geojson_of_placed_firms() {
     let v = s.json("/api/map").await;
     assert_eq!(v["type"], "FeatureCollection");
     let features = v["features"].as_array().unwrap();
-    // 900002 (Testnet Partners, out of scope) is placed but hidden.
-    assert_eq!(features.len(), PLACED.len() - 1);
-    assert!(!features.iter().any(|f| f["properties"]["frn"] == "900002"));
-    let all = s.json("/api/map?include_out_of_scope=true").await;
-    assert_eq!(all["features"].as_array().unwrap().len(), PLACED.len());
+    assert_eq!(features.len(), PLACED.len());
     let f = features
         .iter()
         .find(|f| f["properties"]["frn"] == "900003")
@@ -688,11 +698,7 @@ async fn export_csv_rows() {
         .records()
         .map(|r| r.unwrap().iter().map(String::from).collect())
         .collect();
-    assert_eq!(
-        rows.len(),
-        11,
-        "14 firms minus the closed one and the two out of scope"
-    );
+    assert_eq!(rows.len(), 13, "14 firms minus the closed one");
     let col = |name: &str| api::EXPORT_COLUMNS.iter().position(|c| *c == name).unwrap();
     let row = |frn: &str| rows.iter().find(|r| r[0] == frn).unwrap().clone();
 
@@ -734,9 +740,6 @@ async fn same_filters_same_firms_everywhere() {
         "has_location=true",
         "has_location=false",
         "type=Network&has_location=false&active_only=false",
-        "include_out_of_scope=true",
-        "include_out_of_scope=true&active_only=false&network=900002",
-        "include_out_of_scope=false&service=Mortgages",
     ];
     for filters in cases {
         let search = s.json(&format!("/api/search?{filters}")).await;
@@ -773,15 +776,8 @@ async fn same_filters_same_firms_everywhere() {
 
     // Spot checks on what the filters mean.
     let count = |v: Value| v["total"].as_u64().unwrap();
-    assert_eq!(count(s.json("/api/overview").await), 11);
-    assert_eq!(count(s.json("/api/overview?active_only=false").await), 12);
-    assert_eq!(
-        count(
-            s.json("/api/overview?active_only=false&include_out_of_scope=true")
-                .await
-        ),
-        14
-    );
+    assert_eq!(count(s.json("/api/overview").await), 13);
+    assert_eq!(count(s.json("/api/overview?active_only=false").await), 14);
     assert_eq!(count(s.json("/api/overview?network=900002").await), 2);
     assert_eq!(
         count(
@@ -790,7 +786,7 @@ async fn same_filters_same_firms_everywhere() {
         ),
         3
     );
-    assert_eq!(count(s.json("/api/overview?has_location=true").await), 4);
+    assert_eq!(count(s.json("/api/overview?has_location=true").await), 5);
 }
 
 #[tokio::test]
@@ -806,13 +802,12 @@ async fn search_with_query_matches_export_for_same_filters() {
 #[tokio::test]
 async fn rebuilt_database_is_picked_up_without_restart() {
     let s = Server::start().await;
-    assert_eq!(s.json("/api/overview").await["total"], 11);
-    // Rebuild without two firms (900011 already out of scope) and swap it
-    // in, as `fca-map build` does.
+    assert_eq!(s.json("/api/overview").await["total"], 13);
+    // Rebuild without two firms and swap it in, as `fca-map build` does.
     let tmp = s.db.with_extension("sqlite.tmp");
     build_db(&tmp, &["900001", "900011"]);
     fs::rename(&tmp, &s.db).unwrap();
-    assert_eq!(s.json("/api/overview").await["total"], 10);
+    assert_eq!(s.json("/api/overview").await["total"], 11);
     assert_eq!(s.get("/api/firms/900001").await.status(), 404);
 }
 
@@ -983,18 +978,7 @@ async fn facet_counts_match_search_totals() {
 #[tokio::test]
 async fn areas_count_placed_firms_by_region_and_district() {
     let s = Server::start().await;
-    // 900002 (West Midlands) is out of scope: hidden by default.
-    let scoped = s.json("/api/areas?active_only=false").await;
-    assert_eq!(
-        scoped["regions"],
-        serde_json::json!([
-            { "name": "London", "count": 2 },
-            { "name": "North West", "count": 2 },
-        ])
-    );
-    let v = s
-        .json("/api/areas?active_only=false&include_out_of_scope=true")
-        .await;
+    let v = s.json("/api/areas?active_only=false").await;
     assert_eq!(
         v["regions"],
         serde_json::json!([
@@ -1134,82 +1118,551 @@ fn overview_charts_add_up(o: &Value, filters: &str) {
     );
 }
 
-/// Scope: firms without advisory, retirement planning and investment are
-/// hidden everywhere by default, shown with include_out_of_scope=true, and
-/// still open directly with a note of what they lack.
-#[tokio::test]
-async fn out_of_scope_firms_are_hidden_by_default() {
-    let s = Server::start().await;
-    let hidden = ["900002", "900011"];
-    let everywhere = |q: &str| {
-        [
-            format!("/api/search?active_only=false&page_size=200{q}"),
-            format!("/api/map?active_only=false{q}"),
-        ]
-    };
-    for url in everywhere("") {
-        let body = s.json(&url).await.to_string();
-        for frn in hidden {
-            assert!(
-                !body.contains(&format!("\"frn\":\"{frn}\"")),
-                "{url} shows {frn}"
-            );
-        }
-    }
-    let export = s.csv("/api/export.csv?active_only=false").await;
-    assert!(export.iter().all(|r| !hidden.contains(&r[0].as_str())));
-    // Search text doesn't find them either, unless included.
-    assert_eq!(
-        s.json("/api/search?q=juniper&active_only=false").await["total"],
-        0
-    );
-    assert_eq!(
-        s.json("/api/search?q=juniper&active_only=false&include_out_of_scope=true")
-            .await["total"],
-        1
-    );
-    // Filter counts: the Mortgages service is only listed by out-of-scope 900002.
-    let f = s.json("/api/filters?active_only=false").await;
-    assert_eq!(f["counts"]["service"]["Mortgages"], Value::Null);
-    let f = s
-        .json("/api/filters?active_only=false&include_out_of_scope=true")
-        .await;
-    assert_eq!(f["counts"]["service"]["Mortgages"], 1);
+// ---------- advisers and movements (demo database) ----------
 
-    // The firm page still opens, flagged with what it lacks.
-    let firm = s.json("/api/firms/900002").await;
-    assert_eq!(firm["in_scope"], false);
-    assert_eq!(
-        firm["scope_missing"],
-        serde_json::json!(["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"])
-    );
-    let issue = firm["data_issues"]
-        .as_array()
+fn query_one<T: rusqlite::types::FromSql>(db: &Path, sql: &str) -> T {
+    Connection::open(db)
         .unwrap()
-        .iter()
-        .find(|i| i["issue"] == "out_of_scope_services")
-        .unwrap();
-    assert_eq!(issue["detail"], "Mortgages");
-    let juniper = s.json("/api/firms/900011").await;
-    assert_eq!(juniper["in_scope"], false);
+        .query_row(sql, [], |r| r.get(0))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn meta_says_whether_the_database_is_the_demo() {
+    let real = Server::start().await;
+    let v = real.json("/api/meta").await;
+    assert_eq!(v["is_demo"], false);
+    assert_eq!(v["people"], 0);
+    assert_eq!(v["latest_snapshot"], Value::Null);
+    assert_eq!(real.json("/api/overview").await["is_demo"], false);
+
+    let demo = Server::start_demo().await;
+    let v = demo.json("/api/meta").await;
+    assert_eq!(v["is_demo"], true);
+    assert_eq!(v["snapshots"], 2);
+    assert_eq!(v["latest_snapshot"], "2026-11-15");
     assert_eq!(
-        juniper["data_issues"]
+        v["movement_period"],
+        serde_json::json!({ "start": "2026-10-15", "end": "2026-11-15" })
+    );
+    assert_eq!(demo.json("/api/overview").await["is_demo"], true);
+    assert_eq!(demo.json("/api/firms/DEMO-F001").await["is_demo"], true);
+}
+
+#[tokio::test]
+async fn movements_feed_newest_first_with_filters() {
+    let s = Server::start_demo().await;
+    let all = s
+        .json("/api/movements?active_only=false&page_size=200")
+        .await;
+    // 15 moves, 6 joiners and 6 leavers (one of each: the 116-day gap).
+    assert_eq!(all["total"], 27);
+    let results = all["results"].as_array().unwrap();
+    assert_eq!(results.len(), 27);
+    // Newest first.
+    let dates: Vec<&str> = results
+        .iter()
+        .map(|m| m["effective_date"].as_str().unwrap())
+        .collect();
+    assert!(dates.windows(2).all(|w| w[0] >= w[1]), "{dates:?}");
+    let by_type = |t: &str| results.iter().filter(|m| m["type"] == t).count();
+    assert_eq!(
+        (by_type("moved"), by_type("joined"), by_type("left")),
+        (15, 6, 6)
+    );
+    for m in results {
+        let (from, to) = (&m["from"], &m["to"]);
+        match m["type"].as_str().unwrap() {
+            "moved" => assert!(from.is_object() && to.is_object() && from["frn"] != to["frn"]),
+            "joined" => assert!(from.is_null() && to.is_object()),
+            "left" => assert!(from.is_object() && to.is_null()),
+            t => panic!("type {t}"),
+        }
+        assert!(m["irn"].as_str().unwrap().starts_with("DEMO"));
+        assert!(m["name"].is_string());
+    }
+
+    // Default filters: only movements touching an active, in-scope firm.
+    let expected: i64 = query_one(
+        &s.db,
+        "SELECT COUNT(*) FROM movement m WHERE EXISTS (SELECT 1 FROM firm f
+           WHERE f.frn IN (m.from_frn, m.to_frn) AND COALESCE(f.is_active, 1) = 1)",
+    );
+    assert_eq!(s.json("/api/movements").await["total"], expected);
+
+    // type, repeated or comma-separated.
+    assert_eq!(s.json("/api/movements?type=moved").await["total"], 15);
+    let v = s.json("/api/movements?type=joined,left").await;
+    assert_eq!(v["total"], 12);
+    assert_eq!(v["types"], serde_json::json!(["joined", "left"]));
+
+    // since: effective on or after the date.
+    let v = s
+        .json("/api/movements?since=2026-11-01&page_size=200")
+        .await;
+    let since_count = v["results"].as_array().unwrap().len();
+    assert!(since_count > 0 && since_count < 27);
+    assert!(
+        v["results"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|i| i["issue"] == "out_of_scope_services")
-            .unwrap()["detail"],
-        "(none)"
+            .all(|m| m["effective_date"].as_str().unwrap() >= "2026-11-01")
     );
-    let acme = s.json("/api/firms/900001").await;
-    assert_eq!(acme["in_scope"], true);
-    assert_eq!(acme["scope_missing"], serde_json::json!([]));
 
-    // Network stubs are always in scope (the seed lists no services for them).
-    assert_eq!(s.json("/api/firms/999999").await["in_scope"], true);
+    // network: movements in or out of the network's member firms.
+    let v = s
+        .json("/api/movements?network=DEMO-N002&page_size=200")
+        .await;
+    let members: HashSet<String> = s.json("/api/firms/DEMO-N002").await["members"]["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["frn"].as_str().unwrap().to_string())
+        .collect();
+    assert!(v["total"].as_u64().unwrap() > 0);
+    for m in v["results"].as_array().unwrap() {
+        let touches = |side: &Value| side["frn"].as_str().is_some_and(|f| members.contains(f));
+        assert!(touches(&m["from"]) || touches(&m["to"]), "{m}");
+    }
+    // region likewise.
+    let v = s.json("/api/movements?region=Scotland&page_size=200").await;
+    for m in v["results"].as_array().unwrap() {
+        let frns: Vec<&str> = [&m["from"], &m["to"]]
+            .iter()
+            .filter_map(|x| x["frn"].as_str())
+            .collect();
+        let regions: Vec<String> = frns
+            .iter()
+            .map(|f| {
+                query_one(
+                    &s.db,
+                    &format!("SELECT COALESCE(region, '') FROM firm WHERE frn = '{f}'"),
+                )
+            })
+            .collect();
+        assert!(regions.iter().any(|r| r == "Scotland"), "{m}");
+    }
 
-    // An out-of-scope network keeps its in-scope members, and its member
-    // counts leave out-of-scope members out.
-    assert_eq!(firm["members"]["count"], 2);
-    assert_eq!(firm["members"]["out_of_scope"], 0);
+    // Paging joins up.
+    let p1 = s.json("/api/movements?page_size=10").await;
+    let p3 = s.json("/api/movements?page_size=10&page=3").await;
+    assert_eq!(
+        (
+            p1["page_count"].as_u64(),
+            p3["results"].as_array().unwrap().len()
+        ),
+        (Some(3), 7)
+    );
+    assert_eq!(p1["results"][0], results[0]);
+
+    for bad in [
+        "/api/movements?type=promoted",
+        "/api/movements?since=last%20week",
+        "/api/movements?since=2026-13-01",
+        "/api/movements?bogus=1",
+        "/api/movements?sort=name",
+        "/api/movements?page=0",
+    ] {
+        assert_eq!(s.get(bad).await.status(), 400, "{bad}");
+    }
+    // The real (seed sample) database has no movements yet.
+    let real = Server::start().await;
+    let v = real.json("/api/movements").await;
+    assert_eq!(
+        (v["total"].as_u64(), v["period"].clone()),
+        (Some(0), Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn firm_page_advisers_focus_and_movements() {
+    let s = Server::start_demo().await;
+    // The accountancy: 90 staff (seed estimate), one adviser.
+    let f = s.json("/api/firms/DEMO-F007").await;
+    assert_eq!(f["advice_focus"], "mixed");
+    assert_eq!(f["other_services"], serde_json::json!(["ACCOUNTANT"]));
+    assert_eq!(f["advisers"]["count"], 1);
+    assert_eq!(f["advisers"]["source"], "counted_from_roles");
+    assert_eq!(f["advisers"]["list"].as_array().unwrap().len(), 1);
+    assert_eq!(f["seed_estimates"]["employee_count_estimate"], 90);
+
+    // The list matches the count for every firm; directors who advise show
+    // both roles, adviser role first.
+    let frns: Vec<String> = Connection::open(&s.db)
+        .unwrap()
+        .prepare("SELECT frn FROM firm ORDER BY frn")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut two_roles = 0;
+    for frn in &frns {
+        let f = s.json(&format!("/api/firms/{frn}")).await;
+        let list = f["advisers"]["list"].as_array().unwrap();
+        assert_eq!(
+            f["advisers"]["count"].as_u64().unwrap_or(0),
+            list.len() as u64,
+            "{frn}"
+        );
+        for a in list {
+            let roles = a["roles"].as_array().unwrap();
+            assert_eq!(roles[0], "CF30 Customer", "{frn}: {a}");
+            two_roles += usize::from(roles.len() == 2);
+        }
+    }
+    assert!(two_roles > 0);
+
+    // A firm with movements: in and out lists agree with its period summary.
+    let busiest: String = query_one(
+        &s.db,
+        "SELECT frn FROM firm_movement ORDER BY joined + left_firm DESC, frn LIMIT 1",
+    );
+    let f = s.json(&format!("/api/firms/{busiest}")).await;
+    let mv = &f["movements"];
+    assert_eq!(
+        mv["latest_period"]["period"],
+        serde_json::json!({ "start": "2026-10-15", "end": "2026-11-15" })
+    );
+    assert_eq!(
+        mv["latest_period"]["joined"].as_u64().unwrap(),
+        mv["in"].as_array().unwrap().len() as u64
+    );
+    assert_eq!(
+        mv["latest_period"]["left"].as_u64().unwrap(),
+        mv["out"].as_array().unwrap().len() as u64
+    );
+    for m in mv["in"].as_array().unwrap() {
+        assert_eq!(m["to"]["frn"], busiest.as_str());
+    }
+
+    // A firm with no role data: no adviser count, never the headcount.
+    let none: String = query_one(
+        &s.db,
+        "SELECT frn FROM firm WHERE client_facing_count IS NULL LIMIT 1",
+    );
+    let f = s.json(&format!("/api/firms/{none}")).await;
+    assert_eq!(f["advisers"]["count"], Value::Null);
+    assert_eq!(f["advisers"]["source"], "none");
+
+    // Real database: nothing yet.
+    let real = Server::start().await;
+    let f = real.json("/api/firms/900001").await;
+    assert_eq!(
+        f["advisers"],
+        serde_json::json!({ "count": null, "source": "none", "list": [] })
+    );
+    assert_eq!(f["advice_focus"], "pure");
+    assert_eq!(f["movements"]["latest_period"], Value::Null);
+}
+
+#[tokio::test]
+async fn overview_measures_headcount_and_advisers() {
+    let s = Server::start_demo().await;
+    let sum_of = |v: &Value, key: &str| -> i64 {
+        v[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["count"].as_i64().unwrap())
+            .sum()
+    };
+    for (q, measure, col) in [
+        ("measure=advisers", "advisers", "f.client_facing_count"),
+        ("", "headcount", "e.employee_count_estimate"),
+        (
+            "measure=headcount&region=London",
+            "headcount",
+            "e.employee_count_estimate",
+        ),
+        (
+            "measure=advisers&network=DEMO-N001",
+            "advisers",
+            "f.client_facing_count",
+        ),
+    ] {
+        let v = s.json(&format!("/api/overview?{q}")).await;
+        let fs = &v["firm_size"];
+        assert_eq!(fs["measure"], measure, "{q}");
+        assert_eq!(fs["available"], true, "{q}");
+        // Bands + 0 + unknown = every firm in the selection.
+        let total = v["total"].as_i64().unwrap();
+        assert_eq!(
+            sum_of(fs, "bands") + fs["zero"].as_i64().unwrap() + fs["unknown"].as_i64().unwrap(),
+            total,
+            "{q}"
+        );
+        let bands: Vec<&str> = fs["bands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["band"].as_str().unwrap())
+            .collect();
+        assert_eq!(bands, ["1", "2–5", "6–10", "11–50", "50+"]);
+        // Region sums: the measure's total over the selection.
+        let region_sum: i64 = fs["by_region"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["sum"].as_i64().unwrap())
+            .sum();
+        let focus_sum: i64 = fs["focus"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["sum"].as_i64().unwrap())
+            .sum();
+        let focus_firms: i64 = fs["focus"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["firms"].as_i64().unwrap())
+            .sum();
+        assert_eq!(
+            (region_sum, focus_sum, focus_firms),
+            (region_sum, region_sum, total),
+            "{q}"
+        );
+        let in_sel = s
+            .json(&format!(
+                "/api/search?{}&page_size=200",
+                q.replace("measure=advisers", "")
+                    .replace("measure=headcount", "")
+            ))
+            .await["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| format!("'{}'", r["frn"].as_str().unwrap()))
+            .collect::<Vec<_>>()
+            .join(",");
+        let expected: i64 = query_one(
+            &s.db,
+            &format!(
+                "SELECT COALESCE(SUM({col}), 0) FROM firm f JOIN seed_extra e ON e.frn = f.frn
+                 WHERE f.frn IN ({in_sel})"
+            ),
+        );
+        assert_eq!(region_sum, expected, "{q}");
+        assert!(fs["by_network"].as_array().unwrap().len() <= 10);
+        assert!(
+            fs["best_prospects"]["rule"]
+                .as_str()
+                .unwrap()
+                .starts_with("Pure advice firms")
+        );
+    }
+    let v = s.json("/api/overview?measure=headcount").await;
+    assert_eq!(
+        v["firm_size"]["label"],
+        "Headcount (seed estimate, not client-facing)"
+    );
+    let v = s.json("/api/overview?measure=advisers").await;
+    assert_eq!(
+        v["firm_size"]["label"],
+        "Advisers (client-facing, FCA Register)"
+    );
+    // Best prospects: pure firms with 2-10 advisers.
+    let expected: i64 = query_one(
+        &s.db,
+        "SELECT COUNT(*) FROM firm WHERE COALESCE(is_active, 1) = 1
+           AND advice_focus = 'pure' AND client_facing_count BETWEEN 2 AND 10",
+    );
+    assert_eq!(v["firm_size"]["best_prospects"]["count"], expected);
+    let focus: Vec<&str> = v["firm_size"]["focus"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["focus"].as_str().unwrap())
+        .collect();
+    assert_eq!(focus, ["pure", "mixed"]);
+    // Advisers vs staff: the 90-staff accountancy is staff-heavy.
+    let avs = &v["advisers_vs_staff"];
+    assert_eq!(avs["available"], true);
+    let acc = avs["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["frn"] == "DEMO-F007")
+        .unwrap();
+    assert_eq!(
+        (
+            acc["advisers"].as_i64(),
+            acc["staff"].as_i64(),
+            acc["advice_focus"].as_str()
+        ),
+        (Some(1), Some(90), Some("mixed"))
+    );
+    assert!(avs["staff_heavy"].as_u64().unwrap() >= 1);
+
+    // Real database: no client-facing counts, so advisers aren't available.
+    let real = Server::start().await;
+    let v = real.json("/api/overview?measure=advisers").await;
+    assert_eq!(
+        v["firm_size"],
+        serde_json::json!({ "measure": "advisers", "label": "Advisers (client-facing, FCA Register)",
+                            "available": false, "known": 0 })
+    );
+    assert_eq!(v["advisers_vs_staff"]["available"], false);
+    assert_eq!(
+        real.json("/api/overview").await["firm_size"]["available"],
+        true
+    );
+    assert_eq!(real.get("/api/overview?measure=staff").await.status(), 400);
+}
+
+// ---------- excluded firms, movement flag ----------
+
+#[tokio::test]
+async fn out_of_scope_seed_firms_are_not_loaded() {
+    let s = Server::start().await;
+    // 900012 lists only mortgages and insurance: no page, no search hit, not
+    // in the export, the map or its network's members.
+    assert_eq!(s.get("/api/firms/900012").await.status(), 404);
+    let v = s.json("/api/search?q=excluded&active_only=false").await;
+    assert_eq!(v["total"], 0);
+    assert_eq!(s.json("/api/search?q=900012").await["total"], 0);
+    let export = s.csv("/api/export.csv?active_only=false").await;
+    assert!(export.iter().all(|r| r[0] != "900012"));
+    let map = s.json("/api/map?active_only=false").await.to_string();
+    assert!(!map.contains("900012"));
+    let net = s.json("/api/firms/900002").await;
+    assert_eq!(net["members"]["count"], 2);
+    assert!(net["members"].get("out_of_scope").is_none());
+    assert!(net.get("in_scope").is_none() && net.get("scope_missing").is_none());
+    // The scope toggle is gone.
+    assert_eq!(
+        s.get("/api/search?include_out_of_scope=true")
+            .await
+            .status(),
+        400
+    );
+    // Network stubs stay.
+    for stub in ["999001", "999002", "999999"] {
+        assert_eq!(
+            s.json(&format!("/api/firms/{stub}")).await["source"],
+            "gtm_seed_network"
+        );
+    }
+}
+
+/// A server on the sample database, with one person role added, and the
+/// MOVEMENT_ENABLED flag as given.
+async fn with_people(movement_enabled: bool) -> Server {
+    let dir = TempDir::new("people");
+    let db = dir.0.join("market.sqlite");
+    build_db(&db, &[]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "INSERT INTO person (irn, name, status) VALUES ('ABC01234', 'A Person', 'Active');
+         INSERT INTO person_role (irn, frn, role, is_client_facing, status)
+             VALUES ('ABC01234', '900001', 'CF30 Customer', 1, 'Active');",
+    )
+    .unwrap();
+    drop(conn);
+    Server::serve(dir, db, None, movement_enabled).await
+}
+
+#[tokio::test]
+async fn movements_enabled_flag_and_reason() {
+    let state = |v: &Value| (v["enabled"].clone(), v["reason"].clone());
+    let off = |reason: &str| (Value::Bool(false), Value::from(reason));
+    for path in ["/api/movements", "/api/movements/summary"] {
+        // Real database, no people data: off, whatever MOVEMENT_ENABLED says.
+        let real = Server::start().await;
+        assert_eq!(
+            state(&real.json(path).await),
+            off("no people data yet"),
+            "{path}"
+        );
+        // People data, but not enabled for this database.
+        let s = with_people(false).await;
+        let v = s.json(path).await;
+        assert_eq!(state(&v), off("not enabled for this database"), "{path}");
+        assert_eq!(v["total"], 0);
+        // People data and MOVEMENT_ENABLED=true.
+        let s = with_people(true).await;
+        assert_eq!(
+            state(&s.json(path).await),
+            (Value::Bool(true), Value::Null),
+            "{path}"
+        );
+        // Demo: always on.
+        let demo = Server::start_demo().await;
+        assert_eq!(
+            state(&demo.json(path).await),
+            (Value::Bool(true), Value::Null),
+            "{path}"
+        );
+    }
+    let real = Server::start().await;
+    let meta = real.json("/api/meta").await;
+    assert_eq!(
+        (
+            meta["movements_enabled"].clone(),
+            meta["movements_reason"].clone()
+        ),
+        off("no people data yet")
+    );
+}
+
+#[tokio::test]
+async fn movements_summary_counts_types_and_busiest_firms() {
+    let s = Server::start_demo().await;
+    let v = s.json("/api/movements/summary").await;
+    assert_eq!(
+        v["by_type"],
+        serde_json::json!({ "moved": 15, "joined": 6, "left": 6 })
+    );
+    assert_eq!(v["total"], 27);
+    assert_eq!(
+        v["period"],
+        serde_json::json!({ "start": "2026-10-15", "end": "2026-11-15" })
+    );
+    let firms = v["firms"].as_array().unwrap();
+    assert!(!firms.is_empty() && firms.len() <= 10);
+    // Busiest first; net = joined - left; in/out agree with the feed.
+    let busy = |f: &Value| f["joined"].as_i64().unwrap() + f["left"].as_i64().unwrap();
+    assert!(firms.windows(2).all(|w| busy(&w[0]) >= busy(&w[1])));
+    let top = &firms[0];
+    assert_eq!(
+        top["net"].as_i64(),
+        Some(top["joined"].as_i64().unwrap() - top["left"].as_i64().unwrap())
+    );
+    let feed = s.json("/api/movements?page_size=200").await;
+    let frn = top["frn"].as_str().unwrap();
+    let into = feed["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["to"]["frn"] == frn)
+        .count();
+    assert_eq!(top["joined"].as_u64(), Some(into as u64));
+    // Filters and type apply as in the feed.
+    let moved = s.json("/api/movements/summary?type=moved").await;
+    assert_eq!(moved["total"], 15);
+    let north = s.json("/api/movements/summary?network=DEMO-N001").await;
+    assert_eq!(
+        north["total"],
+        s.json("/api/movements?network=DEMO-N001").await["total"]
+    );
+    assert_eq!(s.get("/api/movements/summary?page=2").await.status(), 400);
+    assert_eq!(
+        s.get("/api/movements/summary?network=99%20x")
+            .await
+            .status(),
+        400
+    );
+}
+
+#[tokio::test]
+async fn demo_ids_work_in_firm_pages_search_and_network_filter() {
+    let s = Server::start_demo().await;
+    assert_eq!(s.json("/api/firms/DEMO-F007").await["frn"], "DEMO-F007");
+    let v = s.json("/api/search?q=demo-f007").await;
+    assert_eq!(v["results"][0]["frn"], "DEMO-F007");
+    assert_eq!(v["results"][0]["match"], "frn");
+    let v = s.json("/api/search?network=DEMO-N002&page_size=200").await;
+    assert!(v["total"].as_u64().unwrap() > 0);
 }

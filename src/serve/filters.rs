@@ -8,7 +8,7 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 8] = [
+pub const FILTER_KEYS: [&str; 7] = [
     "network",
     "region",
     "type",
@@ -16,7 +16,6 @@ pub const FILTER_KEYS: [&str; 8] = [
     "service",
     "active_only",
     "has_location",
-    "include_out_of_scope",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,9 +33,6 @@ pub struct Filters {
     /// Default true: drop closed firms; unknown (NULL) counts as active.
     pub active_only: bool,
     pub has_location: Option<bool>,
-    /// Default false: only in-scope firms (`firm.in_scope = 1`: advisory,
-    /// retirement planning and investment firms, plus network stubs).
-    pub include_out_of_scope: bool,
 }
 
 impl Default for Filters {
@@ -49,7 +45,6 @@ impl Default for Filters {
             service: Vec::new(),
             active_only: true,
             has_location: None,
-            include_out_of_scope: false,
         }
     }
 }
@@ -83,8 +78,12 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "q" => out.q = Some(value.to_string()),
             "network" => {
                 for frn in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if !frn.chars().all(|c| c.is_ascii_digit()) {
-                        return Err(format!("network must be FRNs (digits), got {frn:?}"));
+                    // FRNs are digits; demo IDs are like DEMO-N001.
+                    let demo_id = frn.len() > 5
+                        && frn[..5].eq_ignore_ascii_case("DEMO-")
+                        && frn[5..].chars().all(|c| c.is_ascii_alphanumeric());
+                    if !(frn.chars().all(|c| c.is_ascii_digit()) || demo_id) {
+                        return Err(format!("network must be FRNs, got {frn:?}"));
                     }
                     f.network.push(frn.to_string());
                 }
@@ -95,7 +94,6 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "service" => f.service.push(value.to_string()),
             "active_only" => f.active_only = parse_bool(key, value)?,
             "has_location" => f.has_location = Some(parse_bool(key, value)?),
-            "include_out_of_scope" => f.include_out_of_scope = parse_bool(key, value)?,
             other => {
                 return Err(format!(
                     "unknown parameter {other:?}; filters are {}",
@@ -192,9 +190,6 @@ impl Filters {
         );
         if self.active_only {
             conds.push("COALESCE(f.is_active, 1) = 1".to_string());
-        }
-        if !self.include_out_of_scope {
-            conds.push("f.in_scope = 1".to_string());
         }
         if let Some(placed) = self.has_location {
             conds.push(format!("f.has_location = {}", i64::from(placed)));

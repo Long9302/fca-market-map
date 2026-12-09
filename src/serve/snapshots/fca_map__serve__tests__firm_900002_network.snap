@@ -5,6 +5,12 @@ expression: "s.json(\"/api/firms/900002\").await"
 {
   "active": true,
   "active_state": "active",
+  "advice_focus": "pure",
+  "advisers": {
+    "count": null,
+    "list": [],
+    "source": "none"
+  },
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -20,19 +26,14 @@ expression: "s.json(\"/api/firms/900002\").await"
       "website": "https://testnet.example"
     }
   ],
-  "data_issues": [
-    {
-      "detail": "Mortgages",
-      "issue": "out_of_scope_services"
-    }
-  ],
+  "data_issues": [],
   "district": "Birmingham",
   "district_code": "E08000025",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900002",
   "frn": "900002",
   "has_location": true,
-  "in_scope": false,
   "is_active": true,
+  "is_demo": false,
   "is_directly_authorised": true,
   "is_network": true,
   "last_checked": null,
@@ -60,18 +61,18 @@ expression: "s.json(\"/api/firms/900002\").await"
         "status": "Appointed Representative",
         "type": "Appointed Representative"
       }
-    ],
-    "out_of_scope": 0
+    ]
+  },
+  "movements": {
+    "in": [],
+    "latest_period": null,
+    "out": []
   },
   "name": "Testnet Partners Ltd",
   "network": null,
+  "other_services": [],
   "postcode": "ZZ2 2BB",
   "region": "West Midlands",
-  "scope_missing": [
-    "ADVISORY",
-    "RETIREMENT_PLANNING",
-    "INVESTMENT"
-  ],
   "seed_estimates": {
     "employee_count_estimate": "11-50",
     "linkedin": null,
@@ -82,7 +83,10 @@ expression: "s.json(\"/api/firms/900002\").await"
   },
   "seed_network_name": null,
   "services": [
-    "Mortgages"
+    "ADVISORY",
+    "INVESTMENT",
+    "Mortgages",
+    "RETIREMENT_PLANNING"
   ],
   "source": "gtm_seed",
   "status": "Authorised",

@@ -3,6 +3,12 @@ source: src/serve/tests.rs
 expression: "s.json(\"/api/overview?region=London\").await"
 ---
 {
+  "advisers_vs_staff": {
+    "available": false,
+    "points": [],
+    "staff_heavy": 0,
+    "staff_heavy_share": 0.1
+  },
   "by_active": {
     "active": 2,
     "closed": 0,
@@ -52,6 +58,57 @@ expression: "s.json(\"/api/overview?region=London\").await"
       "share": 0.5
     }
   },
+  "firm_size": {
+    "available": true,
+    "bands": [
+      {
+        "band": "1",
+        "count": 0
+      },
+      {
+        "band": "2–5",
+        "count": 0
+      },
+      {
+        "band": "6–10",
+        "count": 0
+      },
+      {
+        "band": "11–50",
+        "count": 1
+      },
+      {
+        "band": "50+",
+        "count": 0
+      }
+    ],
+    "best_prospects": {
+      "count": 0,
+      "rule": "Pure advice firms (no accountancy, legal, software or corporate advisory services) with 2–10 staff (seed estimate)"
+    },
+    "by_network": [],
+    "by_region": [
+      {
+        "firms": 2,
+        "known": 1,
+        "region": "London",
+        "sum": 25
+      }
+    ],
+    "focus": [
+      {
+        "firms": 2,
+        "focus": "pure",
+        "known": 1,
+        "sum": 25
+      }
+    ],
+    "known": 1,
+    "label": "Headcount (seed estimate, not client-facing)",
+    "measure": "headcount",
+    "unknown": 1,
+    "zero": 0
+  },
   "founded": {
     "by_decade": [
       {
@@ -61,6 +118,7 @@ expression: "s.json(\"/api/overview?region=London\").await"
     ],
     "known": 1
   },
+  "is_demo": false,
   "network_concentration": {
     "linked_ars": 1,
     "top": [

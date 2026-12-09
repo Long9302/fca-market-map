@@ -8,7 +8,7 @@ export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
 NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
-.PHONY: setup collect build dev test check boundaries
+.PHONY: setup collect build demo dev test check check-demo boundaries
 
 setup:
 	$(CARGO) fetch
@@ -29,11 +29,17 @@ collect:
 build:
 	$(CARGO) run -- build --seed data/gtm-firms-firm-only.json
 
+# data/demo.sqlite: invented firms and people (tests/fixtures/demo) for the
+# adviser and movement views until real people data exists. Serve it with
+# `make dev DB=data/demo.sqlite`.
+demo:
+	$(CARGO) run -- build --demo
+
 # API on :3000, Vite on :5173 (proxies /api to :3000). Ctrl-C stops both.
 dev:
 	$(CARGO) build
 	@trap 'kill 0' EXIT; \
-	$(CARGO) run -- serve & \
+	$(CARGO) run -- serve $(if $(DB),--db $(DB)) & \
 	(cd web && $(NPM) run dev) & \
 	wait
 
@@ -45,3 +51,7 @@ test:
 # Verify the whole back end against the real data (rebuilds data/market.sqlite).
 check:
 	./scripts/check.sh
+
+# Rebuild data/demo.sqlite and verify it (counts, movements, IDs, API flag).
+check-demo:
+	./scripts/check_demo.sh

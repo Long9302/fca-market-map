@@ -44,15 +44,22 @@ enum Command {
         /// Seed JSON file (array of firm objects)
         #[arg(long, default_value = "data/gtm-firms-firm-only.json")]
         seed: PathBuf,
-        /// Output database
-        #[arg(long, default_value = "data/market.sqlite")]
-        out: PathBuf,
+        /// Output database [default: data/market.sqlite, or data/demo.sqlite with --demo]
+        #[arg(long)]
+        out: Option<PathBuf>,
         /// Postcode cache database
         #[arg(long, default_value = "data/raw.sqlite")]
         raw: PathBuf,
         /// Geocode from the postcode cache only; make no network calls
         #[arg(long)]
         offline: bool,
+        /// Build the demo database instead: invented firms and people from
+        /// --demo-dir, no network calls, flagged is_demo
+        #[arg(long)]
+        demo: bool,
+        /// Demo fixture directory (firms.json, people.json)
+        #[arg(long, default_value = build::demo::DEMO_DIR)]
+        demo_dir: PathBuf,
     },
     /// Search firms in the built database (dev tool): top 20 results
     Search {
@@ -97,11 +104,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             base_url,
         } => run_collect(&frns, &raw, &db, plan, base_url).await?,
         Command::Build {
+            out,
+            demo: true,
+            demo_dir,
+            ..
+        } => {
+            let out = out.unwrap_or_else(|| PathBuf::from(build::demo::DEMO_OUT));
+            tracing::info!(
+                "building demo {} from {}",
+                out.display(),
+                demo_dir.display()
+            );
+            let summary = build::demo::run(&demo_dir, &out)?;
+            println!(
+                "Built {} (DEMO: invented firms and people)\n{summary}",
+                out.display()
+            );
+        }
+        Command::Build {
             seed,
             out,
             raw,
             offline,
+            ..
         } => {
+            let out = out.unwrap_or_else(|| PathBuf::from("data/market.sqlite"));
             tracing::info!("building {} from {}", out.display(), seed.display());
             let opts = build::BuildOptions {
                 seed,

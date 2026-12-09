@@ -5,6 +5,12 @@ expression: "s.json(\"/api/firms/900006\").await"
 {
   "active": true,
   "active_state": "active",
+  "advice_focus": "pure",
+  "advisers": {
+    "count": null,
+    "list": [],
+    "source": "none"
+  },
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -26,8 +32,8 @@ expression: "s.json(\"/api/firms/900006\").await"
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900006",
   "frn": "900006",
   "has_location": true,
-  "in_scope": true,
   "is_active": true,
+  "is_demo": false,
   "is_directly_authorised": false,
   "is_network": false,
   "last_checked": null,
@@ -35,6 +41,11 @@ expression: "s.json(\"/api/firms/900006\").await"
   "location_source": "test",
   "longitude": -0.1,
   "members": null,
+  "movements": {
+    "in": [],
+    "latest_period": null,
+    "out": []
+  },
   "name": "Elm Street Advisers",
   "network": {
     "confirmed": false,
@@ -44,9 +55,9 @@ expression: "s.json(\"/api/firms/900006\").await"
     "member_count": 2,
     "name": "Testnet Partners Ltd"
   },
+  "other_services": [],
   "postcode": "ZZ6 6FF",
   "region": "London",
-  "scope_missing": [],
   "seed_estimates": {
     "employee_count_estimate": null,
     "linkedin": null,

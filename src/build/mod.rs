@@ -3,7 +3,9 @@
 //! The database is written to `<out>.tmp` and renamed over `<out>` only once
 //! it is complete, so `serve` never opens a half-built file.
 
+pub mod demo;
 pub mod geocode;
+pub mod people;
 mod schema;
 pub mod seed;
 
@@ -65,13 +67,12 @@ pub struct Summary {
     /// Directly authorised firms with a network (status_network_conflict),
     /// by status.
     pub status_network_conflict: Vec<(String, i64)>,
-    /// Firms in scope (seed firms meeting [`SCOPE_SERVICES`], plus network
-    /// stubs) and seed firms out of scope.
-    pub in_scope: i64,
-    pub out_of_scope: i64,
-    /// Out-of-scope seed firms missing each scope service (a firm missing
-    /// two counts under both).
-    pub missing_service: Vec<(String, i64)>,
+    /// Seed firms by advice focus ('pure', 'mixed').
+    pub advice_focus: Vec<(String, i64)>,
+    /// Mixed firms listing each of [`MIXED_SERVICES`].
+    pub mixed_by_service: Vec<(String, i64)>,
+    /// Set once people, snapshots and movements have been processed.
+    pub people: Option<people::PeopleSummary>,
     /// Set once geocoding has run.
     pub geo: Option<geocode::GeoSummary>,
     /// Firms in the search index, once built.
@@ -142,14 +143,18 @@ impl fmt::Display for Summary {
         }
         write!(
             f,
-            "\nScope (services include {}): {} in scope, {} out of scope",
-            SCOPE_SERVICES.join(", "),
-            self.in_scope,
-            self.out_of_scope
+            "\nAdvice focus (mixed: services include any of {}):",
+            MIXED_SERVICES.join(", ")
         )?;
-        write!(f, "\nOut-of-scope firms by missing service:")?;
-        for (service, n) in &self.missing_service {
-            write!(f, "\n  {n:>7}  no {service}")?;
+        for (focus, n) in &self.advice_focus {
+            write!(f, "\n  {n:>7}  {focus}")?;
+        }
+        write!(f, "\nMixed firms by service:")?;
+        for (service, n) in &self.mixed_by_service {
+            write!(f, "\n  {n:>7}  {service}")?;
+        }
+        if let Some(people) = &self.people {
+            write!(f, "\n{people}")?;
         }
         if let Some(geo) = &self.geo {
             write!(f, "\n{geo}")?;
@@ -167,11 +172,24 @@ pub const ISSUE_SELF_REFERENCE: &str = "network_self_reference";
 pub const ISSUE_NAME_UNLINKED: &str = "network_name_unlinked";
 pub const ISSUE_MULTIPLE_POSTCODES: &str = "multiple_postcodes";
 pub const ISSUE_INVALID_POSTCODE: &str = "invalid_postcode";
-/// A seed firm whose services don't include every one of [`SCOPE_SERVICES`];
-/// detail: the services it does list ("(none)" if none).
-pub const ISSUE_OUT_OF_SCOPE: &str = "out_of_scope_services";
-/// A seed firm is in scope only if its services include all of these.
+/// Only seed firms whose services include all of these are loaded; the rest
+/// are left out of the database entirely (network stubs are kept).
 pub const SCOPE_SERVICES: [&str; 3] = ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"];
+/// A seed firm listing any of these is 'mixed' (advice alongside other
+/// professional services); otherwise 'pure'. Corporate advisory, insurance
+/// and mortgages don't make a firm mixed.
+pub const MIXED_SERVICES: [&str; 3] = ["ACCOUNTANT", "LEGAL", "SOFTWARE"];
+/// Listed in `firm.other_services` (in this order) when a firm offers them.
+pub const OTHER_SERVICES: [&str; 4] = ["ACCOUNTANT", "LEGAL", "SOFTWARE", "CORPORATE_ADVISORY"];
+
+/// A seed firm is in scope (loaded) only if it lists every [`SCOPE_SERVICES`].
+pub fn in_scope(firm: &SeedFirm) -> bool {
+    SCOPE_SERVICES
+        .iter()
+        .all(|s| firm.services.iter().any(|x| x == s))
+}
+pub const FOCUS_PURE: &str = "pure";
+pub const FOCUS_MIXED: &str = "mixed";
 /// A firm typed Directly authorised (closed ones included) that has a network
 /// link or names a network in the seed: its status and network disagree.
 pub const ISSUE_STATUS_NETWORK_CONFLICT: &str = "status_network_conflict";
@@ -328,6 +346,23 @@ pub async fn run(opts: &BuildOptions) -> Result<Summary> {
 async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Result<Summary> {
     let mut conn = Connection::open(tmp)?;
     let mut summary = load(&mut conn, firms)?;
+    // Role snapshots and movements build up across builds: start from the
+    // previous database's, then add today's.
+    // An unreadable previous file (not a database) has no history to keep.
+    if let Err(e) = people::carry_over(&conn, &opts.out) {
+        tracing::warn!(
+            "not carrying role snapshots over from {}: {e}",
+            opts.out.display()
+        );
+    }
+    let today = people::today(&conn)?;
+    summary.people = Some(people::process(
+        &conn,
+        &today,
+        people::SNAPSHOT_FROM_ROLES,
+        people::last_collection(&opts.raw),
+    )?);
+    set_demo_flag(&conn, false)?;
     let geocoder = if opts.offline {
         None
     } else {
@@ -384,8 +419,6 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         }
         rows.push((frn, firm));
     }
-    summary.multi_postcode = multi_postcode.len();
-    summary.invalid_postcode = invalid_postcode.len();
 
     // Resolve each firm's network, then collect every linked network FRN with
     // the first name seen for it.
@@ -411,6 +444,22 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         .map(|(frn, f)| (frn.as_str(), f.name.as_deref()))
         .collect();
     let stubs = stub_display_names(&networks, &seed_names);
+
+    // Leave out-of-scope seed firms out entirely: no firm row, contacts,
+    // services, links or issues. Networks and stubs were worked out from
+    // every seed row above, so each network stub is still created; a link
+    // to a seed network that is itself out of scope is dropped.
+    let (rows, links): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .zip(links)
+        .filter(|((_, firm), _)| in_scope(firm))
+        .unzip();
+    let loaded: HashSet<&str> = rows.iter().map(|(frn, _)| frn.as_str()).collect();
+    multi_postcode.retain(|(frn, _)| loaded.contains(frn.as_str()));
+    invalid_postcode.retain(|frn, _| loaded.contains(frn.as_str()));
+    summary.multi_postcode = multi_postcode.len();
+    summary.invalid_postcode = invalid_postcode.len();
+    let linkable = |net: &str| loaded.contains(net) || stubs.contains_key(net);
 
     let tx = conn.transaction()?;
     {
@@ -510,13 +559,14 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         for ((frn, firm), link) in rows.iter().zip(&links) {
             let net_name = firm.network.as_ref().and_then(|n| n.name.as_deref());
             match link {
-                NetworkLink::None | NetworkLink::NotInferred => {}
                 NetworkLink::Linked {
                     frn: net_frn,
                     source,
-                } => {
+                } if linkable(net_frn) => {
                     ins_member.execute(params![net_frn, frn, firm.regulatory_status, source])?;
                 }
+                // Not linkable: the network is a seed firm that wasn't loaded.
+                NetworkLink::None | NetworkLink::NotInferred | NetworkLink::Linked { .. } => {}
                 NetworkLink::SelfReference => {
                     ins_issue.execute(params![frn, ISSUE_SELF_REFERENCE, net_name])?;
                 }
@@ -554,7 +604,7 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         params![ISSUE_STATUS_NETWORK_CONFLICT, TYPE_DA],
     )?;
 
-    apply_scope(conn)?;
+    apply_advice_focus(conn)?;
 
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
     let group = |sql: &str| -> rusqlite::Result<Vec<(String, i64)>> {
@@ -609,16 +659,18 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
             .map(|(_, n)| n)
             .sum::<i64>()],
     )?;
-    summary.in_scope = count("SELECT COUNT(*) FROM firm WHERE in_scope = 1")?;
-    summary.out_of_scope = count("SELECT COUNT(*) FROM firm WHERE in_scope = 0")?;
-    for service in SCOPE_SERVICES {
+    summary.advice_focus = group(
+        "SELECT advice_focus, COUNT(*) FROM firm WHERE source = 'gtm_seed' AND advice_focus IS NOT NULL
+         GROUP BY 1 ORDER BY 2 DESC, 1",
+    )?;
+    for service in MIXED_SERVICES {
         let n = conn.query_row(
-            "SELECT COUNT(*) FROM firm f WHERE f.in_scope = 0
-               AND NOT EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = ?1)",
+            "SELECT COUNT(*) FROM firm f WHERE f.advice_focus = 'mixed'
+               AND EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = ?1)",
             [service],
             |r| r.get::<_, i64>(0),
         )?;
-        summary.missing_service.push((service.to_string(), n));
+        summary.mixed_by_service.push((service.to_string(), n));
     }
     summary.self_referencing = conn
         .prepare(
@@ -630,31 +682,56 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
     Ok(summary)
 }
 
-/// Sets `firm.in_scope`: a seed firm is in scope only if its services include
-/// all of [`SCOPE_SERVICES`]; network stubs (no services in the seed) always
-/// are. Each out-of-scope firm gets an [`ISSUE_OUT_OF_SCOPE`] row listing the
-/// services it does have. Nothing is deleted.
-pub fn apply_scope(conn: &Connection) -> rusqlite::Result<()> {
-    let marks = SCOPE_SERVICES.map(|s| format!("'{s}'")).join(", ");
+/// `build_stat.is_demo`: 1 for the demo database (invented firms and
+/// people), 0 for the real one. The API returns it so the front end can say so.
+pub const STAT_IS_DEMO: &str = "is_demo";
+
+pub fn set_demo_flag(conn: &Connection, is_demo: bool) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO build_stat (key, value) VALUES (?1, ?2)",
+        params![STAT_IS_DEMO, is_demo],
+    )?;
+    Ok(())
+}
+
+/// Sets `firm.advice_focus` and `firm.other_services` for seed firms:
+/// other_services lists the [`OTHER_SERVICES`] they offer (in that order, as
+/// a JSON array); 'mixed' if that includes any of [`MIXED_SERVICES`], else
+/// 'pure'.
+/// Network stubs have no services in the seed, so both stay NULL.
+pub fn apply_advice_focus(conn: &Connection) -> rusqlite::Result<()> {
+    let quoted = |list: &[&str]| {
+        list.iter()
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (list, mixed) = (quoted(&OTHER_SERVICES), quoted(&MIXED_SERVICES));
+    let order: String = OTHER_SERVICES
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!(" WHEN '{s}' THEN {i}"))
+        .collect();
     conn.execute(
         &format!(
-            "UPDATE firm SET in_scope = CASE
-                 WHEN source = '{SOURCE_SEED}' THEN
-                     (SELECT COUNT(*) FROM firm_service s
-                      WHERE s.frn = firm.frn AND s.service IN ({marks})) = {n}
-                 ELSE 1 END",
-            n = SCOPE_SERVICES.len()
+            "UPDATE firm SET other_services = COALESCE(
+                 (SELECT json_group_array(service) FROM
+                    (SELECT service FROM firm_service s
+                     WHERE s.frn = firm.frn AND s.service IN ({list})
+                     ORDER BY CASE service{order} END)),
+                 '[]')
+             WHERE source = '{SOURCE_SEED}'"
         ),
         [],
     )?;
     conn.execute(
-        "INSERT INTO data_issue (frn, issue, detail)
-         SELECT f.frn, ?1,
-                COALESCE((SELECT group_concat(service, ', ') FROM
-                            (SELECT service FROM firm_service s WHERE s.frn = f.frn ORDER BY service)),
-                         '(none)')
-         FROM firm f WHERE f.in_scope = 0 ORDER BY f.frn",
-        [ISSUE_OUT_OF_SCOPE],
+        &format!(
+            "UPDATE firm SET advice_focus =
+                 CASE WHEN EXISTS (SELECT 1 FROM json_each(other_services) WHERE value IN ({mixed}))
+                      THEN '{FOCUS_MIXED}' ELSE '{FOCUS_PURE}' END
+             WHERE source = '{SOURCE_SEED}'"
+        ),
+        [],
     )?;
     Ok(())
 }

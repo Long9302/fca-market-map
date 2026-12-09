@@ -13,6 +13,8 @@ CREATE TABLE firm (
     -- 1 active, 0 closed (or a seed firm with no status), NULL unknown
     -- (network stubs not in the seed). Treat NULL as active.
     is_active              INTEGER,
+    -- Current client-facing people (person_role), set only for firms with
+    -- role data ('counted_from_roles'); never from the seed's headcount.
     client_facing_count    INTEGER,
     client_facing_source   TEXT NOT NULL DEFAULT 'none',
     postcode               TEXT,
@@ -25,11 +27,14 @@ CREATE TABLE firm (
     district               TEXT,
     district_code          TEXT,
     has_location           INTEGER NOT NULL DEFAULT 0,
-    -- 1 if the firm is in scope: a seed firm listing all of ADVISORY,
-    -- RETIREMENT_PLANNING and INVESTMENT among its services, or a network
-    -- stub (the seed lists no services for those). Out-of-scope firms stay
-    -- in the database but are hidden by default.
-    in_scope               INTEGER NOT NULL DEFAULT 1,
+    -- 'mixed' if a seed firm's services include any of ACCOUNTANT, LEGAL or
+    -- SOFTWARE (corporate advisory, insurance and mortgages don't count),
+    -- else 'pure'. other_services: a JSON array of the ACCOUNTANT, LEGAL,
+    -- SOFTWARE and CORPORATE_ADVISORY it lists. NULL for network stubs (the
+    -- seed lists no services for them). Only seed firms offering advisory,
+    -- retirement planning and investment are loaded at all.
+    advice_focus           TEXT,
+    other_services         TEXT,
     location_source        TEXT,
     fca_url                TEXT,
     source                 TEXT NOT NULL,
@@ -112,15 +117,67 @@ CREATE TABLE person (
     status TEXT
 );
 
+-- Every role a person holds or held at a firm. Current: effective_to is
+-- NULL (or later than the snapshot date).
 CREATE TABLE person_role (
-    irn            TEXT NOT NULL REFERENCES person(irn),
-    frn            TEXT NOT NULL REFERENCES firm(frn),
-    role           TEXT,
-    status         TEXT,
-    effective_from TEXT,
-    effective_to   TEXT
+    irn              TEXT NOT NULL REFERENCES person(irn),
+    frn              TEXT NOT NULL,
+    role             TEXT,
+    is_client_facing INTEGER NOT NULL DEFAULT 0,
+    status           TEXT,
+    effective_from   TEXT,
+    effective_to     TEXT
 );
 CREATE INDEX person_role_frn ON person_role(frn);
+CREATE INDEX person_role_irn ON person_role(irn);
+
+-- Current roles as at each build (one snapshot per build in which they
+-- changed), carried over from the previous database so movements can be
+-- found by comparing the latest two.
+CREATE TABLE snapshot (
+    snapshot_id   INTEGER PRIMARY KEY,
+    snapshot_date TEXT NOT NULL,
+    source        TEXT NOT NULL
+);
+CREATE TABLE role_snapshot (
+    snapshot_id      INTEGER NOT NULL REFERENCES snapshot(snapshot_id),
+    snapshot_date    TEXT NOT NULL,
+    irn              TEXT NOT NULL,
+    frn              TEXT NOT NULL,
+    role             TEXT,
+    is_client_facing INTEGER NOT NULL,
+    status           TEXT
+);
+CREATE INDEX role_snapshot_id ON role_snapshot(snapshot_id, irn);
+
+-- Advisers (client-facing people) moving between firms: 'moved' (left one
+-- firm and joined another within 90 days), 'joined' or 'left'.
+CREATE TABLE movement (
+    movement_id    INTEGER PRIMARY KEY,
+    detected_at    TEXT NOT NULL,
+    irn            TEXT NOT NULL,
+    name           TEXT,
+    type           TEXT NOT NULL CHECK (type IN ('moved', 'joined', 'left')),
+    from_frn       TEXT,
+    to_frn         TEXT,
+    effective_date TEXT
+);
+CREATE UNIQUE INDEX movement_key
+    ON movement(irn, type, COALESCE(from_frn, ''), COALESCE(to_frn, ''), COALESCE(effective_date, ''));
+CREATE INDEX movement_from ON movement(from_frn);
+CREATE INDEX movement_to ON movement(to_frn);
+
+-- Per firm, advisers joining and leaving between the latest two snapshots.
+-- joined / left include moves (moved_in / moved_out).
+CREATE TABLE firm_movement (
+    frn          TEXT PRIMARY KEY,
+    period_start TEXT NOT NULL,
+    period_end   TEXT NOT NULL,
+    joined       INTEGER NOT NULL,
+    left_firm    INTEGER NOT NULL,
+    moved_in     INTEGER NOT NULL,
+    moved_out    INTEGER NOT NULL
+);
 
 CREATE TABLE firm_record (
     frn        TEXT NOT NULL REFERENCES firm(frn),

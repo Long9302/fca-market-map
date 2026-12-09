@@ -5,6 +5,12 @@ expression: "s.json(\"/api/firms/999999\").await"
 {
   "active": true,
   "active_state": "unknown",
+  "advice_focus": null,
+  "advisers": {
+    "count": null,
+    "list": [],
+    "source": "none"
+  },
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -15,8 +21,8 @@ expression: "s.json(\"/api/firms/999999\").await"
   "fca_url": null,
   "frn": "999999",
   "has_location": false,
-  "in_scope": true,
   "is_active": null,
+  "is_demo": false,
   "is_directly_authorised": null,
   "is_network": true,
   "last_checked": null,
@@ -35,14 +41,18 @@ expression: "s.json(\"/api/firms/999999\").await"
         "status": "Appointed Representative - Introducer",
         "type": "Appointed Representative"
       }
-    ],
-    "out_of_scope": 0
+    ]
+  },
+  "movements": {
+    "in": [],
+    "latest_period": null,
+    "out": []
   },
   "name": "Phantom Network Ltd",
   "network": null,
+  "other_services": null,
   "postcode": null,
   "region": null,
-  "scope_missing": [],
   "seed_estimates": null,
   "seed_network_name": null,
   "services": [],

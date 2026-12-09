@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::filters::{self, ApiQuery, Facet, Filters, status_label_sql};
+use super::people::{self, Measure};
 use super::{ApiError, AppState, with_db};
 use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
 use crate::search::{self, MatchKind, counts_as_active};
@@ -27,7 +28,7 @@ pub const SEED_NOTE: &str =
 
 type Pairs = Query<Vec<(String, String)>>;
 
-fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, ApiError> {
+pub(super) fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, ApiError> {
     filters::parse(pairs).map_err(ApiError::BadRequest)
 }
 
@@ -405,7 +406,11 @@ pub async fn firm(
     Path(frn): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     // FRNs are digits, but the seed has a few other references (e.g. WGS01026).
-    if frn.is_empty() || frn.len() > 20 || !frn.chars().all(|c| c.is_ascii_alphanumeric()) {
+    // Demo IDs look like DEMO-F001.
+    if frn.is_empty()
+        || frn.len() > 20
+        || !frn.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
         return Err(ApiError::NotFound(format!("no firm with FRN {frn:?}")));
     }
     with_db(&st, move |conn| firm_detail(conn, &frn).map(Json)).await
@@ -417,7 +422,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 f.companies_house_number, f.is_network, f.is_directly_authorised,
                 f.is_active, f.client_facing_count, f.client_facing_source, f.postcode,
                 f.latitude, f.longitude, f.region, f.has_location, f.location_source,
-                f.fca_url, f.source, f.last_checked, f.district, f.district_code, f.in_scope
+                f.fca_url, f.source, f.last_checked, f.district, f.district_code
          FROM firm f WHERE f.frn = ?1",
         status = status_label_sql()
     );
@@ -429,7 +434,6 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     let is_network: bool = r.get(7)?;
     let is_active: Option<bool> = r.get(9)?;
     let network_name: Option<String> = r.get(5)?;
-    let in_scope: bool = r.get(23)?;
     let mut firm = json!({
         "frn": r.get::<_, String>(0)?,
         "name": r.get::<_, Option<String>>(1)?,
@@ -451,9 +455,6 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         "region": r.get::<_, Option<String>>(15)?,
         "district": r.get::<_, Option<String>>(21)?,
         "district_code": r.get::<_, Option<String>>(22)?,
-        // False: hidden by default (see build::SCOPE_SERVICES); the page
-        // still opens when asked for directly.
-        "in_scope": in_scope,
         "has_location": r.get::<_, bool>(16)?,
         "location_source": r.get::<_, Option<String>>(17)?,
         "fca_url": r.get::<_, Option<String>>(18)?,
@@ -484,8 +485,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     let links: Vec<Value> = conn
         .prepare(&format!(
             "SELECT m.network_frn, n.name, m.link_source,
-                    (SELECT COUNT(*) FROM network_member x JOIN firm xf ON xf.frn = x.member_frn
-                     WHERE x.network_frn = m.network_frn AND xf.in_scope = 1)
+                    (SELECT COUNT(*) FROM network_member x WHERE x.network_frn = m.network_frn)
              FROM network_member m
              LEFT JOIN firm n ON n.frn = m.network_frn
              WHERE m.member_frn = ?1
@@ -499,7 +499,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 "link_source": source,
                 "confirmed": source == LINK_SEED_FRN,
                 "label": link_label(&source),
-                // Same count as the network's own members list (in scope).
+                // Same count as the network's own members list.
                 "member_count": r.get::<_, i64>(3)?,
             }))
         })?
@@ -521,7 +521,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
             .prepare(&format!(
                 "SELECT f.frn, f.name, f.type, {status}, f.is_active, m.link_source
                  FROM network_member m JOIN firm f ON f.frn = m.member_frn
-                 WHERE m.network_frn = ?1 AND f.in_scope = 1 ORDER BY f.name, f.frn",
+                 WHERE m.network_frn = ?1 ORDER BY f.name, f.frn",
                 status = status_label_sql()
             ))?
             .query_map([frn], |r| {
@@ -538,15 +538,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 }))
             })?
             .collect::<rusqlite::Result<_>>()?;
-        // Out-of-scope members are left out of the list and the count, as
-        // everywhere by default; say how many.
-        let out_of_scope: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM network_member m JOIN firm f ON f.frn = m.member_frn
-             WHERE m.network_frn = ?1 AND f.in_scope = 0",
-            [frn],
-            |r| r.get(0),
-        )?;
-        json!({ "count": list.len(), "list": list, "out_of_scope": out_of_scope })
+        json!({ "count": list.len(), "list": list })
     } else {
         Value::Null
     };
@@ -568,21 +560,14 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
 
     let obj = firm.as_object_mut().expect("object");
     obj.insert("contacts".into(), contacts.into());
-    // Scope services this firm doesn't list (empty when in scope).
-    let missing: Vec<&str> = if in_scope {
-        Vec::new()
-    } else {
-        crate::build::SCOPE_SERVICES
-            .into_iter()
-            .filter(|s| !services.iter().any(|x| x == s))
-            .collect()
-    };
-    obj.insert("scope_missing".into(), missing.into());
     obj.insert("services".into(), services.into());
     obj.insert("network".into(), network);
     obj.insert("members".into(), members);
     obj.insert("data_issues".into(), issues.into());
     obj.insert("seed_estimates".into(), seed);
+    for (k, v) in people::firm_people(conn, frn)? {
+        obj.insert(k.into(), v);
+    }
     Ok(firm)
 }
 
@@ -703,11 +688,28 @@ pub async fn overview(
     State(st): State<AppState>,
     Query(pairs): Pairs,
 ) -> Result<Json<Value>, ApiError> {
-    let ApiQuery { filters, .. } = parse(&pairs)?;
-    with_db(&st, move |conn| overview_json(conn, &filters).map(Json)).await
+    // `measure` picks the size measure for `firm_size`; the rest are filters.
+    let mut measure = Measure::Headcount;
+    let mut rest = Vec::new();
+    for (key, value) in pairs {
+        if key == "measure" {
+            measure = Measure::parse(&value).map_err(ApiError::BadRequest)?;
+        } else {
+            rest.push((key, value));
+        }
+    }
+    let ApiQuery { filters, .. } = parse(&rest)?;
+    with_db(&st, move |conn| {
+        overview_json(conn, &filters, measure).map(Json)
+    })
+    .await
 }
 
-fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError> {
+fn overview_json(
+    conn: &Connection,
+    filters: &Filters,
+    measure: Measure,
+) -> Result<Value, ApiError> {
     let (cond, params) = filters.sql();
     // The selection, with the seed's headcount estimate and year founded
     // (numbers only: a text estimate such as "11-50" counts as unknown).
@@ -848,7 +850,10 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
     let client_facing_known = int(&rows("SELECT COUNT(client_facing_count) FROM sel")?[0][0]);
 
     Ok(json!({
+        "is_demo": people::is_demo(conn)?,
         "total": total,
+        "firm_size": people::firm_size(&rows, measure)?,
+        "advisers_vs_staff": people::advisers_vs_staff(&rows)?,
         "by_type": labelled("type", by_type),
         "network_concentration": { "linked_ars": linked_ars, "top": concentration },
         "region_by_type": region_by_type,
@@ -1011,16 +1016,12 @@ pub async fn filter_options(
 ) -> Result<Json<Value>, ApiError> {
     let ApiQuery { q, filters } = parse(&pairs)?;
     with_db(&st, move |conn| {
-        // Member counts: in-scope members only, unless out-of-scope firms
-        // are included.
-        let scope = if filters.include_out_of_scope { "1 = 1" } else { "x.in_scope = 1" };
         let networks: Vec<Value> = conn
-            .prepare(&format!(
+            .prepare(
                 "SELECT f.frn, f.name,
-                        (SELECT COUNT(*) FROM network_member m JOIN firm x ON x.frn = m.member_frn
-                         WHERE m.network_frn = f.frn AND {scope})
-                 FROM firm f WHERE f.is_network = 1 ORDER BY f.name, f.frn"
-            ))?
+                        (SELECT COUNT(*) FROM network_member m WHERE m.network_frn = f.frn)
+                 FROM firm f WHERE f.is_network = 1 ORDER BY f.name, f.frn",
+            )?
             .query_map([], |r| {
                 Ok(json!({
                     "frn": r.get::<_, String>(0)?,
