@@ -85,9 +85,10 @@ describe('results table: default columns', () => {
     expect(within(typeCell()).getByRole('link')).toHaveAttribute('title', expect.stringContaining('unconfirmed'))
   })
 
-  it('an appointed rep. with no linked network says "network unknown"', () => {
+  it('an appointed rep. with no linked network is just "Appointed rep."', () => {
     draw([result({ network_name: null, network_frn: null, network_link_source: null })])
-    expect(typeCell()).toHaveTextContent(/^Appointed rep\. · network unknown$/)
+    expect(typeCell()).toHaveTextContent(/^Appointed rep\.$/)
+    expect(within(typeCell()).queryByRole('link')).toBeNull()
   })
 
   it.each(['Directly authorised', 'Network'])('Type: %s', (type) => {
@@ -154,7 +155,7 @@ describe('optional columns', () => {
 
   it('appear between Type and Status in menu order', () => {
     draw([result()], { columns: ALL })
-    expect(headers()).toEqual(['Name', 'Town', 'Type', 'FRN', 'Network', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
+    expect(headers()).toEqual(['Name', 'Town', 'Type', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
   })
 
   it('919991 (11.2 Financial Planning Ltd): every optional column has a value', () => {
@@ -177,7 +178,10 @@ describe('optional columns', () => {
       { columns: ALL },
     )
     const tds = [...rows()[0].querySelectorAll('td')].map((td) => td.textContent)
-    expect(tds.slice(3, 9)).toEqual(['919991', 'Sense Network', 'BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
+    expect(tds.slice(3, 7)).toEqual(['BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
+    // The FRN sits under the name and the network in the Type column.
+    expect(tds[0]).toBe('11.2 Financial Planning Ltd919991')
+    expect(tds[2]).toBe('Appointed rep. · Sense Network')
     expect(tds).not.toContain('—')
   })
 
@@ -189,8 +193,7 @@ describe('optional columns', () => {
       const { unmount } = draw([r], { columns: [id] })
       expect(rows()[0].querySelectorAll('td')[3].textContent).toBe(String(r[field]))
       unmount()
-      if (field === 'frn') return // every firm has one
-      draw([result({ [field]: null, ...(field === 'network_name' ? { network_frn: null } : {}) })], { columns: [id] })
+      draw([result({ [field]: null })], { columns: [id] })
       expect(rows()[0].querySelectorAll('td')[3]).toHaveTextContent(/^—$/)
     },
   )
@@ -210,7 +213,7 @@ describe('density', () => {
   })
 })
 
-describe('sorting by name, town and network', () => {
+describe('sorting by name and town', () => {
   it('cycles ascending → descending → default, with aria-sort', () => {
     const onSort = vi.fn()
     const { rerender } = draw([result()], { onSort, sort: null })
@@ -230,10 +233,10 @@ describe('sorting by name, town and network', () => {
     expect(onSort).toHaveBeenLastCalledWith(null)
   })
 
-  it('only name, town and the optional Network column sort', () => {
-    draw([result()], { onSort: () => {}, columns: ['network', 'region'] })
+  it('only name and town sort', () => {
+    draw([result()], { onSort: () => {}, columns: ['region', 'phone'] })
     const sortable = within(screen.getByRole('grid')).getAllByRole('columnheader').filter((h) => h.querySelector('button'))
-    expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Town', 'Network'])
+    expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Town'])
   })
 })
 
@@ -245,7 +248,7 @@ describe('Columns menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
     const dialog = screen.getByRole('dialog', { name: 'Table columns and density' })
     expect(within(dialog).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
-      'FRN (own column)', 'Network', 'Postcode', 'Region', 'District', 'Phone',
+      'Postcode', 'Region', 'District', 'Phone',
     ])
     expect(within(dialog).getByRole('button', { name: 'Reset to default' })).toBeDisabled()
 
@@ -254,9 +257,9 @@ describe('Columns menu', () => {
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Compact' }))
     expect(onDensity).toHaveBeenLastCalledWith('compact')
 
-    rerender(<ColumnsMenu columns={['region', 'frn']} density="compact" onColumns={onColumns} onDensity={onDensity} />)
+    rerender(<ColumnsMenu columns={['region', 'phone']} density="compact" onColumns={onColumns} onDensity={onDensity} />)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Postcode' }))
-    expect(onColumns).toHaveBeenLastCalledWith(['frn', 'postcode', 'region'])
+    expect(onColumns).toHaveBeenLastCalledWith(['postcode', 'region', 'phone'])
     fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
     expect(onColumns).toHaveBeenLastCalledWith([])
     expect(onDensity).toHaveBeenLastCalledWith('comfortable')
@@ -274,9 +277,9 @@ describe('Columns menu', () => {
 
 describe('remembering columns and density', () => {
   it('saves and reads back the choice', () => {
-    saveColumns(['region', 'frn'])
-    expect(localStorage.getItem(COLUMNS_KEY)).toBe('region,frn')
-    expect(effectiveColumns(null)).toEqual(['frn', 'region'])
+    saveColumns(['phone', 'region'])
+    expect(localStorage.getItem(COLUMNS_KEY)).toBe('phone,region')
+    expect(effectiveColumns(null)).toEqual(['region', 'phone'])
     saveDensity('compact')
     expect(storedDensity()).toBe('compact')
     saveColumns([])
@@ -293,13 +296,15 @@ describe('remembering columns and density', () => {
 
   it('ignores unknown ids and broken storage', () => {
     expect(parseColumns('bogus,region,region')).toEqual(['region'])
+    // Options since removed from the menu are dropped from old links.
+    expect(parseColumns('frn,network,website,district')).toEqual(['district'])
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked')
     })
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('blocked')
     })
-    expect(() => saveColumns(['frn'])).not.toThrow()
+    expect(() => saveColumns(['phone'])).not.toThrow()
     expect(effectiveColumns(null)).toEqual([])
     expect(storedDensity()).toBe('comfortable')
   })
@@ -307,9 +312,9 @@ describe('remembering columns and density', () => {
 
 describe('view in the URL', () => {
   it('sort and columns round-trip through the list URL; filters unaffected', () => {
-    const view = { sort: '-town', cols: columnsParam(['frn', 'region']) }
+    const view = { sort: '-town', cols: columnsParam(['postcode', 'region']) }
     const url = listSearch('', fromSearch('?region=London').filters, 2, view)
-    expect(url).toBe('?region=London&page=2&sort=-town&cols=frn%2Cregion')
+    expect(url).toBe('?region=London&page=2&sort=-town&cols=postcode%2Cregion')
     const back = fromSearch(url)
     expect(back.view).toEqual(view)
     expect(back.filters.region).toEqual(['London'])

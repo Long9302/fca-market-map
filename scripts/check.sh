@@ -355,7 +355,7 @@ else
     # the search hit must carry every one, with a value for 919991.
     fields="$(sed -n "s/.*field: '\([a-z_]*\)'.*/\1/p" web/src/components/columns.ts | paste -sd, -)"
     check "Columns menu fields all in the search hit for 919991 (${fields})" "ok" \
-        "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 6 and all(r.get(f) not in (None, '') for f in fs) else 'missing: ' + ','.join(f for f in fs if r.get(f) in (None, '')))(d['results'][0], '${fields}'.split(','))")"
+        "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 4 and all(r.get(f) not in (None, '') for f in fs) else 'missing: ' + ','.join(f for f in fs if r.get(f) in (None, '')))(d['results'][0], '${fields}'.split(','))")"
     # A 50-row page stays small and fast, with and without a query or sort.
     for u in "/api/search?active_only=false" "/api/search?q=financial" \
         "/api/search?q=financial&sort=network" "/api/search?active_only=false&sort=-town" \

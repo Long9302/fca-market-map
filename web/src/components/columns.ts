@@ -5,14 +5,12 @@
 
 import type { SearchResult } from '../api/types'
 
-export type ColumnId = 'frn' | 'network' | 'postcode' | 'region' | 'district' | 'phone'
+export type ColumnId = 'postcode' | 'region' | 'district' | 'phone'
 
 /** `field` is the /api/search field the column shows. Every option needs one
  *  the API sends: `search_hits_carry_every_column_field` (Rust) and
  *  scripts/check.sh check that against this list. */
 export const OPTIONAL_COLUMNS: { id: ColumnId; label: string; header: string; field: keyof SearchResult }[] = [
-  { id: 'frn', label: 'FRN (own column)', header: 'FRN', field: 'frn' },
-  { id: 'network', label: 'Network', header: 'Network', field: 'network_name' },
   { id: 'postcode', label: 'Postcode', header: 'Postcode', field: 'postcode' },
   { id: 'region', label: 'Region', header: 'Region', field: 'region' },
   { id: 'district', label: 'District', header: 'District', field: 'district' },
@@ -77,7 +75,7 @@ export function effectiveColumns(urlCols: string | null): ColumnId[] {
 const FIXED_REM = 10 + 17 + 9.5
 const NAME_MIN_REM = 12
 const OPTIONAL_REM: Record<ColumnId, number> = {
-  frn: 6.5, network: 13, postcode: 6.5, region: 9, district: 9, phone: 8.5,
+  postcode: 6.5, region: 9, district: 9, phone: 8.5,
 }
 export const tableMinWidth = (cols: ColumnId[]) =>
   `${NAME_MIN_REM + FIXED_REM + cols.reduce((sum, c) => sum + OPTIONAL_REM[c], 0)}rem`

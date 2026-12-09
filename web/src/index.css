@@ -349,9 +349,7 @@ h1, h2 { margin: 0; font-weight: 500; }
 .col-name { width: auto; }
 .col-town { width: 10rem; }
 .col-type { width: 17rem; }
-.col-network { width: 13rem; }
 .col-status { width: 9.5rem; }
-.col-frn { width: 6.5rem; }
 .col-postcode { width: 6.5rem; }
 .col-region { width: 9rem; }
 .col-district { width: 9rem; }

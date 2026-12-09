@@ -92,14 +92,18 @@ function NetworkLink({ r }: { r: SearchResult }) {
 }
 
 /** Type column: "Directly authorised", "Network", or "Appointed rep. ·
- *  <network>" ("network unknown" when none is linked). */
+ *  <network>" (just "Appointed rep." when no network is linked). */
 function TypeCell({ r }: { r: SearchResult }) {
   if (r.type === 'Appointed Representative') {
     return (
       <span className="type-cell">
         <span className="type-kind" title="Appointed Representative">Appointed rep.</span>
-        <span className="muted" aria-hidden="true"> · </span>
-        {hasNetwork(r) ? <NetworkLink r={r} /> : <span className="muted">network unknown</span>}
+        {hasNetwork(r) && (
+          <>
+            <span className="muted" aria-hidden="true"> · </span>
+            <NetworkLink r={r} />
+          </>
+        )}
       </span>
     )
   }
@@ -108,16 +112,6 @@ function TypeCell({ r }: { r: SearchResult }) {
 
 function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
   switch (id) {
-    case 'frn':
-      return <span className="mono muted">{r.frn}</span>
-    case 'network':
-      return hasNetwork(r) ? (
-        <span className="type-cell">
-          <NetworkLink r={r} />
-        </span>
-      ) : (
-        <span className="muted">—</span>
-      )
     case 'postcode':
       return <Clip text={r.postcode} />
     case 'region':
@@ -182,15 +176,11 @@ export function ResultsList({ data, nav, search, onPageStep, columns = [], densi
             <SortHeader label="Name" k="name" sort={sort} onSort={onSort} className="col-name" />
             <SortHeader label="Town" k="town" sort={sort} onSort={onSort} className="col-town" />
             <th scope="col" className="col-type">Type</th>
-            {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) =>
-              c.id === 'network' ? (
-                <SortHeader key={c.id} label="Network" k="network" sort={sort} onSort={onSort} className="col-network" />
-              ) : (
-                <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
-                  {c.header}
-                </th>
-              ),
-            )}
+            {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
+              <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
+                {c.header}
+              </th>
+            ))}
             <th scope="col" className="col-status">Status</th>
           </tr>
         </thead>
