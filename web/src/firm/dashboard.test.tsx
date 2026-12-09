@@ -135,11 +135,18 @@ describe('firm page as a single list', () => {
     render(<FirmDetails firm={firm()} />)
     const labels = screen.getAllByRole('term').map((t) => t.textContent)
     expect(labels).toEqual([
-      'Phone', 'Website', 'Email', 'Address',
+      'Phone', 'Website', 'Address',
       'Region', 'District', 'On map',
       'Type', 'Network', 'Services', 'Client-facing count', 'People and roles', 'Permissions',
       'Headcount', 'Year founded', 'LinkedIn',
     ])
+  })
+
+  it('has no Email row, even when the seed has an email', () => {
+    render(<FirmDetails firm={firm({ contacts: [contact({ email: 'hello@example.com' })] })} />)
+    expect(screen.queryByText('Email')).toBeNull()
+    expect(screen.queryByText('hello@example.com')).toBeNull()
+    expect(document.querySelector('a[href^="mailto:"]')).toBeNull()
   })
 
   it('location shows region, district and map coordinates', () => {
@@ -171,7 +178,7 @@ describe('firm page as a single list', () => {
 
   it('unknown seed values say "Not known"', () => {
     render(<FirmDetails firm={firm({ seed_estimates: null, services: [] })} />)
-    for (const label of ['Phone', 'Website', 'Email', 'Address', 'Services', 'Headcount', 'Year founded', 'LinkedIn']) {
+    for (const label of ['Phone', 'Website', 'Address', 'Services', 'Headcount', 'Year founded', 'LinkedIn']) {
       expect(value(label)).toHaveTextContent(/^Not known$/)
     }
   })

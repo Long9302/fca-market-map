@@ -22,7 +22,6 @@ function ContactRows({ c, firmName }: { c: Contact; firmName: string | null }) {
           <NotKnown />
         )}
       </Row>
-      <Row label="Email">{c.email?.trim() ? <a href={`mailto:${c.email}`}>{c.email}</a> : <NotKnown />}</Row>
       <Row label="Address"><Known>{address(c)}</Known></Row>
       {c.contact_name && <Row label="Contact">{c.contact_name}</Row>}
     </Rows>
