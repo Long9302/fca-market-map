@@ -124,7 +124,7 @@ function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omi
       </div>
       {!q && total > 0 && (
         <p className="muted small hint">
-          Type a firm name, FRN, postcode or town to search. ↑/↓ to move, Enter to open, PageUp/PageDown to change page.
+          Type a firm name, FRN, postcode or location to search. ↑/↓ to move, Enter to open, PageUp/PageDown to change page.
         </p>
       )}
       {total === 0 ? (

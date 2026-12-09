@@ -71,7 +71,7 @@ export function SearchBox({ value, onSearch, nav }: Props) {
       <input
         ref={input}
         type="search"
-        placeholder="Search firm name, FRN, postcode or town  ( / )"
+        placeholder="Search firm name, FRN, postcode or location  ( / )"
         aria-label="Search firms"
         value={text}
         onChange={(e) => setText(e.target.value)}

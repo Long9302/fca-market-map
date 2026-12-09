@@ -17,6 +17,7 @@ import {
   storedDensity,
 } from './columns'
 import { ResultsList } from './ResultsList'
+import { SearchBox } from './SearchBox'
 import type { ListNav } from './SearchBox'
 import { liveStatus } from './statusShort'
 
@@ -61,9 +62,9 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.restoreAllMocks())
 
 describe('results table: default columns', () => {
-  it('Name (FRN underneath), Town, Type, Status', () => {
+  it('Name (FRN underneath), Location, Type, Status', () => {
     draw([result()])
-    expect(headers()).toEqual(['Name', 'Town', 'Type', 'Status'])
+    expect(headers()).toEqual(['Name', 'Location', 'Type', 'Status'])
     const [row] = rows()
     const name = row.querySelector('td')!
     expect(within(name).getByRole('link', { name: '1 FS Limited' })).toHaveAttribute('href', '/firm/467720')
@@ -172,7 +173,7 @@ describe('optional columns', () => {
 
   it('appear between Type and Status in menu order', () => {
     draw([result()], { columns: ALL })
-    expect(headers()).toEqual(['Name', 'Town', 'Type', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
+    expect(headers()).toEqual(['Name', 'Location', 'Type', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
   })
 
   it('919991 (11.2 Financial Planning Ltd): every optional column has a value', () => {
@@ -253,7 +254,7 @@ describe('sorting by name and town', () => {
   it('only name and town sort', () => {
     draw([result()], { onSort: () => {}, columns: ['region', 'phone'] })
     const sortable = within(screen.getByRole('grid')).getAllByRole('columnheader').filter((h) => h.querySelector('button'))
-    expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Town'])
+    expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Location'])
   })
 })
 
@@ -342,5 +343,21 @@ describe('view in the URL', () => {
     expect(listSearch('', fromSearch('').filters, 1, NO_VIEW)).toBe('')
     expect(fromSearch('?sort=postcode').view.sort).toBeNull()
     expect(columnsParam([])).toBeNull()
+  })
+})
+
+describe('"location" wording', () => {
+  it('search box placeholder says location', () => {
+    render(<SearchBox value="" onSearch={() => {}} nav={createRef<ListNav>()} />)
+    expect(screen.getByRole('searchbox', { name: /search/i }).getAttribute('placeholder')).toMatch(
+      /^Search firm name, FRN, postcode or location\b/,
+    )
+  })
+
+  it('the Location column still sorts by town (sort=town in the URL)', () => {
+    const onSort = vi.fn()
+    draw([result()], { onSort })
+    fireEvent.click(within(screen.getByRole('columnheader', { name: /Location/ })).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('town')
   })
 })

@@ -1,5 +1,5 @@
 // The results table's columns: four fixed ones (Name with the FRN under it,
-// Town, Type with the network, Status) and optional ones picked in the Columns menu.
+// Location (the town), Type with the network, Status) and optional ones picked in the Columns menu.
 // The choice and the row density are remembered in localStorage; the
 // columns also go in the list URL (`cols`) so a shared link shows them.
 

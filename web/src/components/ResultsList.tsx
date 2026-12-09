@@ -193,7 +193,7 @@ export function ResultsList({ data, nav, search, onPageStep, columns = [], densi
           <thead>
             <tr aria-rowindex={1}>
               <SortHeader label="Name" k="name" sort={sort} onSort={onSort} className="col-name" />
-              <SortHeader label="Town" k="town" sort={sort} onSort={onSort} className="col-town" />
+              <SortHeader label="Location" k="town" sort={sort} onSort={onSort} className="col-town" />
               <th scope="col" className="col-type">Type</th>
               {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
                 <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
