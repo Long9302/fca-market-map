@@ -72,9 +72,12 @@ describe('results table: default columns', () => {
 
   const typeCell = (i = 0) => rows()[i].querySelectorAll('td')[2]
 
-  it('Type: "Appointed rep. · <network>" with the network as a link', () => {
+  it('Type: "AR · <network>" with the network as a link', () => {
     draw([result()])
-    expect(typeCell()).toHaveTextContent(/^Appointed rep\. · Example Network Ltd$/)
+    expect(typeCell()).toHaveTextContent(/^AR · Example Network Ltd$/)
+    const abbr = typeCell().querySelector('abbr')!
+    expect(abbr).toHaveTextContent(/^AR$/)
+    expect(abbr).toHaveAttribute('title', 'Appointed representative')
     expect(within(typeCell()).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
     expect(within(typeCell()).queryByText('inferred')).toBeNull()
   })
@@ -85,15 +88,29 @@ describe('results table: default columns', () => {
     expect(within(typeCell()).getByRole('link')).toHaveAttribute('title', expect.stringContaining('unconfirmed'))
   })
 
-  it('an appointed rep. with no linked network is just "Appointed rep."', () => {
+  it('an AR with no linked network is just "AR"', () => {
     draw([result({ network_name: null, network_frn: null, network_link_source: null })])
-    expect(typeCell()).toHaveTextContent(/^Appointed rep\.$/)
+    expect(typeCell()).toHaveTextContent(/^AR$/)
+    expect(typeCell().querySelector('abbr')).toHaveAttribute('title', 'Appointed representative')
     expect(within(typeCell()).queryByRole('link')).toBeNull()
   })
 
-  it.each(['Directly authorised', 'Network'])('Type: %s', (type) => {
-    draw([result({ type, network_name: null, network_frn: null, network_link_source: null })])
-    expect(typeCell()).toHaveTextContent(new RegExp(`^${type}$`))
+  it('Type: "DA" for directly authorised, with the full term on hover', () => {
+    draw([result({ type: 'Directly authorised', network_name: null, network_frn: null, network_link_source: null })])
+    expect(typeCell()).toHaveTextContent(/^DA$/)
+    expect(typeCell().querySelector('abbr')).toHaveAttribute('title', 'Directly authorised')
+  })
+
+  it('Type: "Network" stays in full', () => {
+    draw([result({ type: 'Network', network_name: null, network_frn: null, network_link_source: null })])
+    expect(typeCell()).toHaveTextContent(/^Network$/)
+    expect(typeCell().querySelector('abbr')).toBeNull()
+  })
+
+  it('a muted key under the header explains AR and DA', () => {
+    draw([result()])
+    const key = screen.getByText('AR = appointed representative · DA = directly authorised')
+    expect(key).toHaveClass('muted', 'small')
   })
 
   it('towns show in title case (display only)', () => {
@@ -181,7 +198,7 @@ describe('optional columns', () => {
     expect(tds.slice(3, 7)).toEqual(['BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
     // The FRN sits under the name and the network in the Type column.
     expect(tds[0]).toBe('11.2 Financial Planning Ltd919991')
-    expect(tds[2]).toBe('Appointed rep. · Sense Network')
+    expect(tds[2]).toBe('AR · Sense Network')
     expect(tds).not.toContain('—')
   })
 

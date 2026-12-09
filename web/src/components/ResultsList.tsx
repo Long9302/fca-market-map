@@ -91,13 +91,30 @@ function NetworkLink({ r }: { r: SearchResult }) {
   )
 }
 
-/** Type column: "Directly authorised", "Network", or "Appointed rep. ·
- *  <network>" (just "Appointed rep." when no network is linked). */
+/** Short types for the Type column only; the full words are used
+ *  everywhere else (filters, firm page, map legend, CSV export). */
+const TYPE_ABBR: Record<string, { abbr: string; full: string }> = {
+  'Appointed Representative': { abbr: 'AR', full: 'Appointed representative' },
+  'Directly authorised': { abbr: 'DA', full: 'Directly authorised' },
+}
+
+/** The key under the header, for the abbreviations in the Type column. */
+export const TYPE_KEY = 'AR = appointed representative · DA = directly authorised'
+
+const TypeAbbr = ({ type }: { type: string }) => (
+  <abbr className="type-kind" title={TYPE_ABBR[type].full}>
+    {TYPE_ABBR[type].abbr}
+  </abbr>
+)
+
+/** Type column: "DA", "Network", or "AR · <network>" (just "AR" when no
+ *  network is linked). AR and DA are <abbr>s with the full term. */
 function TypeCell({ r }: { r: SearchResult }) {
+  if (r.type === 'Directly authorised') return <TypeAbbr type={r.type} />
   if (r.type === 'Appointed Representative') {
     return (
       <span className="type-cell">
-        <span className="type-kind" title="Appointed Representative">Appointed rep.</span>
+        <TypeAbbr type={r.type} />
         {hasNetwork(r) && (
           <>
             <span className="muted" aria-hidden="true"> · </span>
@@ -148,58 +165,61 @@ export function ResultsList({ data, nav, search, onPageStep, columns = [], densi
   }, [selected])
 
   return (
-    <div className="table-scroll">
-      <table
-        ref={listRef}
-        className={`results results-${density}`}
-        style={{ minWidth: tableMinWidth(columns) }}
-        role="grid"
-        tabIndex={0}
-        aria-label="Search results"
-        aria-rowcount={data.total + 1}
-        aria-activedescendant={selected >= 0 ? `result-${results[selected]?.frn}` : undefined}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault()
-            move(e.key === 'ArrowDown' ? 1 : -1)
-          } else if (e.key === 'Enter') {
-            e.preventDefault()
-            open()
-          } else if (e.key === 'PageDown' || e.key === 'PageUp') {
-            e.preventDefault()
-            onPageStep(e.key === 'PageDown' ? 1 : -1)
-          }
-        }}
-      >
-        <thead>
-          <tr aria-rowindex={1}>
-            <SortHeader label="Name" k="name" sort={sort} onSort={onSort} className="col-name" />
-            <SortHeader label="Town" k="town" sort={sort} onSort={onSort} className="col-town" />
-            <th scope="col" className="col-type">Type</th>
-            {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
-              <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
-                {c.header}
-              </th>
+    <>
+      <p className="muted small type-key">{TYPE_KEY}</p>
+      <div className="table-scroll">
+        <table
+          ref={listRef}
+          className={`results results-${density}`}
+          style={{ minWidth: tableMinWidth(columns) }}
+          role="grid"
+          tabIndex={0}
+          aria-label="Search results"
+          aria-rowcount={data.total + 1}
+          aria-activedescendant={selected >= 0 ? `result-${results[selected]?.frn}` : undefined}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              move(e.key === 'ArrowDown' ? 1 : -1)
+            } else if (e.key === 'Enter') {
+              e.preventDefault()
+              open()
+            } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+              e.preventDefault()
+              onPageStep(e.key === 'PageDown' ? 1 : -1)
+            }
+          }}
+        >
+          <thead>
+            <tr aria-rowindex={1}>
+              <SortHeader label="Name" k="name" sort={sort} onSort={onSort} className="col-name" />
+              <SortHeader label="Town" k="town" sort={sort} onSort={onSort} className="col-town" />
+              <th scope="col" className="col-type">Type</th>
+              {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
+                <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
+                  {c.header}
+                </th>
+              ))}
+              <th scope="col" className="col-status">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {results.map((r, i) => (
+              <ResultRow
+                key={r.frn}
+                r={r}
+                index={i}
+                rowIndex={offset + i + 2}
+                state={withResults(context(i))}
+                selected={i === selected}
+                onHover={() => setSelected(i)}
+                columns={columns}
+              />
             ))}
-            <th scope="col" className="col-status">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {results.map((r, i) => (
-            <ResultRow
-              key={r.frn}
-              r={r}
-              index={i}
-              rowIndex={offset + i + 2}
-              state={withResults(context(i))}
-              selected={i === selected}
-              onHover={() => setSelected(i)}
-              columns={columns}
-            />
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </tbody>
+        </table>
+      </div>
+    </>
   )
 }
 
