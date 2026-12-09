@@ -108,7 +108,26 @@ expression: "s.json(\"/api/overview\").await"
     ],
     "best_prospects": {
       "count": 1,
-      "rule": "Pure advice firms (no accountancy, legal, software or corporate advisory services) with 2–10 staff (seed estimate)"
+      "filter": {
+        "prospects": "headcount"
+      },
+      "listed": 1,
+      "rules": [
+        "Directly authorised: decides for itself, not through a network",
+        "Pure advice: no accountancy, legal or software services",
+        "2 or more staff (seed estimate; may include non-advisers)",
+        "Has a phone number"
+      ],
+      "top": [
+        {
+          "frn": "900001",
+          "name": "Acme Wealth Ltd",
+          "phone": "01234 567890",
+          "region": "London",
+          "town": "Testville",
+          "value": 25
+        }
+      ]
     },
     "by_network": [
       {

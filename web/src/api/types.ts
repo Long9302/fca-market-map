@@ -150,6 +150,33 @@ export interface Firm {
   members: { count: number; list: Member[] } | null
   data_issues: DataIssue[]
   seed_estimates: SeedEstimates | null
+  /** "pure" (advice only) or "mixed" (also accountancy, legal or software);
+   *  null for network stubs. Missing from older servers. */
+  advice_focus?: 'pure' | 'mixed' | null
+  /** Other lines of business, e.g. ["ACCOUNTANT", "CORPORATE_ADVISORY"]. */
+  other_services?: string[] | null
+  /** Current client-facing people (FCA Register); count null when the firm
+   *  has no role data (never the seed headcount). */
+  advisers?: { count: number | null; source: string; list: Adviser[] }
+  is_demo?: boolean
+}
+
+export interface Adviser {
+  irn: string
+  name: string | null
+  roles: string[]
+}
+
+// ---------- /api/meta ----------
+
+export interface Meta {
+  is_demo: boolean
+  movements_enabled: boolean
+  movements_reason: string | null
+  people: number
+  snapshots: number
+  /** Firms with an FCA adviser (client-facing) count: 0 until collected. */
+  firms_with_advisers_counted: number
 }
 
 // ---------- /api/map ----------
@@ -189,7 +216,49 @@ export interface Fill {
   share: number
 }
 
+export interface Prospect {
+  frn: string
+  name: string | null
+  town: string | null
+  region: string | null
+  /** Advisers or staff, by the measure. */
+  value: number
+  phone: string | null
+}
+
+/** Size by one measure (`measure`); advisers carry `available: false` and
+ *  nothing else until the FCA Register is collected. */
+export interface FirmSize {
+  measure: 'advisers' | 'headcount'
+  label: string
+  available: boolean
+  known: number
+  bands?: { band: string; count: number }[]
+  zero?: number
+  unknown?: number
+  by_region?: { region: string | null; firms: number; known: number; sum: number }[]
+  by_network?: { network_frn: string; name: string | null; firms: number; known: number; sum: number }[]
+  focus?: { focus: 'pure' | 'mixed' | null; firms: number; known: number; sum: number }[]
+  best_prospects?: {
+    count: number
+    rules: string[]
+    listed: number
+    top: Prospect[]
+    filter: { prospects: 'advisers' | 'headcount' }
+  }
+}
+
+export interface AdvisersVsStaff {
+  available: boolean
+  staff_heavy_share: number
+  staff_heavy: number
+  points: { frn: string; name: string | null; advice_focus: 'pure' | 'mixed' | null; advisers: number; staff: number }[]
+}
+
 export interface OverviewResponse {
+  is_demo?: boolean
+  firm_size?: FirmSize
+  advisers_vs_staff?: AdvisersVsStaff
   total: number
   by_type: { type: string | null; count: number }[]
   by_status: { status: string | null; count: number }[]

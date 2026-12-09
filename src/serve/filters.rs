@@ -4,11 +4,12 @@
 
 use rusqlite::types::Value;
 
+use super::people::{ADVISER_BANDS, Measure};
 use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 7] = [
+pub const FILTER_KEYS: [&str; 11] = [
     "network",
     "region",
     "type",
@@ -16,7 +17,51 @@ pub const FILTER_KEYS: [&str; 7] = [
     "service",
     "active_only",
     "has_location",
+    "advisers",
+    "headcount",
+    "focus",
+    "prospects",
 ];
+
+/// The seed's headcount estimate for `firm f`: a whole number, or NULL when
+/// missing or not a number (a band such as "11-50" counts as unknown). Never
+/// a client-facing count.
+pub const HEADCOUNT_SQL: &str =
+    "(SELECT CASE WHEN typeof(e.employee_count_estimate) IN ('integer', 'real')
+          AND e.employee_count_estimate >= 0
+     THEN CAST(e.employee_count_estimate AS INTEGER) END
+   FROM seed_extra e WHERE e.frn = f.frn)";
+
+/// Best prospects: at least this many advisers (or staff, by headcount).
+pub const PROSPECT_MIN: i64 = 2;
+
+/// Best prospects among `firm f` (or any row aliased `f` with `frn`, `type`
+/// and `advice_focus`), sized by `value`: directly authorised (decides for
+/// itself), pure advice, at least PROSPECT_MIN by the measure, and a phone
+/// number to call.
+pub fn prospect_sql(value: &str) -> String {
+    format!(
+        "f.type = 'Directly authorised' AND f.advice_focus = 'pure' AND {value} >= {PROSPECT_MIN}
+         AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')"
+    )
+}
+
+/// The value of `measure` for `firm f`.
+pub fn measure_sql(measure: Measure) -> &'static str {
+    match measure {
+        Measure::Advisers => "f.client_facing_count",
+        Measure::Headcount => HEADCOUNT_SQL,
+    }
+}
+
+/// A size band ("1", "2-5", "6-10", "11-50", "50+"; an en dash also works)
+/// as its inclusive range.
+fn band_range(value: &str) -> Option<(i64, i64)> {
+    ADVISER_BANDS
+        .iter()
+        .find(|b| b.0.replace('–', "-") == value.replace('–', "-"))
+        .map(|b| (b.1, b.2))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Filters {
@@ -33,6 +78,14 @@ pub struct Filters {
     /// Default true: drop closed firms; unknown (NULL) counts as active.
     pub active_only: bool,
     pub has_location: Option<bool>,
+    /// Adviser size bands (FCA client-facing count), e.g. "2-5".
+    pub advisers: Vec<String>,
+    /// Headcount size bands (seed estimate), e.g. "2-5".
+    pub headcount: Vec<String>,
+    /// Advice focus: "pure" or "mixed".
+    pub focus: Vec<String>,
+    /// Only best prospects, sized by this measure.
+    pub prospects: Option<Measure>,
 }
 
 impl Default for Filters {
@@ -45,6 +98,10 @@ impl Default for Filters {
             service: Vec::new(),
             active_only: true,
             has_location: None,
+            advisers: Vec::new(),
+            headcount: Vec::new(),
+            focus: Vec::new(),
+            prospects: None,
         }
     }
 }
@@ -94,6 +151,26 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "service" => f.service.push(value.to_string()),
             "active_only" => f.active_only = parse_bool(key, value)?,
             "has_location" => f.has_location = Some(parse_bool(key, value)?),
+            "advisers" | "headcount" => {
+                for band in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if band_range(band).is_none() {
+                        return Err(format!(
+                            "{key} must be a size band (1, 2-5, 6-10, 11-50, 50+), got {band:?}"
+                        ));
+                    }
+                    let list = if key == "advisers" {
+                        &mut f.advisers
+                    } else {
+                        &mut f.headcount
+                    };
+                    list.push(band.replace('–', "-"));
+                }
+            }
+            "focus" => match value {
+                "pure" | "mixed" => f.focus.push(value.to_string()),
+                _ => return Err(format!("focus must be pure or mixed, got {value:?}")),
+            },
+            "prospects" => f.prospects = Some(Measure::parse(value)?),
             other => {
                 return Err(format!(
                     "unknown parameter {other:?}; filters are {}",
@@ -193,6 +270,25 @@ impl Filters {
         }
         if let Some(placed) = self.has_location {
             conds.push(format!("f.has_location = {}", i64::from(placed)));
+        }
+        for (bands, measure) in [
+            (&self.advisers, Measure::Advisers),
+            (&self.headcount, Measure::Headcount),
+        ] {
+            if bands.is_empty() {
+                continue;
+            }
+            let value = measure_sql(measure);
+            let ranges: Vec<String> = bands
+                .iter()
+                .filter_map(|b| band_range(b))
+                .map(|(lo, hi)| format!("{value} BETWEEN {lo} AND {hi}"))
+                .collect();
+            conds.push(format!("({})", ranges.join(" OR ")));
+        }
+        list(&mut conds, "f.advice_focus IN ({})", &self.focus);
+        if let Some(measure) = self.prospects {
+            conds.push(format!("({})", prospect_sql(measure_sql(measure))));
         }
         (conds.join(" AND "), params)
     }

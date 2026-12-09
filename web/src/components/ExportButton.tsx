@@ -9,9 +9,24 @@ function today(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+interface Props {
+  filters: Filters
+  /** Button text before the count; default "Export CSV". */
+  label?: string
+  /** File name before the date; default "fca-market-map". */
+  fileName?: string
+  /** Tooltip. */
+  title?: string
+}
+
 /** "Export CSV (N firms)": downloads /api/export.csv for the current filters
  *  (search text is not applied), saved as fca-market-map-YYYY-MM-DD.csv. */
-export function ExportButton({ filters }: { filters: Filters }) {
+export function ExportButton({
+  filters,
+  label = 'Export CSV',
+  fileName = 'fca-market-map',
+  title = 'All firms matching the filters, as CSV. The search text is not applied.',
+}: Props) {
   const total = useFilteredTotal(filters)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +40,7 @@ export function ExportButton({ filters }: { filters: Filters }) {
       const url = URL.createObjectURL(await res.blob())
       const a = document.createElement('a')
       a.href = url
-      a.download = `fca-market-map-${today()}.csv`
+      a.download = `${fileName}-${today()}.csv`
       document.body.append(a)
       a.click()
       a.remove()
@@ -45,9 +60,9 @@ export function ExportButton({ filters }: { filters: Filters }) {
         className="btn"
         onClick={download}
         disabled={busy || total === 0}
-        title="All firms matching the filters, as CSV. The search text is not applied."
+        title={title}
       >
-        {busy ? 'Exporting…' : `Export CSV (${n} ${total === 1 ? 'firm' : 'firms'})`}
+        {busy ? 'Exporting…' : `${label} (${n} ${total === 1 ? 'firm' : 'firms'})`}
       </button>
       {error && (
         <span className="error small" role="alert">

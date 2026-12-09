@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ApiError, api } from './client'
-import { type Filters, toParams } from '../filters'
+import { type Filters, type Measure, toParams } from '../filters'
 
 /** Filter options with live counts for the current query and filters. */
 export function useFilterOptions(q: string, filters: Filters) {
@@ -55,10 +55,12 @@ export function useAreas(filters: Filters) {
   })
 }
 
-/** Totals for the overview (filters only). */
-export function useOverview(filters: Filters) {
+/** Totals for the overview (filters only), with firm size by `measure`. */
+export function useOverview(filters: Filters, measure: Measure = 'headcount', enabled = true) {
   const params = toParams('', filters)
+  params.set('measure', measure)
   return useQuery({
+    enabled,
     queryKey: ['overview', params.toString()],
     queryFn: ({ signal }) => api.overview(params, signal),
     placeholderData: keepPreviousData,
@@ -68,4 +70,9 @@ export function useOverview(filters: Filters) {
 /** Firms passing the filters (no search text): what export and the map use. */
 export function useFilteredTotal(filters: Filters): number | undefined {
   return useFilterOptions('', filters).data?.counts.total
+}
+
+/** What the database holds: is it the demo, are advisers counted. */
+export function useMeta() {
+  return useQuery({ queryKey: ['meta'], queryFn: ({ signal }) => api.meta(signal), staleTime: 60_000 })
 }

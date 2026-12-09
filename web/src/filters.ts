@@ -11,7 +11,26 @@ export interface Filters {
   active_only: boolean
   /** null = any. */
   has_location: boolean | null
+  /** Adviser size bands (FCA client-facing count), e.g. "2-5". */
+  advisers: string[]
+  /** Headcount size bands (seed estimate), e.g. "2-5". */
+  headcount: string[]
+  /** Advice focus: "pure" or "mixed". */
+  focus: string[]
+  /** Only best prospects, sized by this measure; null = all firms. */
+  prospects: Measure | null
 }
+
+/** The two size measures; never mixed in one chart or filter. */
+export type Measure = 'advisers' | 'headcount'
+
+/** Filters on size and advice focus (set from the overview's charts). */
+export type SizeKey = 'advisers' | 'headcount' | 'focus'
+export const SIZE_KEYS: SizeKey[] = ['advisers', 'headcount', 'focus']
+export const SIZE_BANDS = ['1', '2-5', '6-10', '11-50', '50+']
+
+/** A band label as the API gives it ("2–5") to its filter value ("2-5"). */
+export const bandValue = (band: string) => band.replace('–', '-')
 
 export type ListKey = 'network' | 'region' | 'type' | 'status' | 'service'
 export const LIST_KEYS: ListKey[] = ['network', 'region', 'type', 'status', 'service']
@@ -24,6 +43,14 @@ export const DEFAULT_FILTERS: Filters = {
   service: [],
   active_only: true,
   has_location: null,
+  advisers: [],
+  headcount: [],
+  focus: [],
+  prospects: null,
+}
+
+function measureOf(v: string | null): Measure | null {
+  return v === 'advisers' || v === 'headcount' ? v : null
 }
 
 function parseBool(v: string | null): boolean | null {
@@ -62,6 +89,12 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       .flatMap((v) => (key === 'network' ? v.split(',') : [v]))
       .map((v) => v.trim())
       .filter(Boolean)
+  const bands = (key: 'advisers' | 'headcount') =>
+    p
+      .getAll(key)
+      .flatMap((v) => v.split(','))
+      .map((v) => bandValue(v.trim()))
+      .filter((v) => SIZE_BANDS.includes(v))
   return {
     q: p.get('q')?.trim() ?? '',
     page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
@@ -75,6 +108,10 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       service: list('service'),
       active_only: parseBool(p.get('active_only')) ?? true,
       has_location: parseBool(p.get('has_location')),
+      advisers: bands('advisers'),
+      headcount: bands('headcount'),
+      focus: p.getAll('focus').filter((v) => v === 'pure' || v === 'mixed'),
+      prospects: measureOf(p.get('prospects')),
     },
   }
 }
@@ -87,6 +124,8 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   for (const key of LIST_KEYS) for (const v of f[key]) p.append(key, v)
   if (!f.active_only) p.set('active_only', 'false')
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
+  for (const key of SIZE_KEYS) for (const v of f[key]) p.append(key, v)
+  if (f.prospects) p.set('prospects', f.prospects)
   return p
 }
 
@@ -107,6 +146,8 @@ export function activeFilterCount(f: Filters): number {
   return (
     LIST_KEYS.reduce((n, k) => n + f[k].length, 0) +
     (f.active_only ? 0 : 1) +
-    (f.has_location === null ? 0 : 1)
+    (f.has_location === null ? 0 : 1) +
+    SIZE_KEYS.reduce((n, k) => n + f[k].length, 0) +
+    (f.prospects ? 1 : 0)
   )
 }

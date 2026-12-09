@@ -1,36 +1,60 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { OverviewResponse, SizeMeasure } from '../api/types'
+import type { AdvisersVsStaff, FirmSize, Meta, OverviewResponse } from '../api/types'
 import { DEFAULT_FILTERS, type Filters } from '../filters'
-import { approx, decades, niceMax } from './format'
+import { approx } from './format'
 import { OverviewTab } from './OverviewTab'
 
-const BANDS = ['0', '1', '2–5', '6–10', '11–50', '50+', 'Unknown']
-
-function measure(over: Partial<SizeMeasure> = {}): SizeMeasure {
+function firmSize(measure: 'advisers' | 'headcount', over: Partial<FirmSize> = {}): FirmSize {
+  const staff = measure === 'headcount'
   return {
+    measure,
+    label: staff ? 'Headcount (seed estimate, not client-facing)' : 'Advisers (client-facing, FCA Register)',
+    available: true,
     known: 90,
-    bands: BANDS.map((band, i) => ({ band, count: [0, 30, 40, 10, 8, 2, 10][i] })),
+    bands: ['1', '2–5', '6–10', '11–50', '50+'].map((band, i) => ({ band, count: [30, 40, 10, 8, 2][i] })),
+    zero: 0,
+    unknown: 10,
     by_region: [
-      { region: 'London', firms: 60, known: 55, sum: 1234 },
+      { region: 'London', firms: 60, known: 55, sum: staff ? 1234 : 140 },
       { region: null, firms: 40, known: 35, sum: 3 },
     ],
-    by_network: [{ network_frn: '465124', name: 'Sense Network', firms: 20, known: 20, sum: 86 }],
-    by_type: [
-      { type: 'Directly authorised', firms: 50, known: 48, sum: 240, average: 5 },
-      { type: 'Appointed Representative', firms: 45, known: 40, sum: 100, average: 2.5 },
-      { type: 'Network', firms: 5, known: 2, sum: 100, average: 50 },
+    by_network: [{ network_frn: '465124', name: 'Sense Network', firms: 20, known: 20, sum: staff ? 86 : 31 }],
+    focus: [
+      { focus: 'pure', firms: 80, known: 75, sum: staff ? 900 : 120 },
+      { focus: 'mixed', firms: 20, known: 15, sum: staff ? 400 : 23 },
     ],
-    bands_by_region: [
-      { region: 'London', counts: [0, 20, 20, 5, 5, 2, 8], total: 60 },
-      { region: null, counts: [0, 10, 20, 5, 3, 0, 2], total: 40 },
-    ],
+    best_prospects: {
+      count: 25,
+      rules: [
+        'Directly authorised: decides for itself, not through a network',
+        'Pure advice: no accountancy, legal or software services',
+        staff ? '2 or more staff (seed estimate; may include non-advisers)' : '2 or more advisers (FCA Register)',
+        'Has a phone number',
+      ],
+      listed: 2,
+      top: [
+        { frn: '111', name: 'Oak Wealth Ltd', town: 'LEEDS', region: 'Yorkshire and The Humber', value: staff ? 40 : 9, phone: '0113 496 0000' },
+        { frn: '222', name: 'Ash Planning', town: null, region: null, value: staff ? 12 : 2, phone: '020 7946 0000' },
+      ],
+      filter: { prospects: measure },
+    },
     ...over,
   }
 }
 
-function overview(over: Partial<OverviewResponse> = {}): OverviewResponse {
+const AVS: AdvisersVsStaff = {
+  available: true,
+  staff_heavy_share: 0.1,
+  staff_heavy: 1,
+  points: [
+    { frn: 'DEMO-F007', name: 'Demo Accountants & Wealth LLP', advice_focus: 'mixed', advisers: 1, staff: 90 },
+    { frn: '111', name: 'Oak Wealth Ltd', advice_focus: 'pure', advisers: 9, staff: 40 },
+  ],
+}
+
+function overview(measure: 'advisers' | 'headcount', over: Partial<OverviewResponse> = {}): OverviewResponse {
   return {
     total: 100,
     by_type: [
@@ -49,34 +73,38 @@ function overview(over: Partial<OverviewResponse> = {}): OverviewResponse {
       website: { filled: 0, share: 0 },
       postcode: { filled: 0, share: 0 },
     },
-    network_concentration: {
-      linked_ars: 40,
-      top: [
-        { network_frn: '465124', name: 'Sense Network', ars: 20, cumulative_share: 0.5 },
-        { network_frn: '195351', name: 'Other Network', ars: 10, cumulative_share: 0.75 },
-      ],
-    },
-    region_by_type: [
-      { region: 'London', da: 30, ar: 25, network: 5, total: 60 },
-      { region: 'Northern Ireland', da: 10, ar: 5, network: 0, total: 15 },
-      { region: null, da: 10, ar: 15, network: 0, total: 25 },
-    ],
-    founded: {
-      known: 70,
-      by_decade: [
-        { decade: 1890, count: 1 },
-        { decade: 1940, count: 2 },
-        { decade: 1990, count: 30 },
-        { decade: 2010, count: 37 },
-      ],
-    },
-    size: { bands: BANDS, client_facing_available: false, headcount: measure(), client_facing: measure({ known: 0 }) },
+    network_concentration: { linked_ars: 0, top: [] },
+    region_by_type: [],
+    founded: { known: 0, by_decade: [] },
+    size: undefined as unknown as OverviewResponse['size'],
+    firm_size: firmSize(measure),
+    advisers_vs_staff: measure === 'advisers' ? AVS : { ...AVS, available: false, points: [] },
     ...over,
   }
 }
 
-function draw(data: unknown, filters: Filters = DEFAULT_FILTERS) {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(data))))
+const meta = (advisers: number): Meta => ({
+  is_demo: false,
+  movements_enabled: false,
+  movements_reason: 'no people data yet',
+  people: 0,
+  snapshots: 0,
+  firms_with_advisers_counted: advisers,
+})
+
+/** Serve /api/meta, /api/overview (by measure), /api/filters and the export. */
+function draw({ advisers = 0, filters = DEFAULT_FILTERS, data = overview }: { advisers?: number; filters?: Filters; data?: (m: 'advisers' | 'headcount') => unknown } = {}) {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://x')
+    if (url.pathname === '/api/meta') return new Response(JSON.stringify(meta(advisers)))
+    if (url.pathname === '/api/overview') {
+      const m = url.searchParams.get('measure') === 'advisers' ? 'advisers' : 'headcount'
+      return new Response(JSON.stringify(data(m)))
+    }
+    if (url.pathname === '/api/filters') return new Response(JSON.stringify({ counts: { total: 25 } }))
+    return new Response('frn\n', { headers: { 'content-type': 'text/csv' } })
+  })
+  vi.stubGlobal('fetch', fetch)
   const onFilters = vi.fn()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -84,162 +112,150 @@ function draw(data: unknown, filters: Filters = DEFAULT_FILTERS) {
       <OverviewTab filters={filters} onFilters={onFilters} />
     </QueryClientProvider>,
   )
-  return onFilters
+  const requested = () => fetch.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/overview'))
+  return { onFilters, fetch, requested }
 }
 
 const chart = (title: string) => screen.getByText(title, { selector: '.panel-title' }).closest('figure')!
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('market structure', () => {
-  it('one stacked bar with each type labelled with its count and percentage', async () => {
-    draw(overview())
-    const fig = (await screen.findByText('Market structure')).closest('figure')!
-    const legend = within(fig).getByRole('list', { name: 'Key' })
-    expect([...legend.querySelectorAll('li')].map((l) => l.textContent)).toEqual([
-      'Directly authorised50 · 50%',
-      'Appointed representative45 · 45%',
-      'Network5 · 5%',
+describe('sections', () => {
+  it('headline tiles, then who to call, firm size, where and networks, in that order', async () => {
+    draw()
+    await screen.findByText('Best prospects')
+    expect(screen.getByLabelText('Headline figures')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Who to call',
+      'Firm size',
+      'Where',
+      'Networks',
     ])
-    expect(within(fig).getByRole('img').getAttribute('aria-label')).toBe(
-      'Directly authorised 50 (50%), Appointed representative 45 (45%), Network 5 (5%)',
-    )
+  })
+
+  it('asks for a restart when an older server sends no firm_size', async () => {
+    draw({ data: (m) => ({ ...overview(m), firm_size: undefined }) })
+    expect(await screen.findByText(/Restart the server \(make dev\)/)).toBeInTheDocument()
   })
 })
 
-describe('network concentration', () => {
-  it('bars with a cumulative share line; each network listed with count and running %', async () => {
-    draw(overview())
-    await screen.findByText('Network concentration')
-    const fig = chart('Network concentration')
-    expect(within(fig).getByText(/Cumulative share of linked ARs \(right, %\)/)).toBeInTheDocument()
-    expect(fig.querySelectorAll('.pareto-fill')).toHaveLength(2)
-    expect(fig.querySelector('.pareto-line')).not.toBeNull()
-    const rows = within(fig).getAllByRole('button')
-    expect(rows.map((r) => r.textContent)).toEqual(['1Sense Network20 · 50%', '2Other Network10 · 75%'])
+describe('measure switch', () => {
+  it('headcount until the FCA Register has advisers; every chart says seed estimate', async () => {
+    const { requested } = draw({ advisers: 0 })
+    await screen.findByText('Best prospects')
+    expect(requested().every((u) => u.includes('measure=headcount'))).toBe(true)
+    // A switch in every section header, advisers disabled with the reason.
+    const switches = screen.getAllByRole('radiogroup', { name: 'Measure' })
+    expect(switches).toHaveLength(4)
+    for (const s of switches) {
+      const [advisers, headcount] = within(s).getAllByRole('radio')
+      expect(advisers).toBeDisabled()
+      expect(headcount).toBeChecked()
+      expect(s).toHaveTextContent('Advisers: awaiting FCA Register')
+    }
+    for (const title of [
+      'Size bands (headcount, seed estimate)',
+      'Pure vs mixed advice firms',
+      'Headcount by region (seed estimate)',
+      'Headcount by network (top 10, seed estimate)',
+    ]) {
+      const head = chart(title).querySelector('figcaption')!
+      expect(head).toHaveTextContent('seed estimate')
+      expect(head).not.toHaveTextContent('FCA Register')
+    }
+    expect(chart('Advisers vs staff')).toHaveTextContent('Advisers: awaiting FCA Register.')
   })
 
-  it('clicking a bar (or its row) applies that network filter', async () => {
-    const onFilters = draw(overview())
-    await screen.findByText('Network concentration')
-    const fig = chart('Network concentration')
-    fireEvent.click(fig.querySelectorAll('.pareto-bar')[1])
-    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, network: ['195351'] })
-    fireEvent.click(within(fig).getByRole('button', { name: /^Sense Network: 20 ARs, cumulative 50%/ }))
-    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, network: ['465124'] })
+  it('defaults to advisers when available; switching re-asks for headcount, never both', async () => {
+    const { requested } = draw({ advisers: 12 })
+    await screen.findByText('Advisers by region')
+    expect(requested().every((u) => u.includes('measure=advisers'))).toBe(true)
+    for (const title of ['Adviser size bands', 'Advisers by region', 'Advisers by network (top 10)']) {
+      expect(chart(title).querySelector('figcaption')).not.toHaveTextContent(/seed estimate|Headcount/)
+    }
+    expect(screen.getByRole('columnheader', { name: 'Advisers' })).toBeInTheDocument()
+    // Switch in the "Where" header: every section follows.
+    const where = screen.getAllByRole('radiogroup', { name: 'Measure' })[2]
+    fireEvent.click(within(where).getByRole('radio', { name: 'Headcount (seed estimate)' }))
+    await screen.findByText('Headcount by region (seed estimate)')
+    expect(requested().at(-1)).toContain('measure=headcount')
+    expect(screen.getByRole('columnheader', { name: 'Staff (seed estimate)' })).toBeInTheDocument()
+    expect(screen.queryByText('Advisers by region')).toBeNull()
   })
 })
 
-describe('region by type', () => {
-  it('DA and AR per region, in the order given (largest first), with a legend', async () => {
-    const onFilters = draw(overview())
-    await screen.findByText('Region by type')
-    const fig = chart('Region by type')
-    expect(within(fig).getByRole('list', { name: 'Key' })).toHaveTextContent('Directly authorisedAppointed representative')
-    const london = within(fig).getByRole('button', { name: /^London: Directly authorised 30, Appointed representative 25/ })
-    expect(london).toHaveTextContent('55')
-    fireEvent.click(london)
+describe('who to call', () => {
+  it('count, plain-word rules, top firms with location, size and phone', async () => {
+    draw({ advisers: 12 })
+    const panel = (await screen.findByText('Best prospects')).closest('section')!
+    expect(panel).toHaveTextContent('25 firms to call')
+    expect(within(panel).getByRole('list', { name: 'Rules' }).textContent).toContain('Directly authorised: decides for itself')
+    expect(within(panel).getByRole('list', { name: 'Rules' }).textContent).toContain('2 or more advisers (FCA Register)')
+    const rows = within(panel).getAllByRole('row').slice(1)
+    expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+      ['Oak Wealth Ltd', 'Leeds, Yorkshire and The Humber', '9', '0113 496 0000'],
+      ['Ash Planning', 'Not known', '2', '020 7946 0000'],
+    ])
+    expect(within(rows[0]).getByRole('link', { name: 'Oak Wealth Ltd' })).toHaveAttribute('href', '/firm/111')
+    expect(within(rows[0]).getByRole('link', { name: '0113 496 0000' })).toHaveAttribute('href', 'tel:01134960000')
+    expect(panel).toHaveTextContent('Top 2 of 25, largest first')
+  })
+
+  it('"Export call list" exports exactly the prospects, with the current filters', async () => {
+    const { fetch } = draw({ advisers: 12, filters: { ...DEFAULT_FILTERS, region: ['London'] } })
+    const button = await screen.findByRole('button', { name: 'Export call list (25 firms)' })
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    fireEvent.click(button)
+    await waitFor(() => expect(fetch.mock.calls.some((c) => String(c[0]).startsWith('/api/export.csv'))).toBe(true))
+    const url = String(fetch.mock.calls.find((c) => String(c[0]).startsWith('/api/export.csv'))![0])
+    expect(url).toBe('/api/export.csv?region=London&prospects=advisers')
+  })
+})
+
+describe('firm size', () => {
+  it('advisers vs staff: staff-heavy firms side by side, mixed highlighted', async () => {
+    draw({ advisers: 12 })
+    await screen.findByText('Advisers vs staff')
+    const fig = chart('Advisers vs staff')
+    const rows = within(fig).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent('Demo Accountants & Wealth LLP90 staff · 1 adviserMixed')
+    expect(rows[0]).toHaveClass('avs-mixed')
+  })
+
+  it('pure vs mixed: firms and the measure, in the same chart only by one measure', async () => {
+    draw({ advisers: 12 })
+    await screen.findByText('Pure vs mixed advice firms')
+    expect([...chart('Pure vs mixed advice firms').querySelectorAll('.bar-value')].map((b) => b.textContent)).toEqual([
+      '80 firms · 120 advisers',
+      '20 firms · 23 advisers',
+    ])
+  })
+})
+
+describe('clicking a bar applies its filter', () => {
+  it('size band, advice focus, region and network', async () => {
+    const { onFilters } = draw({ advisers: 12 })
+    await screen.findByText('Adviser size bands')
+    fireEvent.click(within(chart('Adviser size bands')).getByRole('button', { name: /^2–5 advisers: 40 firms/ }))
+    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, advisers: ['2-5'] })
+    fireEvent.click(within(chart('Pure vs mixed advice firms')).getByRole('button', { name: /^Mixed/ }))
+    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, focus: ['mixed'] })
+    fireEvent.click(within(chart('Advisers by region')).getByRole('button', { name: /^London/ }))
     expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, region: ['London'] })
     // No region: shown, but not a filter.
-    expect(within(fig).getByText('No region (not placed)').closest('button')).toBeNull()
-  })
-})
-
-describe('firm age', () => {
-  it('by decade, with how many firms have a year founded', async () => {
-    draw(overview())
-    await screen.findByText('Firm age')
-    const fig = chart('Firm age')
-    expect(fig).toHaveTextContent('Year founded known for 70 of 100 firms')
-    expect([...fig.querySelectorAll('.column-label')].map((c) => c.textContent)).toEqual(['Before 1950', '1990s', '2010s'])
+    expect(within(chart('Advisers by region')).getByText('No region (not placed)').closest('button')).toBeNull()
+    fireEvent.click(within(chart('Advisers by network (top 10)')).getByRole('button', { name: /^Sense Network/ }))
+    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, network: ['465124'] })
   })
 
-  it('groups decades before 1950', () => {
-    expect(decades([{ decade: 1820, count: 1 }, { decade: 1900, count: 2 }, { decade: 1950, count: 3 }])).toEqual([
-      { key: 'early', label: 'Before 1950', value: 3 },
-      { key: '1950', label: '1950s', value: 3 },
-    ])
-  })
-})
-
-const SIZE_TITLES = ['Firm size bands', 'Estimated staff by region', 'Estimated staff by network (top 10)', 'Average firm size by type', 'Size bands by region']
-
-describe('size charts and the measure switch', () => {
-  it('every size chart has its own switch; client-facing waits for the FCA Register', async () => {
-    draw(overview())
-    await screen.findByText('Firm size bands')
-    for (const title of SIZE_TITLES) {
-      const fig = chart(title)
-      const head = fig.querySelector('figcaption')!
-      expect(head).toHaveTextContent('seed estimate, not client-facing')
-      const radios = within(fig).getAllByRole('radio')
-      expect(radios).toHaveLength(2)
-      expect(radios[0]).toBeChecked()
-      expect(radios[1]).toBeDisabled()
-      expect(within(fig).getByText(/awaiting FCA Register/)).toBeInTheDocument()
-    }
-  })
-
-  it('size bands by firm count; staff by region rounded to 10, next to firm counts', async () => {
-    draw(overview())
-    await screen.findByText('Firm size bands')
-    expect([...chart('Firm size bands').querySelectorAll('.bar')].map((b) => b.textContent)).toEqual([
-      '1 staff30 firms',
-      '2–5 staff40 firms',
-      '6–10 staff10 firms',
-      '11–50 staff8 firms',
-      'More than 50 staff2 firms',
-      'Not known10 firms',
-    ])
-    expect([...chart('Estimated staff by region').querySelectorAll('.bar-value')].map((b) => b.textContent)).toEqual([
-      '≈ 1,230 · 60 firms',
-      '< 10 · 40 firms',
-    ])
-    expect(chart('Estimated staff by network (top 10)')).toHaveTextContent('Sense Network≈ 90 · 20 firms')
-    expect(chart('Average firm size by type')).toHaveTextContent(
-      'Directly authorised5 (48 of 50 firms)Appointed representative2.5 (40 of 45 firms)Network50 (2 of 5 firms)',
-    )
-  })
-
-  it('bands by region: stacked, with a legend naming every band', async () => {
-    draw(overview())
-    await screen.findByText('Size bands by region')
-    const fig = chart('Size bands by region')
-    expect(within(fig).getByRole('list', { name: 'Key' }).textContent).toBe(
-      '1 staff2–5 staff6–10 staff11–50 staffMore than 50 staffNot known',
-    )
-    expect(within(fig).getByRole('button', { name: /^London: 1 staff 20, 2–5 staff 20/ })).toHaveTextContent('60')
-  })
-
-  it('once FCA client-facing counts exist, a chart switches to them alone', async () => {
-    const cf = measure({ known: 12, by_region: [{ region: 'London', firms: 60, known: 12, sum: 37 }] })
-    draw(overview({ size: { bands: BANDS, client_facing_available: true, headcount: measure(), client_facing: cf } }))
-    await screen.findByText('Estimated staff by region')
-    const fig = chart('Estimated staff by region')
-    const [, clientFacing] = within(fig).getAllByRole('radio')
-    expect(clientFacing).toBeEnabled()
-    expect(within(fig).queryByText(/awaiting FCA Register/)).toBeNull()
-    fireEvent.click(clientFacing)
-    // The subtitle names only the chosen measure (the switch still offers both).
-    const subtitle = fig.querySelector('.chart-subtitle')!
-    expect(subtitle).toHaveTextContent('Client-facing count from the FCA Register')
-    expect(subtitle).not.toHaveTextContent(/seed estimate|Headcount/)
-    expect(fig.querySelector('.bar-value')).toHaveTextContent('≈ 40 · 60 firms')
-    // Other charts keep their own choice.
-    expect(chart('Firm size bands').querySelector('figcaption')).toHaveTextContent('seed estimate, not client-facing')
-  })
-})
-
-describe('older server', () => {
-  it('asks for a restart instead of failing when the chart data is missing', async () => {
-    const old: Partial<OverviewResponse> = overview()
-    delete old.size
-    delete old.network_concentration
-    delete old.region_by_type
-    delete old.founded
-    draw(old)
-    expect(await screen.findByText(/Restart the server \(make dev\)/)).toBeInTheDocument()
-    expect(screen.queryByText('Market structure')).toBeNull()
+  it('headcount bands set the headcount filter, rounded sums say so', async () => {
+    const { onFilters } = draw()
+    await screen.findByText('Size bands (headcount, seed estimate)')
+    fireEvent.click(within(chart('Size bands (headcount, seed estimate)')).getByRole('button', { name: /^50\+ staff/ }))
+    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, headcount: ['50+'] })
+    expect(chart('Headcount by region (seed estimate)').querySelector('.bar-value')).toHaveTextContent('≈ 1,230 staff · 60 firms')
   })
 })
 
@@ -249,12 +265,5 @@ describe('format helpers', () => {
     expect(approx(1235)).toBe('≈ 1,240')
     expect(approx(3)).toBe('< 10')
     expect(approx(0)).toBe('≈ 0')
-  })
-
-  it('niceMax picks a round axis top', () => {
-    expect(niceMax(612)).toBe(1000)
-    expect(niceMax(140)).toBe(200)
-    expect(niceMax(20)).toBe(20)
-    expect(niceMax(21)).toBe(25)
   })
 })

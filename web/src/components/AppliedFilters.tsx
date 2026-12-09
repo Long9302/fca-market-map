@@ -1,5 +1,5 @@
 import { useFilterOptions } from '../api/hooks'
-import { DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, activeFilterCount } from '../filters'
+import { DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
 import { networkLabel, networkOptions } from '../facets/networks'
 import { serviceLabel } from '../text'
 
@@ -15,6 +15,12 @@ const TITLES: Record<ListKey, string> = {
   type: 'Type',
   status: 'Status',
   service: 'Service',
+}
+
+const SIZE_TITLES: Record<SizeKey, (v: string) => string> = {
+  advisers: (v) => `Advisers (FCA): ${v.replace('-', '–')}`,
+  headcount: (v) => `Headcount (seed estimate): ${v.replace('-', '–')}`,
+  focus: (v) => (v === 'pure' ? 'Pure advice' : 'Mixed advice'),
 }
 
 interface Chip {
@@ -39,6 +45,22 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
         remove: () => ({ ...filters, [key]: filters[key].filter((x) => x !== v) }),
       })
     }
+  }
+  for (const key of SIZE_KEYS) {
+    for (const v of filters[key]) {
+      chips.push({
+        key: `${key}=${v}`,
+        text: SIZE_TITLES[key](v),
+        remove: () => ({ ...filters, [key]: filters[key].filter((x) => x !== v) }),
+      })
+    }
+  }
+  if (filters.prospects) {
+    chips.push({
+      key: 'prospects',
+      text: `Best prospects (by ${filters.prospects === 'advisers' ? 'advisers' : 'headcount, seed estimate'})`,
+      remove: () => ({ ...filters, prospects: null }),
+    })
   }
   if (!filters.active_only) {
     chips.push({ key: 'active_only', text: 'Including closed firms', remove: () => ({ ...filters, active_only: true }) })

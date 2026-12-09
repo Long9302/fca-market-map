@@ -116,7 +116,9 @@ for i in range(1, 41):
         "postcode": None,
         "latitude": lat,
         "longitude": lon,
-        "phone": None,
+        # Ofcom's range for drama (01632 960000-960999): never a real line.
+        # Every fifth firm has no phone.
+        "phone": None if i % 5 == 0 else f"01632 960{i:03d}",
         "website": f"https://example.com/demo-{TREES[i - 1].lower()}",
         "linkedIn": None,
         "yearFounded": rng.randint(1985, 2022),

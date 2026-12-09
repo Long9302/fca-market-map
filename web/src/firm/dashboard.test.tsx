@@ -121,9 +121,10 @@ describe('firm page as a single list', () => {
     expect(container.querySelector('.panel, .panels, .tile, .tiles')).toBeNull()
   })
 
-  it('sections come in order: Contact, Location, Business, Seed estimates', () => {
+  it('sections come in order: Sales snapshot, Contact, Location, Business, Seed estimates', () => {
     render(<FirmDetails firm={firm()} />)
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Sales snapshot',
       'Contact',
       'Location',
       'Business',
@@ -135,6 +136,7 @@ describe('firm page as a single list', () => {
     render(<FirmDetails firm={firm()} />)
     const labels = screen.getAllByRole('term').map((t) => t.textContent)
     expect(labels).toEqual([
+      'Advisers', 'Who decides', 'Advice focus', 'Size', 'Other lines of business', 'Reachability',
       'Phone', 'Website', 'Address',
       'Region', 'District', 'On map',
       'Type', 'Network', 'Services', 'Client-facing count', 'People and roles', 'Permissions',
@@ -255,5 +257,65 @@ describe('data issues', () => {
     render(<IssuesSection issues={[]} />)
     expect(screen.getByText('No data issues for this firm')).toHaveClass('muted')
     expect(screen.queryByRole('heading')).toBeNull()
+  })
+})
+
+describe('sales snapshot', () => {
+  const snap = () => screen.getByRole('heading', { name: 'Sales snapshot' }).closest('section') as HTMLElement
+  const val = (label: string) => within(snap()).getByText(label, { selector: 'dt' }).parentElement!.querySelector('dd')!
+
+  it('AR on the real data: advisers awaiting FCA, buys through its network, size as a seed estimate', () => {
+    render(<FirmDetails firm={firm({ advice_focus: 'pure', other_services: [], advisers: { count: null, source: 'awaiting_fca_register', list: [] } })} />)
+    expect(val('Advisers')).toHaveTextContent('Awaiting FCA Register')
+    expect(val('Who decides')).toHaveTextContent('Buys through Example Network Ltd')
+    expect(within(val('Who decides')).getByRole('link')).toHaveAttribute('href', '/firm/195351')
+    expect(val('Advice focus')).toHaveTextContent('Pure advice')
+    expect(val('Size')).toHaveTextContent('12 staff (seed estimate)')
+    expect(val('Other lines of business')).toHaveTextContent('None')
+    expect(within(snap()).queryByText('Adviser names')).toBeNull()
+  })
+
+  it('DA, mixed: decides for itself, what else it does, headcount caveat, reachability ticks', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          type: 'Directly authorised',
+          is_directly_authorised: true,
+          network: null,
+          advice_focus: 'mixed',
+          other_services: ['ACCOUNTANT', 'LEGAL', 'CORPORATE_ADVISORY'],
+          contacts: [contact({ phone: '0113 496 0000' })],
+          seed_estimates: { linkedin: 'https://www.linkedin.com/company/x', year_founded: null, employee_count_estimate: 90, seed_latitude: null, seed_longitude: null, note: '' },
+        })}
+      />,
+    )
+    expect(val('Who decides')).toHaveTextContent(/^Decides for itself$/)
+    expect(val('Advice focus')).toHaveTextContent('Mixed also accountancy, legalHeadcount may include non-advisers')
+    expect(val('Other lines of business')).toHaveTextContent('Accountancy, legal, corporate advisory')
+    expect(val('Reachability')).toHaveTextContent('✓ Phone: yes✗ Website: no✓ LinkedIn: yes')
+  })
+
+  it('demo: counts and lists the advisers by name and role', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          is_demo: true,
+          advisers: {
+            count: 2,
+            source: 'counted_from_roles',
+            list: [
+              { irn: 'DEMO0001', name: 'Ada Example', roles: ['CF30 Customer'] },
+              { irn: 'DEMO0002', name: null, roles: ['CF30 Customer', 'SMF16 Compliance Oversight'] },
+            ],
+          },
+        })}
+      />,
+    )
+    expect(val('Advisers')).toHaveTextContent('2 advisers (client-facing, FCA Register)')
+    const list = within(snap()).getByRole('list', { name: 'Advisers' })
+    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Ada Example · CF30 Customer',
+      'DEMO0002 · CF30 Customer, SMF16 Compliance Oversight',
+    ])
   })
 })

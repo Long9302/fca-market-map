@@ -12,9 +12,10 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde_json::{Value, json};
 
 use super::api::{parse, split_paging};
+use super::filters::{PROSPECT_MIN, prospect_sql};
 use super::{ApiError, AppState, with_db};
+use crate::build::STAT_IS_DEMO;
 use crate::build::people::{JOINED, LEFT, MOVED};
-use crate::build::{FOCUS_PURE, STAT_IS_DEMO};
 
 type Pairs = Query<Vec<(String, String)>>;
 
@@ -489,7 +490,7 @@ impl Measure {
             )),
         }
     }
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Headcount => "headcount",
             Self::Advisers => "advisers",
@@ -520,12 +521,8 @@ pub const ADVISER_BANDS: [(&str, i64, i64); 5] = [
     ("50+", 51, i64::MAX),
 ];
 
-/// Best prospects: pure advice firms (no accountancy, legal, software or
-/// corporate advisory) of 2 to 10 by the measure, within the selection
-/// (active, in-scope firms by default).
-pub const BEST_PROSPECTS: (i64, i64) = (2, 10);
-pub const BEST_PROSPECTS_RULE: &str =
-    "Pure advice firms (no accountancy, legal, software or corporate advisory services) with 2–10";
+/// Best prospects listed in the overview (the rest are in the export).
+pub const PROSPECTS_LISTED: usize = 20;
 
 /// Advisers at most this share of staff: likely a mixed firm.
 pub const STAFF_HEAVY_SHARE: f64 = 0.1;
@@ -589,16 +586,37 @@ pub fn firm_size(rows: Rows, measure: Measure) -> rusqlite::Result<Value> {
     .into_iter()
     .map(|r| json!({ "focus": r[0], "firms": r[1], "known": r[2], "sum": r[3] }))
     .collect();
-    let (lo, hi) = BEST_PROSPECTS;
-    let prospects = int(&rows(&format!(
-        "SELECT COUNT(*) FROM sel WHERE advice_focus = '{FOCUS_PURE}' AND {col} BETWEEN {lo} AND {hi}"
-    ))?[0][0]);
+    // Best prospects (the `prospects` filter's rule), biggest first.
+    let prospect = prospect_sql(&format!("f.{col}"));
+    let prospects = int(&rows(&format!("SELECT COUNT(*) FROM sel f WHERE {prospect}"))?[0][0]);
+    let top: Vec<Value> = rows(&format!(
+        "SELECT f.frn, f.name, c.town, f.region, f.{col},
+                (SELECT pc.phone FROM firm_contact pc
+                 WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1)
+         FROM sel f LEFT JOIN firm_contact c
+           ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
+         WHERE {prospect} ORDER BY f.{col} DESC, f.name, f.frn LIMIT {PROSPECTS_LISTED}"
+    ))?
+    .into_iter()
+    .map(|r| {
+        json!({ "frn": r[0], "name": r[1], "town": r[2], "region": r[3],
+                "value": r[4], "phone": r[5] })
+    })
+    .collect();
+    let size_rule = match measure {
+        Measure::Headcount => {
+            format!("{PROSPECT_MIN} or more staff (seed estimate; may include non-advisers)")
+        }
+        Measure::Advisers => format!("{PROSPECT_MIN} or more advisers (FCA Register)"),
+    };
+    let rules = [
+        "Directly authorised: decides for itself, not through a network".to_string(),
+        "Pure advice: no accountancy, legal or software services".to_string(),
+        size_rule,
+        "Has a phone number".to_string(),
+    ];
     let mut out = head;
     let obj = out.as_object_mut().expect("object");
-    let what = match measure {
-        Measure::Headcount => "staff (seed estimate)",
-        Measure::Advisers => "advisers",
-    };
     for (k, v) in [
         ("available", json!(known > 0)),
         ("known", json!(known)),
@@ -610,7 +628,8 @@ pub fn firm_size(rows: Rows, measure: Measure) -> rusqlite::Result<Value> {
         ("focus", json!(focus)),
         (
             "best_prospects",
-            json!({ "count": prospects, "rule": format!("{BEST_PROSPECTS_RULE} {what}") }),
+            json!({ "count": prospects, "rules": rules, "listed": top.len(),
+                    "top": top, "filter": { "prospects": measure.key() } }),
         ),
     ] {
         obj.insert(k.into(), v);

@@ -1446,12 +1446,9 @@ async fn overview_measures_headcount_and_advisers() {
         );
         assert_eq!(region_sum, expected, "{q}");
         assert!(fs["by_network"].as_array().unwrap().len() <= 10);
-        assert!(
-            fs["best_prospects"]["rule"]
-                .as_str()
-                .unwrap()
-                .starts_with("Pure advice firms")
-        );
+        let rules = fs["best_prospects"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), 4, "{q}");
+        assert!(rules[2].as_str().unwrap().starts_with("2 or more"), "{q}");
     }
     let v = s.json("/api/overview?measure=headcount").await;
     assert_eq!(
@@ -1463,13 +1460,43 @@ async fn overview_measures_headcount_and_advisers() {
         v["firm_size"]["label"],
         "Advisers (client-facing, FCA Register)"
     );
-    // Best prospects: pure firms with 2-10 advisers.
+    // Best prospects: directly authorised, pure, 2+ advisers, a phone.
     let expected: i64 = query_one(
         &s.db,
-        "SELECT COUNT(*) FROM firm WHERE COALESCE(is_active, 1) = 1
-           AND advice_focus = 'pure' AND client_facing_count BETWEEN 2 AND 10",
+        "SELECT COUNT(*) FROM firm f WHERE COALESCE(is_active, 1) = 1
+           AND type = 'Directly authorised' AND advice_focus = 'pure' AND client_facing_count >= 2
+           AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
     );
-    assert_eq!(v["firm_size"]["best_prospects"]["count"], expected);
+    let bp = &v["firm_size"]["best_prospects"];
+    assert!(expected > 0);
+    assert_eq!(bp["count"], expected);
+    assert_eq!(bp["filter"], serde_json::json!({ "prospects": "advisers" }));
+    let top = bp["top"].as_array().unwrap();
+    assert_eq!(top.len() as i64, expected.min(20));
+    assert!(
+        top.windows(2)
+            .all(|w| w[0]["value"].as_i64() >= w[1]["value"].as_i64())
+    );
+    assert!(top.iter().all(|f| {
+        f["phone"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("01632 960"))
+    }));
+    // The prospects filter selects exactly these firms everywhere.
+    let listed = s.json("/api/search?prospects=advisers&page_size=200").await;
+    assert_eq!(listed["total"], expected);
+    let export = s.csv("/api/export.csv?prospects=advisers").await;
+    assert_eq!(export.len() as i64, expected);
+    let mut first: Vec<&str> = top.iter().map(|f| f["frn"].as_str().unwrap()).collect();
+    first.sort();
+    let mut all: Vec<String> = listed["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["frn"].as_str().unwrap().to_string())
+        .collect();
+    all.sort();
+    assert!(first.iter().all(|f| all.iter().any(|a| a == f)));
     let focus: Vec<&str> = v["firm_size"]["focus"]
         .as_array()
         .unwrap()
@@ -1665,4 +1692,84 @@ async fn demo_ids_work_in_firm_pages_search_and_network_filter() {
     assert_eq!(v["results"][0]["match"], "frn");
     let v = s.json("/api/search?network=DEMO-N002&page_size=200").await;
     assert!(v["total"].as_u64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn size_band_focus_and_prospect_filters() {
+    let s = Server::start_demo().await;
+    let total = |q: &str| {
+        let q = q.to_string();
+        let s = &s;
+        async move {
+            s.json(&format!("/api/search?{q}")).await["total"]
+                .as_i64()
+                .unwrap()
+        }
+    };
+    for (q, sql) in [
+        ("advisers=2-5", "client_facing_count BETWEEN 2 AND 5"),
+        (
+            "advisers=2%E2%80%935",
+            "client_facing_count BETWEEN 2 AND 5",
+        ),
+        (
+            "advisers=1&advisers=50%2B",
+            "(client_facing_count = 1 OR client_facing_count > 50)",
+        ),
+        (
+            "headcount=11-50",
+            "f.frn IN (SELECT frn FROM seed_extra WHERE employee_count_estimate BETWEEN 11 AND 50)",
+        ),
+        ("focus=mixed", "advice_focus = 'mixed'"),
+        (
+            "focus=pure&advisers=6-10",
+            "advice_focus = 'pure' AND client_facing_count BETWEEN 6 AND 10",
+        ),
+    ] {
+        let expected: i64 = query_one(
+            &s.db,
+            &format!("SELECT COUNT(*) FROM firm f WHERE COALESCE(is_active, 1) = 1 AND {sql}"),
+        );
+        assert_eq!(total(q).await, expected, "{q}");
+        // Overview and export agree.
+        assert_eq!(
+            s.json(&format!("/api/overview?{q}")).await["total"],
+            expected,
+            "{q}"
+        );
+        assert_eq!(
+            s.csv(&format!("/api/export.csv?{q}")).await.len() as i64,
+            expected,
+            "{q}"
+        );
+    }
+    // Headcount prospects: same rule, sized by the seed estimate.
+    let expected: i64 = query_one(
+        &s.db,
+        "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn
+         WHERE COALESCE(f.is_active, 1) = 1 AND f.type = 'Directly authorised'
+           AND f.advice_focus = 'pure' AND e.employee_count_estimate >= 2
+           AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
+    );
+    assert_eq!(total("prospects=headcount").await, expected);
+    let o = s.json("/api/overview?measure=headcount").await;
+    assert_eq!(o["firm_size"]["best_prospects"]["count"], expected);
+    assert!(
+        o["firm_size"]["best_prospects"]["rules"][2]
+            .as_str()
+            .unwrap()
+            .contains("seed estimate")
+    );
+    for bad in [
+        "advisers=3-4",
+        "headcount=big",
+        "focus=other",
+        "prospects=staff",
+    ] {
+        assert_eq!(
+            s.get(&format!("/api/search?{bad}")).await.status(),
+            400,
+            "{bad}"
+        );
+    }
 }

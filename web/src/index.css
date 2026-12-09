@@ -215,6 +215,13 @@ h1, h2 { margin: 0; font-weight: 500; }
   color: var(--warn); font-size: 9.5px; font-weight: 700; font-style: italic; line-height: 1;
 }
 
+/* the demo database: impossible to miss */
+.demo-strip {
+  margin: 0; padding: 6px 16px; font-size: 12.5px; color: var(--text);
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  border-bottom: 1px solid var(--warn); box-shadow: inset 4px 0 0 var(--warn);
+}
+
 /* ---------- panels and tiles ---------- */
 .panel {
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
@@ -666,3 +673,29 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 @media (max-width: 560px) {
   .sheet-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- sales overview ---------- */
+.overview-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 16px 0 8px; }
+.overview-section-head .overview-section { margin: 0; }
+.overview-section-head .measure-switch { margin-left: auto; }
+.prospects { margin-bottom: 8px; }
+.prospects-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.prospects-count { margin: 0; color: var(--muted); }
+.prospects-count .tile-value { color: var(--text); margin-right: 4px; }
+.prospect-rules { margin: 8px 0 10px; padding-left: 18px; color: var(--muted); font-size: 12.5px; columns: 2 280px; }
+.prospect-table, .avs-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.prospect-table caption { caption-side: top; text-align: left; padding-bottom: 4px; }
+.prospect-table th, .avs-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border-strong); padding: 4px 8px 4px 0; }
+.prospect-table td, .avs-table td { border-bottom: 1px solid var(--border); padding: 5px 8px 5px 0; vertical-align: top; }
+.prospect-table .num { text-align: right; padding-right: 16px; }
+.avs-mixed td { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.tag { display: inline-block; padding: 0 6px; border-radius: 2px; font-size: 11px; border: 1px solid var(--border-strong); }
+.tag-mixed { border-color: var(--warn); color: var(--text); }
+.tag-pure { border-color: var(--accent); color: var(--text); }
+
+/* ---------- firm page: sales snapshot ---------- */
+.snapshot { margin-bottom: 4px; }
+.reach { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.reach-no { color: var(--muted); }
+.adviser-list { margin: 0; padding-left: 16px; }
+.adviser-list li + li { margin-top: 2px; }

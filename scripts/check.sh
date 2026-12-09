@@ -80,6 +80,9 @@ EXP_ALL="3638 3638 3638 3440"
 NETWORK_FRN=195351
 EXP_NETWORK="835 835 835 831"
 EXP_NETWORK_MEMBERS=861
+# Best prospects by headcount: directly authorised, pure advice, 2+ staff
+# (seed estimate), a phone number.
+EXP_PROSPECTS=1202
 SELF_REF_FRN=652592
 SELF_REF_LABEL="Network unknown (data issue)"
 MAX_REQUEST_SECONDS=1
@@ -334,6 +337,18 @@ else
         "$(json "$TMP/o.json" "d['placement']['placed']")"
     check "filters' network member count ($NETWORK_FRN)" "$EXP_NETWORK_MEMBERS" \
         "$(fetch "/api/filters" "$TMP/fo.json" >/dev/null; json "$TMP/fo.json" "next(n['members'] for n in d['network'] if n['frn'] == '$NETWORK_FRN')")"
+    # Best prospects (headcount until the FCA Register has advisers): the
+    # overview's count, the call-list export and the database agree.
+    check "best prospects by headcount: overview = call-list export = database" \
+        "$EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS" \
+        "$(fetch "/api/overview?measure=headcount" "$TMP/bp.json" >/dev/null; json "$TMP/bp.json" "d['firm_size']['best_prospects']['count']") $(fetch "/api/export.csv?prospects=headcount" "$TMP/bp.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp.csv')))) - 1)") $(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn
+            WHERE COALESCE(f.is_active, 1) = 1 AND f.type = 'Directly authorised' AND f.advice_focus = 'pure'
+              AND typeof(e.employee_count_estimate) IN ('integer', 'real') AND e.employee_count_estimate >= 2
+              AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(COALESCE(c.phone, '')) <> '')")"
+    check "best prospects: top 20 listed, each directly authorised, pure, with a phone" "20 0" \
+        "$(json "$TMP/bp.json" "len(d['firm_size']['best_prospects']['top'])") $(json "$TMP/bp.json" "sum(1 for p in d['firm_size']['best_prospects']['top'] if not p['phone'])")"
+    check "advisers unavailable on the real database (switch shows awaiting FCA Register)" "0 False" \
+        "$(fetch "/api/meta" "$TMP/meta.json" >/dev/null; json "$TMP/meta.json" "d['firms_with_advisers_counted']") $(fetch "/api/overview?measure=advisers" "$TMP/oa.json" >/dev/null; json "$TMP/oa.json" "d['firm_size']['available']")"
     check "the scope toggle is gone (include_out_of_scope is an unknown filter)" "400" \
         "$(fetch "/api/search?include_out_of_scope=true" "$TMP/s.json")"
     check "/api/movements: off on the real database, with a reason" "False no people data yet" \
