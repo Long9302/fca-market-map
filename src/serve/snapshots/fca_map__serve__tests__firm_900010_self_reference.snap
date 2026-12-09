@@ -45,6 +45,7 @@ expression: "s.json(\"/api/firms/900010\").await"
     "frn": null,
     "label": "Network unknown (data issue)",
     "link_source": null,
+    "member_count": null,
     "name": null
   },
   "postcode": "ZZ10 1KK",

@@ -1,14 +1,6 @@
 import { useFirm } from '../api/hooks'
 import { ApiError } from '../api/client'
-import { ContactSection } from '../firm/ContactSection'
-import { FirmHeader } from '../firm/FirmHeader'
-import { IssuesSection } from '../firm/IssuesSection'
-import { LocationSection } from '../firm/LocationSection'
-import { FirmTiles } from '../firm/FirmTiles'
-import { MembersSection } from '../firm/MembersSection'
-import { RegisterPlaceholders } from '../firm/RegisterPlaceholders'
-import { SeedEstimatesSection } from '../firm/SeedEstimatesSection'
-import { ServicesSection } from '../firm/ServicesSection'
+import { FirmDetails } from '../firm/FirmDetails'
 import { ResultsNav } from '../firm/ResultsNav'
 import { currentResults } from '../resultsContext'
 import { NotFound } from './NotFound'
@@ -23,24 +15,12 @@ export function FirmPage({ frn }: { frn: string }) {
   }
   return (
     <main className="page firm-page">
-      {firm.isPending && <p className="state">Loading firm {frn}…</p>}
-      {firm.isError && <p className="state error">Could not load firm {frn}: {firm.error.message}</p>}
-      {firm.data && (
-        <>
-          <FirmHeader firm={firm.data} />
-          {ctx && <ResultsNav ctx={ctx} frn={frn} />}
-          <FirmTiles firm={firm.data} />
-          <div className="panels">
-            <ContactSection contacts={firm.data.contacts} firmName={firm.data.name} />
-            <LocationSection firm={firm.data} />
-            <ServicesSection services={firm.data.services} />
-            <RegisterPlaceholders />
-            <SeedEstimatesSection seed={firm.data.seed_estimates} firmName={firm.data.name} />
-            <IssuesSection issues={firm.data.data_issues} />
-            {firm.data.members && <MembersSection members={firm.data.members} />}
-          </div>
-        </>
-      )}
+      <article className="sheet">
+        {ctx && <ResultsNav ctx={ctx} frn={frn} />}
+        {firm.isPending && <p className="state">Loading firm {frn}…</p>}
+        {firm.isError && <p className="state error">Could not load firm {frn}: {firm.error.message}</p>}
+        {firm.data && <FirmDetails firm={firm.data} />}
+      </article>
     </main>
   )
 }

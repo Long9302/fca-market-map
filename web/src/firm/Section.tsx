@@ -1,30 +1,46 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 
-export function Section({ title, children, className }: {
-  title: string
-  children: ReactNode
-  className?: string
-}) {
+/** A small muted heading over label/value rows. */
+export function Section({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const id = useId()
   return (
-    <section className={className ? `panel ${className}` : 'panel'}>
-      <h2 className="panel-title">{title}</h2>
+    <section className="sheet-section" aria-labelledby={id}>
+      <h2 id={id} className="sheet-heading">
+        {title}
+      </h2>
       {children}
     </section>
   )
 }
 
-/** A definition-list row; renders nothing when value is empty. */
+/** Label/value rows separated by thin dividers. */
+export function Rows({ children }: { children: ReactNode }) {
+  return <dl className="sheet-rows">{children}</dl>
+}
+
+/** One label/value row. Every row is shown: pass a fallback (NotKnown,
+ *  NotCollected) rather than leaving the value empty. */
 export function Row({ label, children }: { label: string; children: ReactNode }) {
-  if (children === null || children === undefined || children === '') return null
   return (
-    <>
+    <div className="sheet-row">
       <dt>{label}</dt>
       <dd>{children}</dd>
-    </>
+    </div>
   )
 }
 
-/** Shown where a value is missing, so the row doesn't look broken. */
-export function NotAvailable() {
-  return <span className="muted">Not available</span>
+/** A seed value the seed doesn't have. */
+export function NotKnown() {
+  return <span className="muted">Not known</span>
+}
+
+/** A value that will come from the FCA Register once collection runs. */
+export function NotCollected() {
+  return <span className="muted">From the FCA Register, not yet collected</span>
+}
+
+/** The value, or "Not known" when it is null, undefined or blank. */
+export function Known({ children }: { children?: ReactNode }) {
+  if (children === null || children === undefined || (typeof children === 'string' && !children.trim())) return <NotKnown />
+  return <>{children}</>
 }

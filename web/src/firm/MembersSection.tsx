@@ -8,11 +8,11 @@ import { Section } from './Section'
 /** For network firms: their members. */
 export function MembersSection({ members }: { members: NonNullable<Firm['members']> }) {
   return (
-    <Section title={`Members (${fmt(members.count)})`} className="panel-wide">
+    <Section title={`Members (${fmt(members.count)})`}>
       {members.count === 0 ? (
         <p className="muted">No members linked to this network in the seed.</p>
       ) : (
-        <ul className="members">
+        <ul className="sheet-members">
           {members.list.map((m) => (
             <li key={m.frn}>
               <Link href={firmPath(m.frn)}>{m.name ?? `FRN ${m.frn}`}</Link>

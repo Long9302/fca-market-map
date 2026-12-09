@@ -335,6 +335,19 @@ else
     fetch "/api/firms/$SELF_REF_FRN" "$TMP/f2.json" >/dev/null
     check "/api/firms/$SELF_REF_FRN network label" "$SELF_REF_LABEL" "$(json "$TMP/f2.json" "d['network']['label']")"
     check "/api/firms/000000 status" "404" "$(fetch "/api/firms/000000" "$TMP/f3.json")"
+    # The firm page's District row: placed firms get one from the API.
+    for frn in $(q "SELECT frn FROM firm WHERE has_location = 1 ORDER BY frn LIMIT 3") \
+               $(q "SELECT frn FROM firm WHERE has_location = 1 ORDER BY frn DESC LIMIT 2"); do
+        fetch "/api/firms/$frn" "$TMP/fd.json" >/dev/null
+        check "/api/firms/$frn district = database" \
+            "$(q "SELECT district || ' ' || district_code FROM firm WHERE frn = '$frn'")" \
+            "$(json "$TMP/fd.json" "f\"{d['district']} {d['district_code']}\"")"
+    done
+    # An AR's network carries its member count (same as the network's page).
+    AR_FRN=$(q "SELECT member_frn FROM network_member WHERE network_frn = '$NETWORK_FRN' AND link_source = 'seed_frn' ORDER BY member_frn LIMIT 1")
+    fetch "/api/firms/$AR_FRN" "$TMP/fa.json" >/dev/null
+    check "/api/firms/$AR_FRN network member_count = network members" "$EXP_NETWORK_MEMBERS" \
+        "$(json "$TMP/fa.json" "d['network']['member_count']")"
     # Facet counts: an option's count in /api/filters equals the search total
     # once that option is selected (counts reflect the other filters).
     # facet_vs_search "base query" facet: picks the facet's largest option.

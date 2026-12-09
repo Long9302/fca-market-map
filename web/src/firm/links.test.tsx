@@ -210,17 +210,17 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
 })
 
 describe('missing values', () => {
-  it.each([null, '', '   '])('website %j shows "Not available" and no link', (value) => {
+  it.each([null, '', '   '])('website %j shows "Not known" (a seed value) and no link', (value) => {
     renderWebsite(value)
     const dd = valueOf('Website')
-    expect(dd).toHaveTextContent(/^Not available$/)
+    expect(dd).toHaveTextContent(/^Not known$/)
     expect(dd.querySelector('a')).toBeNull()
   })
 
-  it.each([null, '', '   '])('LinkedIn %j shows "Not available" and no link', (value) => {
+  it.each([null, '', '   '])('LinkedIn %j shows "Not known" (a seed value) and no link', (value) => {
     renderLinkedIn(value)
     const dd = valueOf('LinkedIn')
-    expect(dd).toHaveTextContent(/^Not available$/)
+    expect(dd).toHaveTextContent(/^Not known$/)
     expect(dd.querySelector('a')).toBeNull()
   })
 })

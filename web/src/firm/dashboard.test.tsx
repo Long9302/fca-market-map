@@ -1,14 +1,17 @@
 import { render, screen, within } from '@testing-library/react'
 import { createRef } from 'react'
 import { describe, expect, it } from 'vitest'
-import type { Firm, SearchResponse } from '../api/types'
+import type { Contact, Firm, SearchResponse } from '../api/types'
 import { ResultsList } from '../components/ResultsList'
 import type { ListNav } from '../components/SearchBox'
 import { StatusDot } from '../components/StatusDot'
 import { serviceLabel } from '../text'
-import { FirmTiles } from './FirmTiles'
+import { FirmDetails } from './FirmDetails'
 import { IssuesSection } from './IssuesSection'
-import { ServicesSection } from './ServicesSection'
+
+function contact(over: Partial<Contact> = {}): Contact {
+  return { address_type: null, address_lines: null, town: null, postcode: null, phone: null, email: null, website: null, contact_name: null, ...over }
+}
 
 function firm(over: Partial<Firm> = {}): Firm {
   return {
@@ -54,11 +57,15 @@ function firm(over: Partial<Firm> = {}): Firm {
   }
 }
 
-/** The tile's value and note text, by its label. */
-function tile(label: string) {
+/** The row (label + value) with this label. */
+function row(label: string) {
   const dt = screen.getByText(label, { selector: 'dt' })
   return dt.parentElement as HTMLElement
 }
+/** Just the value of that row. */
+const value = (label: string) => row(label).querySelector('dd') as HTMLElement
+
+const NOT_COLLECTED = 'From the FCA Register, not yet collected'
 
 describe('serviceLabel', () => {
   it.each([
@@ -86,52 +93,136 @@ describe('status dot', () => {
   })
 })
 
-describe('firm stat tiles', () => {
-  it('shows status, type, region and the network as a link', () => {
-    render(<FirmTiles firm={firm()} />)
-    expect(tile('Status')).toHaveTextContent('Appointed Representative')
-    expect(tile('Status').querySelector('.dot-ok')).not.toBeNull()
-    expect(tile('Type')).toHaveTextContent('Appointed Representative')
-    expect(tile('Region')).toHaveTextContent('London')
-    const link = within(tile('Network')).getByRole('link', { name: 'Example Network Ltd' })
-    expect(link).toHaveAttribute('href', '/firm/195351')
+describe('firm page header', () => {
+  it('names the network an appointed representative belongs to, then town and region', () => {
+    render(<FirmDetails firm={firm({ contacts: [contact({ town: 'Leeds' })] })} />)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('1 FS Limited')
+    const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
+    expect(summary).toHaveTextContent('Appointed representative of Example Network Ltd · Leeds, London')
+    expect(within(summary).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
+    expect(summary.querySelector('.dot-ok')).not.toBeNull()
+    expect(screen.getByText('FRN 467720')).toHaveClass('mono', 'muted', 'small')
   })
 
-  it('client-facing count is a dash awaiting the FCA Register', () => {
-    render(<FirmTiles firm={firm()} />)
-    expect(tile('Client-facing count')).toHaveTextContent(/^Client-facing count—awaiting FCA Register$/)
+  it('shows the status instead when there is no network', () => {
+    render(<FirmDetails firm={firm({ network: null, type: 'Directly authorised', status_label: 'Authorised' })} />)
+    const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
+    expect(summary).toHaveTextContent(/^Authorised · London$/)
   })
 
-  it('headcount is labelled as a seed estimate, not client-facing', () => {
-    render(<FirmTiles firm={firm()} />)
-    expect(tile('Headcount (estimate)')).toHaveTextContent('12')
-    expect(tile('Headcount (estimate)')).toHaveTextContent('Seed estimate, not a client-facing count')
+  it('a closed firm shows its status with a grey dot', () => {
+    render(<FirmDetails firm={firm({ active_state: 'closed', active: false, is_active: false, status_label: 'No longer authorised' })} />)
+    const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
+    expect(summary).toHaveTextContent('No longer authorised')
+    expect(summary.querySelector('.dot-off')).not.toBeNull()
+  })
+})
+
+describe('firm page as a single list', () => {
+  it('has no panels, boxes or tiles', () => {
+    const { container } = render(<FirmDetails firm={firm()} />)
+    expect(container.querySelector('.panel, .panels, .tile, .tiles')).toBeNull()
+  })
+
+  it('sections come in order: Contact, Location, Business, Seed estimates', () => {
+    render(<FirmDetails firm={firm()} />)
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Contact',
+      'Location',
+      'Business',
+      'Seed estimates · may be wrong',
+    ])
+  })
+
+  it('every row is a label and a value', () => {
+    render(<FirmDetails firm={firm()} />)
+    const labels = screen.getAllByRole('term').map((t) => t.textContent)
+    expect(labels).toEqual([
+      'Phone', 'Website', 'Email', 'Address',
+      'Region', 'District', 'On map',
+      'Type', 'Network', 'Services', 'Client-facing count', 'People and roles', 'Permissions',
+      'Headcount', 'Year founded', 'LinkedIn',
+    ])
+  })
+
+  it('location shows region, district and map coordinates', () => {
+    render(<FirmDetails firm={firm()} />)
+    expect(value('Region')).toHaveTextContent('London')
+    expect(value('District')).toHaveTextContent('Westminster')
+    expect(value('On map')).toHaveTextContent('Yes 51.5000, -0.1000')
+  })
+
+  it('not on the map says so with an amber dot', () => {
+    render(<FirmDetails firm={firm({ has_location: false, region: null, district: null, latitude: null, longitude: null })} />)
+    expect(value('Region')).toHaveTextContent(/^Not known$/)
+    expect(value('District')).toHaveTextContent(/^Not known$/)
+    expect(value('On map')).toHaveTextContent('Not on map')
+    expect(value('On map').querySelector('.dot-warn')).not.toBeNull()
+  })
+
+  it('values from the FCA Register say they are not yet collected, in muted text', () => {
+    render(<FirmDetails firm={firm()} />)
+    for (const label of ['Client-facing count', 'People and roles', 'Permissions']) {
+      expect(value(label)).toHaveTextContent(new RegExp(`^${NOT_COLLECTED}$`))
+      expect(value(label).firstElementChild).toHaveClass('muted')
+    }
+  })
+
+  it('unknown seed values say "Not known"', () => {
+    render(<FirmDetails firm={firm({ seed_estimates: null, services: [] })} />)
+    for (const label of ['Phone', 'Website', 'Email', 'Address', 'Services', 'Headcount', 'Year founded', 'LinkedIn']) {
+      expect(value(label)).toHaveTextContent(/^Not known$/)
+    }
+  })
+
+  it('headcount is a seed estimate, never a client-facing count', () => {
+    render(<FirmDetails firm={firm()} />)
+    expect(value('Headcount')).toHaveTextContent('12 (estimate, not a client-facing count)')
+    expect(value('Client-facing count')).not.toHaveTextContent('12')
+  })
+
+  it('network links to the network with its member count', () => {
+    render(<FirmDetails firm={firm({ network: { ...firm().network!, member_count: 832 } })} />)
+    expect(within(value('Network')).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
+    expect(value('Network')).toHaveTextContent('Example Network Ltd · 832 members')
   })
 
   it('an unconfirmed network says so in words next to an amber dot', () => {
     render(
-      <FirmTiles
+      <FirmDetails
         firm={firm({
           network: { frn: '195351', name: 'Example Network Ltd', link_source: 'seed_name_inferred', confirmed: false, label: 'inferred from name, unconfirmed' },
         })}
       />,
     )
-    expect(tile('Network')).toHaveTextContent('inferred from name, unconfirmed')
-    expect(tile('Network').querySelector('.dot-warn')).not.toBeNull()
+    expect(value('Network')).toHaveTextContent('inferred from name, unconfirmed')
+    expect(value('Network').querySelector('.dot-warn')).not.toBeNull()
   })
 
-  it('no network and not on the map', () => {
-    render(<FirmTiles firm={firm({ network: null, has_location: false, region: null })} />)
-    expect(tile('Network')).toHaveTextContent('No network recorded')
-    expect(tile('Region')).toHaveTextContent('—Not on map')
+  it('a network firm shows its member count', () => {
+    render(<FirmDetails firm={firm({ is_network: true, network: null, type: 'Network', members: { count: 2, list: [] } })} />)
+    expect(value('Network')).toHaveTextContent('Is a network · 2 members in the seed')
+  })
+
+  it('no network recorded', () => {
+    render(<FirmDetails firm={firm({ network: null })} />)
+    expect(value('Network')).toHaveTextContent(/^None recorded$/)
+  })
+
+  it('links to the FCA Register at the bottom, in a new tab', () => {
+    render(<FirmDetails firm={firm()} />)
+    const link = screen.getByRole('link', { name: /View on FCA Register/ })
+    expect(link).toHaveAttribute('href', expect.stringContaining('467720'))
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })
 })
 
 describe('services', () => {
   it('are plain sentence-case text separated by " · "', () => {
-    const { container } = render(<ServicesSection services={['INVESTMENT', 'RETIREMENT_PLANNING']} />)
-    expect(screen.getByText('Investment · Retirement planning')).toBeInTheDocument()
-    expect(container.querySelector('li, .chip, .badge')).toBeNull()
+    render(<FirmDetails firm={firm({ services: ['INVESTMENT', 'RETIREMENT_PLANNING'] })} />)
+    expect(value('Services')).toHaveTextContent(/^Investment · Retirement planning$/)
+    expect(value('Services').querySelector('li, .chip, .badge')).toBeNull()
   })
 })
 
@@ -145,15 +236,17 @@ describe('data issues', () => {
         ]}
       />,
     )
+    expect(screen.getByRole('heading', { name: 'Data issues' })).toBeInTheDocument()
     const items = screen.getAllByRole('listitem')
     expect(items).toHaveLength(2)
     for (const li of items) expect(li.querySelector('.dot-warn')).not.toBeNull()
     expect(items[0]).toHaveTextContent('The seed\'s postcode “XX1” is not a valid UK postcode.')
   })
 
-  it('says when there are none', () => {
+  it('when there are none: one muted line and no section', () => {
     render(<IssuesSection issues={[]} />)
-    expect(screen.getByText('No data issues recorded for this firm.')).toBeInTheDocument()
+    expect(screen.getByText('No data issues for this firm')).toHaveClass('muted')
+    expect(screen.queryByRole('heading')).toBeNull()
   })
 })
 

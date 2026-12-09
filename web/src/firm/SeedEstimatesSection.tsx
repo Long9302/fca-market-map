@@ -1,26 +1,33 @@
 import type { SeedEstimates } from '../api/types'
 import { NamedLink } from './NamedLink'
 import { shortUrl } from './urls'
-import { NotAvailable, Row, Section } from './Section'
+import { NotKnown, Row, Rows, Section, Known } from './Section'
 
-/** Third-party seed estimates: kept apart from FCA data. */
+/** Third-party seed estimates: kept apart from FCA data. Headcount is never
+ *  a client-facing count. */
 export function SeedEstimatesSection({ seed, firmName }: { seed: SeedEstimates | null; firmName: string | null }) {
+  const headcount = seed?.employee_count_estimate
   return (
-    <Section title="Seed estimates (not FCA data)" className="panel-seed">
-      {seed === null ? (
-        <p className="muted">No seed estimates for this firm.</p>
-      ) : (
-        <>
-          <dl className="facts">
-            <Row label="Year founded">{seed.year_founded ?? '—'}</Row>
-            <Row label="LinkedIn">{seed.linkedin?.trim() ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : <NotAvailable />}</Row>
-          </dl>
-          <p className="muted small">{seed.note}</p>
-          <p className="muted small">
-            Website and LinkedIn were matched by name in the seed and may belong to a different company.
-          </p>
-        </>
-      )}
+    <Section title="Seed estimates · may be wrong">
+      <Rows>
+        <Row label="Headcount">
+          {headcount === null || headcount === undefined || headcount === '' ? (
+            <NotKnown />
+          ) : (
+            <span>
+              {headcount} <span className="muted small">(estimate, not a client-facing count)</span>
+            </span>
+          )}
+        </Row>
+        <Row label="Year founded"><Known>{seed?.year_founded}</Known></Row>
+        <Row label="LinkedIn">
+          {seed?.linkedin?.trim() ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : <NotKnown />}
+        </Row>
+      </Rows>
+      <p className="muted small sheet-note">
+        Website and LinkedIn were matched by name in the seed and may belong to a different company.
+      </p>
+      {seed?.note && <p className="muted small sheet-note">{seed.note}</p>}
     </Section>
   )
 }

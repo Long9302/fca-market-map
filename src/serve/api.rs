@@ -268,7 +268,8 @@ pub async fn firm(
     State(st): State<AppState>,
     Path(frn): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    if frn.is_empty() || !frn.chars().all(|c| c.is_ascii_digit()) {
+    // FRNs are digits, but the seed has a few other references (e.g. WGS01026).
+    if frn.is_empty() || frn.len() > 20 || !frn.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(ApiError::NotFound(format!("no firm with FRN {frn:?}")));
     }
     with_db(&st, move |conn| firm_detail(conn, &frn).map(Json)).await
@@ -342,7 +343,9 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     // The firm's network: linked rows first (seed FRN before inferred).
     let links: Vec<Value> = conn
         .prepare(&format!(
-            "SELECT m.network_frn, n.name, m.link_source FROM network_member m
+            "SELECT m.network_frn, n.name, m.link_source,
+                    (SELECT COUNT(*) FROM network_member x WHERE x.network_frn = m.network_frn)
+             FROM network_member m
              LEFT JOIN firm n ON n.frn = m.network_frn
              WHERE m.member_frn = ?1
              ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn"
@@ -355,6 +358,8 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 "link_source": source,
                 "confirmed": source == LINK_SEED_FRN,
                 "label": link_label(&source),
+                // Same count as the network's own members list.
+                "member_count": r.get::<_, i64>(3)?,
             }))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -362,10 +367,10 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         link.clone()
     } else if self_reference {
         json!({ "frn": null, "name": null, "link_source": null, "confirmed": false,
-                "label": NETWORK_UNKNOWN })
+                "label": NETWORK_UNKNOWN, "member_count": null })
     } else if network_name.is_some() {
         json!({ "frn": null, "name": null, "link_source": null, "confirmed": false,
-                "label": NETWORK_UNLINKED })
+                "label": NETWORK_UNLINKED, "member_count": null })
     } else {
         Value::Null
     };

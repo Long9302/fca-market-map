@@ -374,7 +374,15 @@ async fn firm_labels() {
 #[tokio::test]
 async fn unknown_firm_is_404() {
     let s = Server::start().await;
-    for frn in ["123", "abc", "900001x"] {
+    for frn in [
+        "123",
+        "abc",
+        "900001x",
+        "WGS00000",
+        "9000%2001",
+        "a-b",
+        "x%27",
+    ] {
         let resp = s.get(&format!("/api/firms/{frn}")).await;
         assert_eq!(resp.status(), 404, "{frn}");
     }

@@ -40,6 +40,7 @@ expression: "s.json(\"/api/firms/900003\").await"
     "frn": "900002",
     "label": "network FRN given in the seed",
     "link_source": "seed_frn",
+    "member_count": 2,
     "name": "Testnet Partners Ltd"
   },
   "postcode": "ZZ3 3CC",

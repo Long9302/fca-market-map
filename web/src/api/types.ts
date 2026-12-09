@@ -80,6 +80,9 @@ export interface NetworkLink {
   confirmed: boolean
   /** Shown as given, e.g. "inferred from name, unconfirmed". */
   label: string
+  /** Firms linked to this network (as on its own page); null when unlinked.
+   *  Missing from servers built before it was added. */
+  member_count?: number | null
 }
 
 export interface Member {
