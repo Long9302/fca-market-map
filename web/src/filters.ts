@@ -58,7 +58,8 @@ function parseBool(v: string | null): boolean | null {
 export const PAGE_SIZE = 50
 
 /** How the results list is shown, kept in its URL so a shared link shows
- *  the same view: `sort` (e.g. "name", "-town") and the optional columns
+ *  the same view: `sort` (e.g. "name", "-town", "advisers_desc"; null is
+ *  relevance) and the optional columns
  *  (`cols`, comma-separated ids; null = not in the URL). Not filters: only
  *  /api/search gets `sort`; nothing else gets either. */
 export interface ListView {
@@ -66,11 +67,20 @@ export interface ListView {
   cols: string | null
 }
 export const NO_VIEW: ListView = { sort: null, cols: null }
+/** Column sorts: "name" A–Z, "-name" Z–A, and the same for town and network. */
 export const SORT_KEYS = ['name', 'town', 'network'] as const
 export type SortKey = (typeof SORT_KEYS)[number]
+export const ADVISER_SORTS = ['advisers_desc', 'advisers_asc'] as const
 
+/** A known sort, else null. "relevance" is the default, so null too. */
 const validSort = (v: string | null) =>
-  v && (SORT_KEYS as readonly string[]).includes(v.replace(/^-/, '')) ? v : null
+  v && ((ADVISER_SORTS as readonly string[]).includes(v) || (SORT_KEYS as readonly string[]).includes(v.replace(/^-/, '')))
+    ? v
+    : null
+
+/** The order actually used: the sort, else relevance when searching and
+ *  name A–Z when not. */
+export const effectiveSort = (q: string, sort: string | null): string => sort ?? (q.trim() ? 'relevance' : 'name')
 
 /** Reads `q`, the filters, the list page and view from a query string;
  *  unknown keys are ignored (e.g. `active_only` and `headcount` from old

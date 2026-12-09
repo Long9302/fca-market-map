@@ -1,7 +1,8 @@
 import { type RefObject, Suspense, lazy, useEffect, useRef, useState } from 'react'
-import { useSearch } from '../api/hooks'
+import { useMeta, useSearch } from '../api/hooks'
 import { AppliedFilters } from '../components/AppliedFilters'
 import { ColumnsMenu } from '../components/ColumnsMenu'
+import { SortMenu } from '../components/SortMenu'
 import {
   type ColumnId,
   type Density,
@@ -67,21 +68,27 @@ export function ListPage({ tab, q, filters, page, onFilters, onPage, view, onVie
 
 function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omit<Props, 'tab'>) {
   const search = useSearch(q, filters, page, true, view.sort)
-  const columns = effectiveColumns(view.cols)
+  const meta = useMeta()
+  const hasAdvisers = (meta.data?.firms_with_advisers_counted ?? 0) > 0
+  const columns = effectiveColumns(view.cols, hasAdvisers)
   const [density, setDensity] = useState<Density>(storedDensity)
 
   // Remembered columns not yet in the URL: put them there, so the address
   // always shows (and shares) the columns on screen.
+  // Only once /api/meta says whether there is adviser data (that changes
+  // the default and which columns are offered).
   const urlCols = parseColumns(view.cols)
-  const wantParam = columnsParam(columns)
+  const wantParam = columnsParam(columns, hasAdvisers)
+  const metaKnown = meta.data !== undefined
   useEffect(() => {
-    if (urlCols === null && wantParam !== null) onView({ ...view, cols: wantParam }, { firstPage: false })
-  }, [urlCols, wantParam, view, onView])
+    if (metaKnown && urlCols === null && wantParam !== null) onView({ ...view, cols: wantParam }, { firstPage: false })
+  }, [metaKnown, urlCols, wantParam, view, onView])
 
   const setColumns = (cols: ColumnId[]) => {
-    saveColumns(cols)
-    onView({ ...view, cols: columnsParam(cols) }, { firstPage: false })
+    saveColumns(cols, hasAdvisers)
+    onView({ ...view, cols: columnsParam(cols, hasAdvisers) }, { firstPage: false })
   }
+  const setSort = (sort: string | null) => onView({ ...view, sort }, { firstPage: true })
   const changeDensity = (d: Density) => {
     saveDensity(d)
     setDensity(d)
@@ -119,7 +126,8 @@ function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omi
         </p>
         <div className="list-tools">
           {total > 0 && pager}
-          <ColumnsMenu columns={columns} density={density} onColumns={setColumns} onDensity={changeDensity} />
+          <SortMenu q={q} sort={view.sort} hasAdvisers={hasAdvisers} onSort={setSort} />
+          <ColumnsMenu columns={columns} density={density} onColumns={setColumns} onDensity={changeDensity} hasAdvisers={hasAdvisers} />
         </div>
       </div>
       {!q && total > 0 && (
@@ -156,7 +164,8 @@ function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omi
             columns={columns}
             density={density}
             sort={view.sort}
-            onSort={(sort) => onView({ ...view, sort }, { firstPage: true })}
+            onSort={setSort}
+            hasAdvisers={hasAdvisers}
           />
           {pageCount > 1 && <div className="list-foot">{pager}</div>}
         </>

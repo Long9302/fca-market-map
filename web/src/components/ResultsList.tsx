@@ -1,6 +1,6 @@
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { SearchResponse, SearchResult } from '../api/types'
-import type { SortKey } from '../filters'
+import { effectiveSort } from '../filters'
 import { type ResultsContext, withResults } from '../resultsContext'
 import { firmPath, navigate } from '../router'
 import { titleCase } from '../text'
@@ -19,10 +19,12 @@ interface Props {
   /** Optional columns to show, in menu order. */
   columns?: ColumnId[]
   density?: Density
-  /** Current sort ("name", "-town", ...), and how to change it. Without
-   *  onSort the headers are plain text. */
+  /** Current sort ("name", "-town", "advisers_desc", ...; null: relevance),
+   *  and how to change it. Without onSort the headers are plain text. */
   sort?: string | null
   onSort?: (sort: string | null) => void
+  /** Some firm has an adviser count: the Advisers header sorts. */
+  hasAdvisers?: boolean
 }
 
 const TONE = { active: 'ok', unknown: 'warn' } as const
@@ -37,19 +39,30 @@ function Clip({ text, className }: { text: string | null | undefined; className?
   )
 }
 
-/** Header for a sortable column: a button cycling ascending → descending →
- *  default order. aria-sort says the current state. */
-function SortHeader({ label, k, sort, onSort, className }: {
+/** Header for a sortable column: a button with an arrow for the direction.
+ *  Name and Advisers toggle between their two directions (Advisers starts
+ *  high to low); Location cycles A–Z → Z–A → default order. aria-sort says
+ *  the current state. */
+function SortHeader({ label, asc, desc, words, first = 'asc', cycle = false, sort, onSort, className }: {
   label: string
-  k: SortKey
-  sort: string | null
+  /** The sort values for each direction, e.g. "name" / "-name". */
+  asc: string
+  desc: string
+  /** How each direction reads, e.g. ["A to Z", "Z to A"]. */
+  words: [string, string]
+  first?: 'asc' | 'desc'
+  /** Third click back to the default order. */
+  cycle?: boolean
+  sort: string
   onSort?: (s: string | null) => void
   className?: string
 }) {
-  const dir = sort === k ? 'ascending' : sort === `-${k}` ? 'descending' : null
+  const dir = sort === asc ? 'ascending' : sort === desc ? 'descending' : null
   if (!onSort) return <th scope="col" className={className}>{label}</th>
-  const next = dir === null ? k : dir === 'ascending' ? `-${k}` : null
-  const hint = next === null ? 'default order' : next.startsWith('-') ? 'Z to A' : 'A to Z'
+  const start = first === 'asc' ? asc : desc
+  const next =
+    dir === null ? start : cycle ? (dir === 'ascending' ? desc : null) : dir === 'ascending' ? desc : asc
+  const hint = next === null ? 'default order' : next === asc ? words[0] : words[1]
   return (
     <th scope="col" className={className} aria-sort={dir ?? 'none'}>
       <button type="button" className="sort-button" onClick={() => onSort(next)} title={`Sort: ${hint}`}>
@@ -137,13 +150,16 @@ function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
       return <Clip text={r.district} />
     case 'phone':
       return <Clip text={r.phone} />
+    case 'advisers':
+      return r.advisers === null ? <span className="muted" title="Awaiting FCA Register">—</span> : r.advisers.toLocaleString('en-GB')
   }
 }
 
 /** One page of search results. Up/Down move the selection (from the search
  *  box or the list itself), Enter opens the selected firm, PageUp/PageDown
  *  change page. Each firm link carries its place in the whole result set. */
-export function ResultsList({ data, nav, search, onPageStep, columns = [], density = 'comfortable', sort = null, onSort }: Props) {
+export function ResultsList({ data, nav, search, onPageStep, columns = [], density = 'comfortable', sort = null, onSort, hasAdvisers = false }: Props) {
+  const current = effectiveSort(data.query ?? '', sort)
   const [selected, setSelected] = useState(-1)
   const listRef = useRef<HTMLTableElement>(null)
   const results = data.results
@@ -192,14 +208,28 @@ export function ResultsList({ data, nav, search, onPageStep, columns = [], densi
         >
           <thead>
             <tr aria-rowindex={1}>
-              <SortHeader label="Name" k="name" sort={sort} onSort={onSort} className="col-name" />
-              <SortHeader label="Location" k="town" sort={sort} onSort={onSort} className="col-town" />
+              <SortHeader label="Name" asc="name" desc="-name" words={['A to Z', 'Z to A']} sort={current} onSort={onSort} className="col-name" />
+              <SortHeader label="Location" asc="town" desc="-town" words={['A to Z', 'Z to A']} cycle sort={current} onSort={onSort} className="col-town" />
               <th scope="col" className="col-type">Type</th>
-              {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
-                <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
-                  {c.header}
-                </th>
-              ))}
+              {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) =>
+                c.id === 'advisers' ? (
+                  <SortHeader
+                    key={c.id}
+                    label={c.header}
+                    asc="advisers_asc"
+                    desc="advisers_desc"
+                    words={['low to high', 'high to low']}
+                    first="desc"
+                    sort={current}
+                    onSort={hasAdvisers ? onSort : undefined}
+                    className="col-advisers"
+                  />
+                ) : (
+                  <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
+                    {c.header}
+                  </th>
+                ),
+              )}
               <th scope="col" className="col-status">Status</th>
             </tr>
           </thead>

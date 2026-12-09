@@ -5,6 +5,7 @@ import type { SearchResponse, SearchResult } from '../api/types'
 import { NO_VIEW, fromSearch, listSearch } from '../filters'
 import { titleCase } from '../text'
 import { ColumnsMenu } from './ColumnsMenu'
+import { ADVISERS_LATER, SortMenu } from './SortMenu'
 import {
   COLUMNS_KEY,
   OPTIONAL_COLUMNS,
@@ -38,6 +39,7 @@ function result(over: Partial<SearchResult> = {}): SearchResult {
     region: 'South West',
     district: 'Wiltshire',
     phone: '01234 567890',
+    advisers: 12,
     ...over,
   }
 }
@@ -170,7 +172,7 @@ describe('optional columns', () => {
 
   it('appear between Type and Status in menu order', () => {
     draw([result()], { columns: ALL })
-    expect(headers()).toEqual(['Name', 'Location', 'Type', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
+    expect(headers()).toEqual(['Name', 'Location', 'Type', 'Advisers', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
   })
 
   it('919991 (11.2 Financial Planning Ltd): every optional column has a value', () => {
@@ -188,12 +190,13 @@ describe('optional columns', () => {
           region: 'South West',
           district: 'South Gloucestershire',
           phone: '+44 1454 000000',
+          advisers: 3,
         }),
       ],
       { columns: ALL },
     )
     const tds = [...rows()[0].querySelectorAll('td')].map((td) => td.textContent)
-    expect(tds.slice(3, 7)).toEqual(['BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
+    expect(tds.slice(3, 8)).toEqual(['3', 'BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
     // The FRN sits under the name and the network in the Type column.
     expect(tds[0]).toBe('11.2 Financial Planning Ltd919991')
     expect(tds[2]).toBe('AR · Sense Network')
@@ -228,30 +231,118 @@ describe('density', () => {
   })
 })
 
-describe('sorting by name and town', () => {
-  it('cycles ascending → descending → default, with aria-sort', () => {
-    const onSort = vi.fn()
-    const { rerender } = draw([result()], { onSort, sort: null })
-    const name = () => screen.getByRole('columnheader', { name: /Name/ })
-    expect(name()).toHaveAttribute('aria-sort', 'none')
-    fireEvent.click(within(name()).getByRole('button'))
-    expect(onSort).toHaveBeenLastCalledWith('name')
+describe('sorting from the headers', () => {
+  const list = (props: Partial<Parameters<typeof ResultsList>[0]>, query: string | null = null) => (
+    <ResultsList
+      data={{ ...page([result()]), query }}
+      nav={createRef<ListNav>()}
+      search=""
+      onPageStep={() => {}}
+      columns={['advisers']}
+      hasAdvisers
+      {...props}
+    />
+  )
+  const header = (name: RegExp) => screen.getByRole('columnheader', { name })
 
-    rerender(<ResultsList data={page([result()])} nav={createRef<ListNav>()} search="" onPageStep={() => {}} onSort={onSort} sort="name" />)
-    expect(name()).toHaveAttribute('aria-sort', 'ascending')
-    fireEvent.click(within(name()).getByRole('button'))
+  it('Name toggles A to Z / Z to A with an arrow; it is the order when not searching', () => {
+    const onSort = vi.fn()
+    const { rerender } = render(list({ onSort, sort: null }))
+    // Browsing with no sort: by name, so Name shows ascending.
+    expect(header(/Name/)).toHaveAttribute('aria-sort', 'ascending')
+    expect(header(/Name/)).toHaveTextContent('Name▲')
+    fireEvent.click(within(header(/Name/)).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith('-name')
 
-    rerender(<ResultsList data={page([result()])} nav={createRef<ListNav>()} search="" onPageStep={() => {}} onSort={onSort} sort="-name" />)
-    expect(name()).toHaveAttribute('aria-sort', 'descending')
-    fireEvent.click(within(name()).getByRole('button'))
+    rerender(list({ onSort, sort: '-name' }))
+    expect(header(/Name/)).toHaveAttribute('aria-sort', 'descending')
+    expect(header(/Name/)).toHaveTextContent('Name▼')
+    fireEvent.click(within(header(/Name/)).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('name')
+
+    // Searching with no sort: relevance, so no arrow; a click sorts A to Z.
+    rerender(list({ onSort, sort: null }, 'ltd'))
+    expect(header(/Name/)).toHaveAttribute('aria-sort', 'none')
+    fireEvent.click(within(header(/Name/)).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('name')
+  })
+
+  it('Advisers toggles high to low / low to high, starting high to low', () => {
+    const onSort = vi.fn()
+    const { rerender } = render(list({ onSort, sort: null }))
+    expect(header(/Advisers/)).toHaveAttribute('aria-sort', 'none')
+    fireEvent.click(within(header(/Advisers/)).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('advisers_desc')
+
+    rerender(list({ onSort, sort: 'advisers_desc' }))
+    expect(header(/Advisers/)).toHaveAttribute('aria-sort', 'descending')
+    expect(header(/Advisers/)).toHaveTextContent('Advisers▼')
+    expect(header(/Name/)).toHaveAttribute('aria-sort', 'none')
+    expect(within(header(/Advisers/)).getByRole('button')).toHaveAttribute('title', 'Sort: low to high')
+    fireEvent.click(within(header(/Advisers/)).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('advisers_asc')
+
+    rerender(list({ onSort, sort: 'advisers_asc' }))
+    expect(header(/Advisers/)).toHaveAttribute('aria-sort', 'ascending')
+    expect(header(/Advisers/)).toHaveTextContent('Advisers▲')
+    fireEvent.click(within(header(/Advisers/)).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('advisers_desc')
+  })
+
+  it('Location still cycles A to Z → Z to A → default', () => {
+    const onSort = vi.fn()
+    const { rerender } = render(list({ onSort, sort: 'town' }))
+    fireEvent.click(within(header(/Location/)).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('-town')
+    rerender(list({ onSort, sort: '-town' }))
+    fireEvent.click(within(header(/Location/)).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith(null)
   })
 
-  it('only name and town sort', () => {
-    draw([result()], { onSort: () => {}, columns: ['region', 'phone'] })
+  it('only name, location and advisers sort', () => {
+    render(list({ onSort: () => {}, columns: ['advisers', 'region', 'phone'] }))
     const sortable = within(screen.getByRole('grid')).getAllByRole('columnheader').filter((h) => h.querySelector('button'))
-    expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Location'])
+    expect(sortable.map((h) => h.textContent?.replace(/[▲▼]/g, ''))).toEqual(['Name', 'Location', 'Advisers'])
+  })
+})
+
+describe('Sort by', () => {
+  const options = () =>
+    screen.getAllByRole('option').map((o) => [o.textContent, (o as HTMLOptionElement).disabled, o.getAttribute('title')])
+  const select = () => screen.getByRole('combobox', { name: 'Sort by' })
+
+  it('searching: Relevance is the default; every option on with adviser data', () => {
+    const onSort = vi.fn()
+    render(<SortMenu q="ltd" sort={null} hasAdvisers onSort={onSort} />)
+    expect(select()).toHaveValue('relevance')
+    expect(options()).toEqual([
+      ['Relevance', false, null],
+      ['Name A–Z', false, null],
+      ['Advisers: high to low', false, null],
+      ['Advisers: low to high', false, null],
+    ])
+    fireEvent.change(select(), { target: { value: 'advisers_desc' } })
+    expect(onSort).toHaveBeenLastCalledWith('advisers_desc')
+    fireEvent.change(select(), { target: { value: 'relevance' } })
+    expect(onSort).toHaveBeenLastCalledWith(null)
+  })
+
+  it('no adviser data: the adviser sorts are disabled with the reason', () => {
+    render(<SortMenu q="" sort={null} hasAdvisers={false} onSort={() => {}} />)
+    expect(ADVISERS_LATER).toBe('Available once FCA Register data is loaded')
+    expect(select()).toHaveValue('name')
+    expect(options()).toEqual([
+      ['Relevance', true, 'Applies when searching'],
+      ['Name A–Z', false, null],
+      ['Advisers: high to low', true, ADVISERS_LATER],
+      ['Advisers: low to high', true, ADVISERS_LATER],
+    ])
+  })
+
+  it('a sort set from a header shows as its own option', () => {
+    render(<SortMenu q="" sort="-town" hasAdvisers onSort={() => {}} />)
+    expect(select()).toHaveValue('-town')
+    expect(screen.getByRole('option', { name: 'Location Z–A' })).toBeInTheDocument()
   })
 })
 
@@ -262,6 +353,7 @@ describe('Columns menu', () => {
     const { rerender } = render(<ColumnsMenu columns={[]} density="comfortable" onColumns={onColumns} onDensity={onDensity} />)
     fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
     const dialog = screen.getByRole('dialog', { name: 'Table columns and density' })
+    // No adviser data: Advisers isn't offered.
     expect(within(dialog).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
       'Postcode', 'Region', 'District', 'Phone',
     ])
@@ -278,6 +370,19 @@ describe('Columns menu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
     expect(onColumns).toHaveBeenLastCalledWith([])
     expect(onDensity).toHaveBeenLastCalledWith('comfortable')
+  })
+
+  it('with adviser data: Advisers is offered first and is the default', () => {
+    const onColumns = vi.fn()
+    render(<ColumnsMenu columns={['advisers']} density="comfortable" onColumns={onColumns} onDensity={() => {}} hasAdvisers />)
+    fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
+    expect(screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
+      'Advisers (FCA Register)', 'Postcode', 'Region', 'District', 'Phone',
+    ])
+    expect(screen.getByRole('checkbox', { name: 'Advisers (FCA Register)' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Reset to default' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advisers (FCA Register)' }))
+    expect(onColumns).toHaveBeenLastCalledWith([])
   })
 
   it('Escape closes it', () => {
@@ -301,6 +406,19 @@ describe('remembering columns and density', () => {
     saveDensity('comfortable')
     expect(localStorage.getItem(COLUMNS_KEY)).toBeNull()
     expect(localStorage.getItem(DENSITY_KEY)).toBeNull()
+  })
+
+  it('Advisers shows by default only with adviser data, and never without it', () => {
+    expect(effectiveColumns(null, true)).toEqual(['advisers'])
+    expect(effectiveColumns(null, false)).toEqual([])
+    expect(columnsParam(['advisers'], true)).toBeNull()
+    expect(columnsParam([], true)).toBe('')
+    // A link from a database with adviser data, opened on one without.
+    expect(effectiveColumns('advisers,phone', false)).toEqual(['phone'])
+    expect(effectiveColumns('advisers,phone', true)).toEqual(['advisers', 'phone'])
+    // Taking Advisers away is remembered.
+    saveColumns([], true)
+    expect(effectiveColumns(null, true)).toEqual([])
   })
 
   it('the URL wins over the remembered choice (a shared link shows its view)', () => {

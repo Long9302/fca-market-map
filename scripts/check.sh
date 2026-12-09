@@ -442,10 +442,20 @@ else
         "South West|South Gloucestershire|+44|BS32 4UB|Sense Network" \
         "$(json "$TMP/s11.json" "(lambda r: '|'.join([r['region'], r['district'], r['phone'][:3], r['postcode'], r['network_name']]))(d['results'][0])")"
     # Each Columns menu option names the API field it shows (columns.ts);
-    # the search hit must carry every one, with a value for 919991.
+    # the search hit must carry every one, with a value for 919991 (advisers
+    # is null until the FCA Register has adviser counts).
     fields="$(sed -n "s/.*field: '\([a-z_]*\)'.*/\1/p" web/src/components/columns.ts | paste -sd, -)"
     check "Columns menu fields all in the search hit for 919991 (${fields})" "ok" \
-        "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 4 and all(r.get(f) not in (None, '') for f in fs) else 'missing: ' + ','.join(f for f in fs if r.get(f) in (None, '')))(d['results'][0], '${fields}'.split(','))")"
+        "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 5 and all(f in r and (f == 'advisers' or r[f] not in (None, '')) for f in fs) else 'missing: ' + ','.join(f for f in fs if f not in r or (f != 'advisers' and r[f] in (None, ''))))(d['results'][0], '${fields}'.split(','))")"
+    # No adviser counts on the real database: the list offers no adviser
+    # sorts (meta says 0 counted); the API accepts them and falls back to
+    # name order, as every firm ties.
+    check "adviser sorts off on the real database: 0 counted; advisers_desc = advisers_asc = name order" "0 same same" \
+        "$(json "$TMP/meta.json" "d['firms_with_advisers_counted']") $(for s in advisers_desc advisers_asc; do
+            fetch "/api/search?sort=$s&page=3" "$TMP/sa.json" >/dev/null
+            fetch "/api/search?sort=name&page=3" "$TMP/sn.json" >/dev/null
+            python3 -c "import json; a, b = (json.load(open(f))['results'] for f in ('$TMP/sa.json', '$TMP/sn.json')); print('same' if [r['frn'] for r in a] == [r['frn'] for r in b] and a and all(r['advisers'] is None for r in a) else 'differs')"
+        done | paste -sd' ' -)"
     # A 50-row page stays small and fast, with and without a query or sort.
     for u in "/api/search" "/api/search?q=financial" \
         "/api/search?q=financial&sort=network" "/api/search?sort=-town" \

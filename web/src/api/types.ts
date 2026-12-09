@@ -26,6 +26,8 @@ export interface SearchResult {
   region: string | null
   district: string | null
   phone: string | null
+  /** Client-facing advisers from the FCA Register; null until counted. */
+  advisers: number | null
 }
 
 export interface SearchResponse {

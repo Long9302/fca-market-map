@@ -1,16 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { type ColumnId, DEFAULT_COLUMNS, DEFAULT_DENSITY, type Density, OPTIONAL_COLUMNS, sameColumns } from './columns'
+import { type ColumnId, DEFAULT_DENSITY, type Density, defaultColumns, offeredColumns, sameColumns } from './columns'
 
 interface Props {
   columns: ColumnId[]
   density: Density
   onColumns: (cols: ColumnId[]) => void
   onDensity: (d: Density) => void
+  /** Some firm has an adviser count: offer (and default to) Advisers. */
+  hasAdvisers?: boolean
 }
 
 /** "Columns" button opening checkboxes for the optional columns, the row
  *  density, and Reset to default. Escape or a click outside closes it. */
-export function ColumnsMenu({ columns, density, onColumns, onDensity }: Props) {
+export function ColumnsMenu({ columns, density, onColumns, onDensity, hasAdvisers = false }: Props) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -36,9 +38,10 @@ export function ColumnsMenu({ columns, density, onColumns, onDensity }: Props) {
     }
   }, [open])
 
+  const offered = offeredColumns(hasAdvisers)
   const toggle = (c: ColumnId) =>
-    onColumns(OPTIONAL_COLUMNS.map((o) => o.id).filter((x) => (x === c ? !columns.includes(c) : columns.includes(x))))
-  const isDefault = sameColumns(columns, DEFAULT_COLUMNS) && density === DEFAULT_DENSITY
+    onColumns(offered.map((o) => o.id).filter((x) => (x === c ? !columns.includes(c) : columns.includes(x))))
+  const isDefault = sameColumns(columns, defaultColumns(hasAdvisers)) && density === DEFAULT_DENSITY
   const extra = columns.length
 
   return (
@@ -59,7 +62,7 @@ export function ColumnsMenu({ columns, density, onColumns, onDensity }: Props) {
         <div id={id} role="dialog" aria-label="Table columns and density" className="columns-pop">
           <fieldset>
             <legend>Add columns</legend>
-            {OPTIONAL_COLUMNS.map((c) => (
+            {offered.map((c) => (
               <label key={c.id} className="check">
                 <input type="checkbox" checked={columns.includes(c.id)} onChange={() => toggle(c.id)} />
                 <span>{c.label}</span>
@@ -80,7 +83,7 @@ export function ColumnsMenu({ columns, density, onColumns, onDensity }: Props) {
             className="link-button columns-reset"
             disabled={isDefault}
             onClick={() => {
-              onColumns(DEFAULT_COLUMNS)
+              onColumns(defaultColumns(hasAdvisers))
               onDensity(DEFAULT_DENSITY)
             }}
           >

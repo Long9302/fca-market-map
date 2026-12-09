@@ -122,6 +122,8 @@ pub struct SearchResult {
     region: Option<String>,
     district: Option<String>,
     phone: Option<String>,
+    /// Client-facing advisers from the FCA Register; null until counted.
+    advisers: Option<i64>,
 }
 
 /// The select list and joins for [`SearchResult`] rows; read with
@@ -129,7 +131,8 @@ pub struct SearchResult {
 fn result_select() -> String {
     format!(
         "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active,
-                n.name, m.network_frn, m.link_source, f.region, f.district, c.phone
+                n.name, m.network_frn, m.link_source, f.region, f.district, c.phone,
+                f.client_facing_count
          FROM firm f {CONTACT_JOIN} {links}",
         status = status_label_sql(),
         links = link_join()
@@ -157,19 +160,30 @@ fn result_row(
         region: r.get(10)?,
         district: r.get(11)?,
         phone: r.get(12)?,
+        advisers: r.get(13)?,
     })
 }
 
-/// Columns the list can be sorted by (`sort=name`, `sort=-town`, ...).
+/// Columns the list can be sorted by: `sort=name`, `sort=-town`, ...
+/// (a leading `-` reverses), `advisers_desc` / `advisers_asc`, or
+/// `relevance` (the default: ranked when searching, else by name).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SortKey {
     Name,
     Town,
     Network,
+    Advisers,
 }
 
 impl SortKey {
-    fn parse(value: &str) -> Result<(SortKey, bool), String> {
+    /// `None` for relevance (the default order).
+    fn parse(value: &str) -> Result<Sort, String> {
+        match value {
+            "relevance" => return Ok(None),
+            "advisers_desc" => return Ok(Some((SortKey::Advisers, true))),
+            "advisers_asc" => return Ok(Some((SortKey::Advisers, false))),
+            _ => {}
+        }
         let (desc, key) = match value.strip_prefix('-') {
             Some(k) => (true, k),
             None => (false, value),
@@ -180,11 +194,12 @@ impl SortKey {
             "network" => SortKey::Network,
             _ => {
                 return Err(format!(
-                    "sort must be name, town or network (optionally with a leading -), got {value:?}"
+                    "sort must be relevance, advisers_desc, advisers_asc, or name, town or network \
+                     (optionally with a leading -), got {value:?}"
                 ));
             }
         };
-        Ok((key, desc))
+        Ok(Some((key, desc)))
     }
 
     /// SQL for the sort value: blank counts as missing.
@@ -193,7 +208,24 @@ impl SortKey {
             SortKey::Name => "NULLIF(TRIM(f.name), '')",
             SortKey::Town => "NULLIF(TRIM(c.town), '')",
             SortKey::Network => "n.name",
+            SortKey::Advisers => "f.client_facing_count",
         }
+    }
+
+    /// ORDER BY for this sort over `f` (with `c` and `n` joined): missing
+    /// values last in either direction, then name and FRN so the order is
+    /// total and pages join up.
+    fn order_sql(self, desc: bool) -> String {
+        let v = self.sql();
+        let cmp = match self {
+            SortKey::Advisers => v.to_string(),
+            _ => format!("LOWER({v})"),
+        };
+        let dir = if desc { "DESC" } else { "ASC" };
+        format!(
+            "{v} IS NULL, {cmp} {dir},
+             NULLIF(TRIM(f.name), '') IS NULL, LOWER(TRIM(f.name)), f.frn"
+        )
     }
 }
 
@@ -202,6 +234,20 @@ fn network_names(conn: &Connection) -> rusqlite::Result<HashMap<String, Option<S
     let mut stmt = conn.prepare(&format!("SELECT f.frn, n.name FROM firm f {}", link_join()))?;
     stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect()
+}
+
+/// Every firm's adviser count, for sorting search hits by advisers.
+fn adviser_counts(conn: &Connection) -> rusqlite::Result<HashMap<String, Option<i64>>> {
+    let mut stmt = conn.prepare("SELECT frn, client_facing_count FROM firm")?;
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+/// A sort value: text (compared lower-cased) or a count.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum SortValue {
+    Count(i64),
+    Text(String),
 }
 
 /// Lower-cased, trimmed, None when blank: how sort values compare.
@@ -236,7 +282,7 @@ fn filtered_frns(conn: &Connection, filters: &Filters) -> rusqlite::Result<HashS
 pub struct Paging {
     pub page: usize,
     pub size: usize,
-    pub sort: Option<(SortKey, bool)>,
+    pub sort: Sort,
 }
 
 /// Take `page`, `page_size` and `sort` out of the query pairs (the rest are filters).
@@ -258,7 +304,7 @@ pub fn split_paging(pairs: &[(String, String)]) -> Result<(Paging, Vec<(String, 
         };
         match key.as_str() {
             "page" => paging.page = num()?,
-            "sort" => paging.sort = Some(SortKey::parse(value.trim())?),
+            "sort" => paging.sort = SortKey::parse(value.trim())?,
             "page_size" => {
                 paging.size = num()?;
                 if paging.size > MAX_PAGE_SIZE {
@@ -271,7 +317,24 @@ pub fn split_paging(pairs: &[(String, String)]) -> Result<(Paging, Vec<(String, 
     Ok((paging, rest))
 }
 
-/// `GET /api/search?q=...&filters&page=1&page_size=50`: one page of the
+/// A parsed `sort`: key and descending; None for relevance.
+pub type Sort = Option<(SortKey, bool)>;
+
+/// Take `sort` out of the query pairs (for the export, which has no pages).
+pub fn split_sort(pairs: &[(String, String)]) -> Result<(Sort, Vec<(String, String)>), String> {
+    let mut sort = None;
+    let mut rest = Vec::new();
+    for (key, value) in pairs {
+        if key == "sort" {
+            sort = SortKey::parse(value.trim())?;
+        } else {
+            rest.push((key.clone(), value.clone()));
+        }
+    }
+    Ok((sort, rest))
+}
+
+/// `GET /api/search?q=...&filters&page=1&page_size=50&sort=`: one page of the
 /// firms passing the filters, ranked as by `fca-map search` when `q` is
 /// given, else listed active first, then by name and FRN. Both orders are
 /// total (FRN breaks ties), so pages never overlap or skip firms. `total`
@@ -299,15 +362,25 @@ pub async fn search(
                         SortKey::Network => network_names(conn)?,
                         _ => HashMap::new(),
                     };
+                    let advisers = match key {
+                        SortKey::Advisers => adviser_counts(conn)?,
+                        _ => HashMap::new(),
+                    };
+                    let text = |v: Option<&str>| sort_value(v).map(SortValue::Text);
                     let mut keyed: Vec<_> = hits
                         .into_iter()
                         .map(|h| {
                             let v = match key {
-                                SortKey::Name => sort_value(h.name.as_deref()),
-                                SortKey::Town => sort_value(h.town.as_deref()),
+                                SortKey::Name => text(h.name.as_deref()),
+                                SortKey::Town => text(h.town.as_deref()),
                                 SortKey::Network => {
-                                    sort_value(networks.get(&h.frn).and_then(|n| n.as_deref()))
+                                    text(networks.get(&h.frn).and_then(|n| n.as_deref()))
                                 }
+                                SortKey::Advisers => advisers
+                                    .get(&h.frn)
+                                    .copied()
+                                    .flatten()
+                                    .map(SortValue::Count),
                             };
                             (v, sort_value(h.name.as_deref()), h)
                         })
@@ -356,14 +429,7 @@ pub async fn search(
                 let (cond, mut params) = filters.sql();
                 let order = match paging.sort {
                     None => "f.name, f.frn".to_string(),
-                    Some((key, desc)) => {
-                        let v = key.sql();
-                        let dir = if desc { "DESC" } else { "ASC" };
-                        format!(
-                            "{v} IS NULL, LOWER({v}) {dir},
-                             NULLIF(TRIM(f.name), '') IS NULL, LOWER(TRIM(f.name)), f.frn"
-                        )
-                    }
+                    Some((key, desc)) => key.order_sql(desc),
                 };
                 let sql = format!(
                     "{select} WHERE {cond} ORDER BY {order} LIMIT ? OFFSET ?",
@@ -956,13 +1022,20 @@ pub const EXPORT_COLUMNS: [&str; 21] = [
     "fca_url",
 ];
 
-/// `GET /api/export.csv?filters`: one row per firm passing the filters. Text
-/// cells get [`formula_safe`]; numeric columns are written as stored.
+/// `GET /api/export.csv?filters&sort=`: one row per firm passing the
+/// filters, in the list's `sort` order (by FRN without one, or for
+/// relevance: the export ignores search text). Text cells get
+/// [`formula_safe`]; numeric columns are written as stored.
 pub async fn export_csv(
     State(st): State<AppState>,
     Query(pairs): Pairs,
 ) -> Result<Response, ApiError> {
+    let (sort, pairs) = split_sort(&pairs).map_err(ApiError::BadRequest)?;
     let ApiQuery { filters, .. } = parse(&pairs)?;
+    let order = match sort {
+        Some((key, desc)) => key.order_sql(desc),
+        None => "f.frn".to_string(),
+    };
     let body = with_db(&st, move |conn| {
         let (cond, params) = filters.sql();
         let sql = format!(
@@ -979,7 +1052,7 @@ pub async fn export_csv(
                     f.source, f.fca_url
              FROM firm f {links} {CONTACT_JOIN}
              WHERE {cond}
-             ORDER BY f.frn",
+             ORDER BY {order}",
             status = status_label_sql(),
             links = link_join()
         );

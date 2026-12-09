@@ -138,6 +138,30 @@ else
         "$(curl -s -o "$TMP/meta.json" "$B/api/meta"; json "$TMP/meta.json" "d['is_demo']")"
     check "/api/firms/$STAFF_FIRM advisers" "1 mixed" \
         "$(curl -s -o "$TMP/f.json" "$B/api/firms/$STAFF_FIRM"; json "$TMP/f.json" "d['advisers']['count'], d['advice_focus']" | tr -d "(),'")"
+
+    # Sorting by advisers: most first (or fewest), no count last, ties by
+    # name; pages join up; the export follows the sort.
+    check "sort=advisers_desc: first firm has the most advisers" \
+        "$(q "SELECT frn FROM firm WHERE client_facing_count IS NOT NULL ORDER BY client_facing_count DESC, LOWER(TRIM(name)), frn LIMIT 1")" \
+        "$(curl -s -o "$TMP/sd.json" "$B/api/search?sort=advisers_desc&page_size=200"; json "$TMP/sd.json" "d['results'][0]['frn']")"
+    for sort in advisers_desc advisers_asc; do
+        curl -s -o "$TMP/so.json" "$B/api/search?sort=$sort&page_size=200"
+        check "sort=$sort: order = database (no count last, ties by name)" \
+            "$(q "SELECT frn FROM firm ORDER BY client_facing_count IS NULL, client_facing_count $( [ $sort = advisers_desc ] && echo DESC || echo ASC), LOWER(TRIM(name)), frn" | paste -sd, -)" \
+            "$(json "$TMP/so.json" "','.join(r['frn'] for r in d['results'])")"
+        check "sort=$sort: firms without a count are last" "$(q "SELECT COUNT(*) FROM firm WHERE client_facing_count IS NULL")" \
+            "$(json "$TMP/so.json" "len(d['results']) - next((i for i, r in enumerate(d['results']) if r['advisers'] is None), len(d['results']))")"
+        walked=""
+        for page in 1 2 3 4 5; do
+            curl -s -o "$TMP/sp.json" "$B/api/search?sort=$sort&page=$page&page_size=10"
+            walked="$walked$(json "$TMP/sp.json" "''.join(r['frn'] + ',' for r in d['results'])")"
+        done
+        check "sort=$sort: pages of 10 join up (no duplicates or gaps)" \
+            "$(json "$TMP/so.json" "','.join(r['frn'] for r in d['results'])")" "${walked%,}"
+        check "sort=$sort: the CSV export follows the sort" \
+            "$(json "$TMP/so.json" "','.join(r['frn'] for r in d['results'])")" \
+            "$(curl -s "$B/api/export.csv?sort=$sort" | python3 -c "import csv,sys; print(','.join(r[0] for r in list(csv.reader(sys.stdin))[1:]))")"
+    done
     kill "$SERVER_PID" 2>/dev/null
     wait "$SERVER_PID" 2>/dev/null
     SERVER_PID=""

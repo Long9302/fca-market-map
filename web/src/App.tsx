@@ -76,7 +76,7 @@ export default function App() {
 
   const actions =
     route.page === 'list' ? (
-      <ExportButton filters={filters} />
+      <ExportButton filters={filters} sort={view.sort} />
     ) : route.page === 'firm' ? (
       <a className="btn" href={registerSearchUrl(route.frn)} target="_blank" rel="noopener noreferrer">
         View on FCA Register <span aria-hidden="true">↗</span>

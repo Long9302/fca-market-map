@@ -271,6 +271,10 @@ async fn pages_join_up_without_duplicates_or_gaps() {
         "sort=network",
         "q=ltd&sort=-network",
         "q=advice&sort=town",
+        "sort=relevance",
+        "q=ltd&sort=relevance",
+        "sort=advisers_desc",
+        "q=advice&sort=advisers_asc",
     ];
     for case in cases {
         let sep = if case.is_empty() { "" } else { "&" };
@@ -341,6 +345,9 @@ async fn bad_paging_is_400() {
         "sort=postcode",
         "sort=--name",
         "sort=",
+        "sort=advisers",
+        "sort=-advisers_desc",
+        "sort=-relevance",
     ] {
         let resp = s.get(&format!("/api/search?{bad}")).await;
         assert_eq!(resp.status(), 400, "{bad}");
@@ -438,6 +445,7 @@ async fn search_hits_carry_every_column_field() {
             keys,
             [
                 "active_state",
+                "advisers",
                 "district",
                 "frn",
                 "is_active",
@@ -1726,4 +1734,105 @@ async fn active_only_from_old_links_is_ignored() {
     assert_eq!(states, ["active".to_string(), "unknown".to_string()].into());
     let o = s.json("/api/overview").await;
     assert!(o.get("by_active").is_none());
+}
+
+/// The adviser sorts on the demo database (which has adviser counts):
+/// most advisers first (or fewest), firms without a count last either way,
+/// ties by name; pages join up; the export follows the sort.
+#[tokio::test]
+async fn demo_sorts_by_advisers() {
+    let s = Server::start_demo().await;
+    let all = s.json("/api/search?page_size=200").await;
+    let total = all["total"].as_u64().unwrap() as usize;
+    let max = all["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["advisers"].as_i64())
+        .max()
+        .unwrap();
+    let uncounted = all["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["advisers"].is_null())
+        .count();
+    assert!(uncounted > 0, "the demo has a firm without a count");
+    for (sort, desc) in [("advisers_desc", true), ("advisers_asc", false)] {
+        for base in ["", "q=ltd&"] {
+            let v = s
+                .json(&format!("/api/search?{base}sort={sort}&page_size=200"))
+                .await;
+            let rows = v["results"].as_array().unwrap();
+            let counts: Vec<Option<i64>> = rows.iter().map(|r| r["advisers"].as_i64()).collect();
+            let known = counts.iter().take_while(|c| c.is_some()).count();
+            assert!(
+                counts[known..].iter().all(Option::is_none),
+                "no count last: {base}{sort}: {counts:?}"
+            );
+            for (i, pair) in rows[..known].windows(2).enumerate() {
+                let (a, b) = (counts[i].unwrap(), counts[i + 1].unwrap());
+                assert!(
+                    if desc { a >= b } else { a <= b },
+                    "{base}{sort}: {counts:?}"
+                );
+                if a == b {
+                    let name = |r: &Value| r["name"].as_str().unwrap().trim().to_lowercase();
+                    assert!(
+                        name(&pair[0]) <= name(&pair[1]),
+                        "ties by name: {base}{sort}"
+                    );
+                }
+            }
+            if base.is_empty() {
+                assert_eq!(rows.len(), total);
+                if desc {
+                    assert_eq!(counts[0], Some(max), "most advisers first");
+                }
+                assert_eq!(total - known, uncounted, "every uncounted firm is last");
+            }
+            // Pages of 7 join up to the same order.
+            let one = frns(&v, "results", "frn");
+            let mut walked = Vec::new();
+            for page in 1..=one.len().div_ceil(7) {
+                let p = s
+                    .json(&format!(
+                        "/api/search?{base}sort={sort}&page={page}&page_size=7"
+                    ))
+                    .await;
+                walked.extend(frns(&p, "results", "frn"));
+            }
+            assert_eq!(walked, one, "pages join up: {base}{sort}");
+            // The export (filters only) follows the sort.
+            if base.is_empty() {
+                let csv = s
+                    .get(&format!("/api/export.csv?sort={sort}"))
+                    .await
+                    .text()
+                    .await
+                    .unwrap();
+                let exported: Vec<String> = csv
+                    .lines()
+                    .skip(1)
+                    .map(|l| l.split(',').next().unwrap().to_string())
+                    .collect();
+                assert_eq!(exported, one, "export follows {sort}");
+            }
+        }
+    }
+    // Relevance is the default order; the export rejects a bad sort.
+    assert_eq!(
+        frns(
+            &s.json("/api/search?q=ltd&sort=relevance&page_size=200")
+                .await,
+            "results",
+            "frn"
+        ),
+        frns(
+            &s.json("/api/search?q=ltd&page_size=200").await,
+            "results",
+            "frn"
+        ),
+    );
+    assert_eq!(s.get("/api/export.csv?sort=advisers").await.status(), 400);
 }
