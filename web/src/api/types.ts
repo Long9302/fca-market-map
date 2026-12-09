@@ -2,8 +2,9 @@ import type { FeatureCollection, Point } from 'geojson'
 
 // Types for the JSON returned by `fca-map serve` (src/serve/api.rs).
 
-/** "closed" = no longer authorised; "unknown" still counts as active. */
-export type ActiveState = 'active' | 'closed' | 'unknown'
+/** "active" for seed firms (closed ones aren't loaded); "unknown" for
+ *  network stubs, whose status isn't in the seed. */
+export type ActiveState = 'active' | 'unknown'
 
 export interface SearchResult {
   frn: string
@@ -13,7 +14,6 @@ export interface SearchResult {
   type: string | null
   status: string | null
   is_active: boolean | null
-  active: boolean
   active_state: ActiveState
   /** Why it matched; null when browsing by filters only. */
   match: 'frn' | 'name' | 'postcode' | 'town' | 'word' | 'text' | null
@@ -66,7 +66,6 @@ export interface FilterOptions {
   type: string[]
   status: string[]
   service: string[]
-  active_only: { default: boolean }
   has_location: { values: boolean[]; default: boolean | null }
 }
 
@@ -129,7 +128,6 @@ export interface Firm {
   is_network: boolean
   is_directly_authorised: boolean | null
   is_active: boolean | null
-  active: boolean
   active_state: ActiveState
   client_facing_count: number | null
   client_facing_source: string
@@ -187,7 +185,6 @@ export interface MapFirmProps {
   town: string | null
   type: string | null
   is_active: boolean | null
-  active: boolean
   active_state: ActiveState
   network_frn: string | null
   /** Third-party seed estimate (a number or a band like "11-50"); never a
@@ -262,8 +259,6 @@ export interface OverviewResponse {
   total: number
   by_type: { type: string | null; count: number }[]
   by_status: { status: string | null; count: number }[]
-  /** "unknown" still counts as active. */
-  by_active: { active: number; closed: number; unknown: number }
   top_networks: { network_frn: string; name: string | null; members: number }[]
   by_region: { region: string | null; count: number }[]
   placement: { placed: number; not_placed: number }

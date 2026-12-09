@@ -16,7 +16,7 @@ use super::filters::{self, ApiQuery, Facet, Filters, status_label_sql};
 use super::people::{self, Measure};
 use super::{ApiError, AppState, with_db};
 use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
-use crate::search::{self, MatchKind, counts_as_active};
+use crate::search::{self, MatchKind};
 
 /// Results per page of /api/search, by default and at most.
 pub const PAGE_SIZE: usize = 50;
@@ -32,11 +32,11 @@ pub(super) fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, ApiError> {
     filters::parse(pairs).map_err(ApiError::BadRequest)
 }
 
-/// "active", "closed" or "unknown" (unknown still counts as active).
+/// "active" for seed firms (closed ones aren't loaded), "unknown" for
+/// network stubs, whose status isn't in the seed.
 pub fn active_state(is_active: Option<bool>) -> &'static str {
     match is_active {
-        Some(true) => "active",
-        Some(false) => "closed",
+        Some(_) => "active",
         None => "unknown",
     }
 }
@@ -115,7 +115,6 @@ pub struct SearchResult {
     firm_type: Option<String>,
     status: Option<String>,
     is_active: Option<bool>,
-    active: bool,
     active_state: &'static str,
     /// Why it matched; null when browsing by filters with no query.
     #[serde(rename = "match")]
@@ -156,7 +155,6 @@ fn result_row(
         firm_type: r.get(4)?,
         status: r.get(5)?,
         is_active,
-        active: counts_as_active(is_active),
         active_state: active_state(is_active),
         match_kind,
         network_name: r.get(7)?,
@@ -363,7 +361,7 @@ pub async fn search(
             None => {
                 let (cond, mut params) = filters.sql();
                 let order = match paging.sort {
-                    None => "COALESCE(f.is_active, 1) DESC, f.name, f.frn".to_string(),
+                    None => "f.name, f.frn".to_string(),
                     Some((key, desc)) => {
                         let v = key.sql();
                         let dir = if desc { "DESC" } else { "ASC" };
@@ -445,7 +443,6 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         "is_network": is_network,
         "is_directly_authorised": r.get::<_, Option<bool>>(8)?,
         "is_active": is_active,
-        "active": counts_as_active(is_active),
         "active_state": active_state(is_active),
         "client_facing_count": r.get::<_, Option<i64>>(10)?,
         "client_facing_source": r.get::<_, String>(11)?,
@@ -620,7 +617,6 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
                         "town": r.get::<_, Option<String>>(8)?,
                         "type": r.get::<_, Option<String>>(2)?,
                         "is_active": is_active,
-                        "active": counts_as_active(is_active),
                         "active_state": active_state(is_active),
                         "network_frn": r.get::<_, Option<String>>(4)?,
                         "employee_count_estimate": json_value(r.get(5)?),
@@ -745,13 +741,6 @@ fn overview_json(
         "SELECT {}, COUNT(*) FROM sel f GROUP BY 1 ORDER BY 2 DESC, 1",
         status_label_sql()
     ))?;
-    let mut by_active = json!({ "active": 0, "closed": 0, "unknown": 0 });
-    for (state, n) in counts(
-        "SELECT CASE is_active WHEN 1 THEN 'active' WHEN 0 THEN 'closed' ELSE 'unknown' END,
-                COUNT(*) FROM sel GROUP BY 1",
-    )? {
-        by_active[state.unwrap_or_default()] = n.into();
-    }
     let by_region = counts("SELECT region, COUNT(*) FROM sel GROUP BY 1 ORDER BY 2 DESC, 1")?;
 
     let mut stmt = conn.prepare(&format!(
@@ -865,7 +854,6 @@ fn overview_json(
             "client_facing": size_measure(&rows, "client_facing_count")?,
         },
         "by_status": labelled("status", by_status),
-        "by_active": by_active,
         "top_networks": top_networks,
         "by_region": labelled("region", by_region),
         "placement": { "placed": placed, "not_placed": total - placed },
@@ -1044,7 +1032,6 @@ pub async fn filter_options(
                 status_label_sql()
             ))?,
             "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?,
-            "active_only": { "default": true },
             "has_location": { "values": [true, false], "default": null },
             "counts": counts,
         })))
@@ -1146,7 +1133,7 @@ pub async fn export_csv(
         let (cond, params) = filters.sql();
         let sql = format!(
             "SELECT f.frn, f.name, {status},  f.type,
-                    CASE f.is_active WHEN 1 THEN 'active' WHEN 0 THEN 'closed' ELSE 'unknown' END,
+                    CASE WHEN f.is_active IS NULL THEN 'unknown' ELSE 'active' END,
                     CASE WHEN m.network_frn IS NOT NULL THEN n.name
                          WHEN EXISTS (SELECT 1 FROM data_issue d WHERE d.frn = f.frn
                                       AND d.issue = '{ISSUE_SELF_REFERENCE}') THEN '{NETWORK_UNKNOWN}'

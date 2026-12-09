@@ -40,7 +40,9 @@ pub fn firm_type(status: Option<&str>, is_network: bool) -> &'static str {
     }
 }
 
-/// Inactive if the status is missing/blank or starts with "No longer".
+/// Inactive if the status is missing/blank or starts with "No longer". Such
+/// firms aren't loaded (see [`is_current`]), so every loaded seed firm is
+/// active.
 pub fn is_active(status: Option<&str>) -> bool {
     status.is_some_and(|s| !s.to_lowercase().starts_with("no longer"))
 }
@@ -188,9 +190,33 @@ pub fn in_scope(firm: &SeedFirm) -> bool {
         .iter()
         .all(|s| firm.services.iter().any(|x| x == s))
 }
+
+/// Seed statuses of firms that have closed or are closing: never loaded.
+pub const REMOVED_STATUSES: [&str; 3] = [
+    "No longer authorised",
+    "No longer registered as an Appointed Representative",
+    "Authorised - applied to cancel",
+];
+
+/// A seed firm is current (loaded) only if it has a status and it isn't
+/// one of [`REMOVED_STATUSES`]. Network stubs aren't seed rows, so they
+/// stay whatever this says.
+pub fn is_current(firm: &SeedFirm) -> bool {
+    firm.regulatory_status
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| {
+            !s.is_empty() && !REMOVED_STATUSES.iter().any(|r| r.eq_ignore_ascii_case(s))
+        })
+}
+
+/// A seed firm is loaded only if it is in scope and current.
+pub fn is_loaded(firm: &SeedFirm) -> bool {
+    in_scope(firm) && is_current(firm)
+}
 pub const FOCUS_PURE: &str = "pure";
 pub const FOCUS_MIXED: &str = "mixed";
-/// A firm typed Directly authorised (closed ones included) that has a network
+/// A firm typed Directly authorised that has a network
 /// link or names a network in the seed: its status and network disagree.
 pub const ISSUE_STATUS_NETWORK_CONFLICT: &str = "status_network_conflict";
 
@@ -445,14 +471,15 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         .collect();
     let stubs = stub_display_names(&networks, &seed_names);
 
-    // Leave out-of-scope seed firms out entirely: no firm row, contacts,
-    // services, links or issues. Networks and stubs were worked out from
-    // every seed row above, so each network stub is still created; a link
-    // to a seed network that is itself out of scope is dropped.
+    // Leave out-of-scope and closed (or closing, or status-less) seed firms
+    // out entirely: no firm row, contacts, services, links or issues.
+    // Networks and stubs were worked out from every seed row above, so each
+    // network stub is still created; a link to a seed network that is itself
+    // not loaded is dropped.
     let (rows, links): (Vec<_>, Vec<_>) = rows
         .into_iter()
         .zip(links)
-        .filter(|((_, firm), _)| in_scope(firm))
+        .filter(|((_, firm), _)| is_loaded(firm))
         .unzip();
     let loaded: HashSet<&str> = rows.iter().map(|(frn, _)| frn.as_str()).collect();
     multi_postcode.retain(|(frn, _)| loaded.contains(frn.as_str()));

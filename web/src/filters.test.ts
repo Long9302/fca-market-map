@@ -12,3 +12,15 @@ describe('size, focus and prospect filters', () => {
     expect(fromSearch('?prospects=staff').filters.prospects).toBeNull()
   })
 })
+
+describe('closed firms are gone', () => {
+  it('active_only in an old link is ignored, and never written', () => {
+    for (const v of ['false', 'true']) {
+      const { filters } = fromSearch(`?active_only=${v}&region=London`)
+      expect(filters).toEqual({ ...DEFAULT_FILTERS, region: ['London'] })
+      expect(toParams('', filters).toString()).toBe('region=London')
+      expect(activeFilterCount(filters)).toBe(1)
+    }
+    expect('active_only' in DEFAULT_FILTERS).toBe(false)
+  })
+})

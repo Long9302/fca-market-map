@@ -9,13 +9,12 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 11] = [
+pub const FILTER_KEYS: [&str; 10] = [
     "network",
     "region",
     "type",
     "status",
     "service",
-    "active_only",
     "has_location",
     "advisers",
     "headcount",
@@ -63,7 +62,7 @@ fn band_range(value: &str) -> Option<(i64, i64)> {
         .map(|b| (b.1, b.2))
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filters {
     /// Network FRNs: firms that are members of any of these networks (the
     /// network firms themselves are not members). Repeat the key or separate
@@ -75,8 +74,6 @@ pub struct Filters {
     /// matches network stubs).
     pub status: Vec<String>,
     pub service: Vec<String>,
-    /// Default true: drop closed firms; unknown (NULL) counts as active.
-    pub active_only: bool,
     pub has_location: Option<bool>,
     /// Adviser size bands (FCA client-facing count), e.g. "2-5".
     pub advisers: Vec<String>,
@@ -86,24 +83,6 @@ pub struct Filters {
     pub focus: Vec<String>,
     /// Only best prospects, sized by this measure.
     pub prospects: Option<Measure>,
-}
-
-impl Default for Filters {
-    fn default() -> Self {
-        Self {
-            network: Vec::new(),
-            region: Vec::new(),
-            firm_type: Vec::new(),
-            status: Vec::new(),
-            service: Vec::new(),
-            active_only: true,
-            has_location: None,
-            advisers: Vec::new(),
-            headcount: Vec::new(),
-            focus: Vec::new(),
-            prospects: None,
-        }
-    }
 }
 
 /// The status shown for a firm: its seed status, or "Unknown (not in seed)"
@@ -149,7 +128,8 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "type" => f.firm_type.push(value.to_string()),
             "status" => f.status.push(value.to_string()),
             "service" => f.service.push(value.to_string()),
-            "active_only" => f.active_only = parse_bool(key, value)?,
+            // Closed firms aren't loaded any more; old links still work.
+            "active_only" => {}
             "has_location" => f.has_location = Some(parse_bool(key, value)?),
             "advisers" | "headcount" => {
                 for band in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -265,9 +245,6 @@ impl Filters {
             "EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service IN ({}))",
             &self.service,
         );
-        if self.active_only {
-            conds.push("COALESCE(f.is_active, 1) = 1".to_string());
-        }
         if let Some(placed) = self.has_location {
             conds.push(format!("f.has_location = {}", i64::from(placed)));
         }

@@ -17,46 +17,44 @@ SEED=data/gtm-firms-firm-only.json
 DB=data/market.sqlite
 RAW=data/raw.sqlite
 
-# Loader. Only seed firms offering advisory, retirement planning and
-# investment are loaded; network stubs are all kept.
-EXP_SEED_FIRMS=3532
-EXP_ALL_FIRMS=3638
-# status|count for seed firms ("" = NULL)
+# Loader. Only current seed firms offering advisory, retirement planning
+# and investment are loaded (no closed, cancelling or status-less ones);
+# network stubs are all kept.
+EXP_SEED_FIRMS=3385
+EXP_ALL_FIRMS=3491
+# status|count for seed firms
 EXP_STATUSES="Authorised|1820
-Appointed Representative|1565
-No longer registered as an Appointed Representative|76
-No longer authorised|48
-Authorised - applied to cancel|18
-|5"
-EXP_TYPES="Appointed Representative|1641
-Directly authorised|1843
+Appointed Representative|1565"
+# Seed statuses that are never loaded (nor a missing status).
+REMOVED_STATUSES="'No longer authorised', 'No longer registered as an Appointed Representative', 'Authorised - applied to cancel'"
+EXP_TYPES="Appointed Representative|1565
+Directly authorised|1772
 Network|154"
-EXP_INACTIVE_SEED=129
 EXP_STUBS=106
-EXP_LINK_SEED_FRN=1557
-EXP_LINK_NAME_INFERRED=43
-EXP_MEMBERS="195351=861 440703=105 461598=103 408285=63 465124=62 197107=57"
+EXP_LINK_SEED_FRN=1490
+EXP_LINK_NAME_INFERRED=41
+EXP_MEMBERS="195351=835 440703=100 461598=103 408285=59 465124=61 197107=56"
 # Advice focus: mixed = lists accountancy, legal or software.
-EXP_FOCUS="mixed|266
-pure|3266"
+EXP_FOCUS="mixed|251
+pure|3134"
 EXP_CLIENT_FACING_FILLED=0
 
 # Postcodes / geocoding
-EXP_PLACED=3440
-EXP_UNPLACED=198
+EXP_PLACED=3298
+EXP_UNPLACED=193
 MAX_FIRMS_PER_SHARED_COORD=10
-EXP_ISSUES="invalid_postcode|7
-multiple_postcodes|333
+EXP_ISSUES="invalid_postcode|6
+multiple_postcodes|319
 network_name_unlinked|6
 network_self_reference|4
-postcodes_far_apart|76
-seed_location_over_1km|1629
-status_network_conflict|6"
+postcodes_far_apart|71
+seed_location_over_1km|1540
+status_network_conflict|1"
 # seed vs postcodes.io distance bands: 0-1, 1-5, 5-20, 20-100, >100 km
-EXP_BANDS="1811 1057 332 160 80"
+EXP_BANDS="1758 997 324 143 76"
 # Multiple-postcode spot checks: FRNs with / without postcodes_far_apart,
 # and a firm placed at its second listed postcode (first not found).
-FAR_APART_FRNS="571082"
+FAR_APART_FRNS="1005889"
 NOT_FAR_APART_FRNS="554295 795169 831039"
 REPICKED_FRN=987338
 REPICKED_POSTCODE="NG31 6TA"
@@ -75,14 +73,14 @@ COLLECT_MIN_PLANNED=40
 
 # Serve (counts: search / overview / export, then map)
 SERVE_PORT=3917
-EXP_DEFAULT="3509 3509 3509 3314"
-EXP_ALL="3638 3638 3638 3440"
+# Every loaded firm (all are active, or network stubs).
+EXP_DEFAULT="3491 3491 3491 3298"
 NETWORK_FRN=195351
 EXP_NETWORK="835 835 835 831"
-EXP_NETWORK_MEMBERS=861
+EXP_NETWORK_MEMBERS=835
 # Best prospects by headcount: directly authorised, pure advice, 2+ staff
 # (seed estimate), a phone number.
-EXP_PROSPECTS=1202
+EXP_PROSPECTS=1187
 SELF_REF_FRN=652592
 SELF_REF_LABEL="Network unknown (data issue)"
 MAX_REQUEST_SECONDS=1
@@ -168,8 +166,13 @@ check "seed firms" "$EXP_SEED_FIRMS" "$(q "SELECT COUNT(*) FROM firm WHERE sourc
 check "seed statuses" "$EXP_STATUSES" \
     "$(q "SELECT COALESCE(status, ''), COUNT(*) FROM firm WHERE source = 'gtm_seed' GROUP BY 1 ORDER BY 2 DESC, 1")"
 check "types (all firms)" "$EXP_TYPES" "$(q "SELECT type, COUNT(*) FROM firm GROUP BY 1 ORDER BY 1")"
-check "inactive seed firms" "$EXP_INACTIVE_SEED" \
-    "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed' AND is_active = 0")"
+check "no loaded firm is closed, cancelling or without a status (stubs excepted)" "0" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE source <> 'gtm_seed_network'
+          AND (status IS NULL OR TRIM(status) = '' OR status IN ($REMOVED_STATUSES) OR COALESCE(is_active, 0) <> 1)")"
+check "statuses in the database: current ones and the stubs' unknown one only" \
+    "Appointed Representative,Authorised,Unknown (not in seed)" \
+    "$(q "SELECT group_concat(s, ',') FROM (SELECT DISTINCT COALESCE(status, CASE WHEN source = 'gtm_seed_network'
+          THEN 'Unknown (not in seed)' END) AS s FROM firm ORDER BY 1)")"
 check "network stubs" "$EXP_STUBS" "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed_network'")"
 check "every loaded seed firm lists ADVISORY, RETIREMENT_PLANNING and INVESTMENT" "0" \
     "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed' AND (SELECT COUNT(*) FROM firm_service s
@@ -331,7 +334,11 @@ else
             "$(json "$TMP/m.json" "len(d['features'])")"
     }
     check "default filters: search/overview/export/map" "$EXP_DEFAULT" "$(counts "")"
-    check "active_only=false: search/overview/export/map" "$EXP_ALL" "$(counts "active_only=false")"
+    check "old links' active_only=false is ignored: search/overview/export/map" "$EXP_DEFAULT" "$(counts "active_only=false")"
+    check "filters list no active_only option" "False" \
+        "$(fetch "/api/filters" "$TMP/fo0.json" >/dev/null; json "$TMP/fo0.json" "'active_only' in d")"
+    check "status filter options: no removed statuses" "Appointed Representative,Authorised,Unknown (not in seed)" \
+        "$(json "$TMP/fo0.json" "','.join(d['status'])")"
     check "network=$NETWORK_FRN: search/overview/export/map" "$EXP_NETWORK" "$(counts "network=$NETWORK_FRN")"
     check "overview placed = map (network=$NETWORK_FRN)" "$(json "$TMP/m.json" "len(d['features'])")" \
         "$(json "$TMP/o.json" "d['placement']['placed']")"
@@ -342,7 +349,7 @@ else
     check "best prospects by headcount: overview = call-list export = database" \
         "$EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS" \
         "$(fetch "/api/overview?measure=headcount" "$TMP/bp.json" >/dev/null; json "$TMP/bp.json" "d['firm_size']['best_prospects']['count']") $(fetch "/api/export.csv?prospects=headcount" "$TMP/bp.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp.csv')))) - 1)") $(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn
-            WHERE COALESCE(f.is_active, 1) = 1 AND f.type = 'Directly authorised' AND f.advice_focus = 'pure'
+            WHERE f.type = 'Directly authorised' AND f.advice_focus = 'pure'
               AND typeof(e.employee_count_estimate) IN ('integer', 'real') AND e.employee_count_estimate >= 2
               AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(COALESCE(c.phone, '')) <> '')")"
     check "best prospects: top 20 listed, each directly authorised, pure, with a phone" "20 0" \
@@ -370,14 +377,13 @@ else
             "$(json "$TMP/o.json" "' '.join(str(sum(b['count'] for b in d['size'][m]['bands'])) for m in ['headcount', 'client_facing'])")"
     }
     charts_add_up ""
-    charts_add_up "active_only=false"
     charts_add_up "network=$NETWORK_FRN"
     charts_add_up "region=Northern%20Ireland&type=Appointed%20Representative"
     check "overview: headcount known for (default filters) = firms with a numeric seed estimate" \
-        "$(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE COALESCE(f.is_active, 1) = 1 AND typeof(e.employee_count_estimate) = 'integer'")" \
+        "$(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE typeof(e.employee_count_estimate) = 'integer'")" \
         "$(fetch "/api/overview" "$TMP/o.json" >/dev/null; json "$TMP/o.json" "d['size']['headcount']['known']")"
     check "overview: client-facing switch stays off while no firm has an FCA client-facing count" \
-        "$(q "SELECT CASE WHEN COUNT(client_facing_count) > 0 THEN 'True' ELSE 'False' END FROM firm WHERE COALESCE(is_active, 1) = 1")" \
+        "$(q "SELECT CASE WHEN COUNT(client_facing_count) > 0 THEN 'True' ELSE 'False' END FROM firm")" \
         "$(json "$TMP/o.json" "d['size']['client_facing_available']")"
 
     # /api/areas: region and district totals equal the map's point count.
@@ -389,15 +395,14 @@ else
             "$(json "$TMP/a.json" "sum(r['count'] for r in d['regions'])") $(json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
     }
     areas_vs_map ""
-    areas_vs_map "active_only=false"
     areas_vs_map "network=$NETWORK_FRN"
     areas_vs_map "region=Scotland"
-    check "areas districts (default filters) = placed active firms in the database" \
-        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND COALESCE(is_active, 1) = 1")" \
+    check "areas districts (default filters) = placed firms in the database" \
+        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1")" \
         "$(fetch "/api/areas" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
     check "areas districts (region=Scotland, all firms) = Scotland placed firms in the database" \
         "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region = 'Scotland'")" \
-        "$(fetch "/api/areas?region=Scotland&active_only=false" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
+        "$(fetch "/api/areas?region=Scotland" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
 
     fetch "/api/firms/$NETWORK_FRN" "$TMP/f1.json" >/dev/null
     check "/api/firms/$NETWORK_FRN members" "$EXP_NETWORK_MEMBERS" "$(json "$TMP/f1.json" "d['members']['count']")"
@@ -426,8 +431,8 @@ else
     check "Columns menu fields all in the search hit for 919991 (${fields})" "ok" \
         "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 4 and all(r.get(f) not in (None, '') for f in fs) else 'missing: ' + ','.join(f for f in fs if r.get(f) in (None, '')))(d['results'][0], '${fields}'.split(','))")"
     # A 50-row page stays small and fast, with and without a query or sort.
-    for u in "/api/search?active_only=false" "/api/search?q=financial" \
-        "/api/search?q=financial&sort=network" "/api/search?active_only=false&sort=-town" \
+    for u in "/api/search" "/api/search?q=financial" \
+        "/api/search?q=financial&sort=network" "/api/search?sort=-town" \
         "/api/search?q=london&page=3"; do
         sz=$(curl -s -o "$TMP/sz.json" -w '%{size_download} %{time_total}' "$B$u")
         check "search page size and time: $u (50 rows, < 30 KB, < 1 s)" "yes" \
@@ -436,7 +441,7 @@ else
     done
     check "search results with a network = firms linked to one (no query, all firms)" \
         "$(q "SELECT COUNT(DISTINCT member_frn) FROM network_member")" \
-        "$(fetch "/api/search?active_only=false&page_size=200" "$TMP/sa.json" >/dev/null; for p in $(seq 1 $(json "$TMP/sa.json" "d['page_count']")); do fetch "/api/search?active_only=false&page_size=200&page=$p" "$TMP/sp.json" >/dev/null; json "$TMP/sp.json" "sum(1 for r in d['results'] if r['network_frn'])"; done | paste -sd+ - | bc)"
+        "$(fetch "/api/search?page_size=200" "$TMP/sa.json" >/dev/null; for p in $(seq 1 $(json "$TMP/sa.json" "d['page_count']")); do fetch "/api/search?page_size=200&page=$p" "$TMP/sp.json" >/dev/null; json "$TMP/sp.json" "sum(1 for r in d['results'] if r['network_frn'])"; done | paste -sd+ - | bc)"
     # An AR's network carries its member count (same as the network's page).
     AR_FRN=$(q "SELECT member_frn FROM network_member WHERE network_frn = '$NETWORK_FRN' AND link_source = 'seed_frn' ORDER BY member_frn LIMIT 1")
     fetch "/api/firms/$AR_FRN" "$TMP/fa.json" >/dev/null
@@ -459,7 +464,7 @@ else
     facet_vs_search "region=Scotland" network
     facet_vs_search "" region
     facet_vs_search "q=chester" type
-    facet_vs_search "network=$NETWORK_FRN&active_only=false" service
+    facet_vs_search "network=$NETWORK_FRN" service
     fetch "/api/filters?region=Scotland" "$TMP/fc.json" >/dev/null
     fetch "/api/search?region=Scotland" "$TMP/fs.json" >/dev/null
     check "/api/filters counts.total = search total (region=Scotland)" \
@@ -485,7 +490,7 @@ for path in glob.glob(sys.argv[1] + "/*.json"):
 print(len(frns), len(set(frns)), total)
 PY
     }
-    for base in "" "active_only=false" "q=financial" "q=wealth&region=London"; do
+    for base in "" "q=financial" "q=wealth&region=London"; do
         seen=$(walk_pages "$base")
         read -r _ _ total <<<"$seen"
         check "paging joins up (${base:-default filters}): seen unique total" "$total $total $total" "$seen"

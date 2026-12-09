@@ -7,8 +7,6 @@ export interface Filters {
   type: string[]
   status: string[]
   service: string[]
-  /** Default true: hide closed firms ("unknown" still shows). */
-  active_only: boolean
   /** null = any. */
   has_location: boolean | null
   /** Adviser size bands (FCA client-facing count), e.g. "2-5". */
@@ -41,7 +39,6 @@ export const DEFAULT_FILTERS: Filters = {
   type: [],
   status: [],
   service: [],
-  active_only: true,
   has_location: null,
   advisers: [],
   headcount: [],
@@ -80,7 +77,8 @@ const validSort = (v: string | null) =>
   v && (SORT_KEYS as readonly string[]).includes(v.replace(/^-/, '')) ? v : null
 
 /** Reads `q`, the filters, the list page and view from a query string;
- *  unknown keys are ignored. */
+ *  unknown keys are ignored (e.g. `active_only` from old links: closed firms
+ *  aren't loaded any more). */
 export function fromSearch(search: string): { q: string; filters: Filters; page: number; view: ListView } {
   const p = new URLSearchParams(search)
   const list = (key: ListKey) =>
@@ -106,7 +104,6 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       type: list('type'),
       status: list('status'),
       service: list('service'),
-      active_only: parseBool(p.get('active_only')) ?? true,
       has_location: parseBool(p.get('has_location')),
       advisers: bands('advisers'),
       headcount: bands('headcount'),
@@ -122,7 +119,6 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   const p = new URLSearchParams()
   if (q.trim()) p.set('q', q.trim())
   for (const key of LIST_KEYS) for (const v of f[key]) p.append(key, v)
-  if (!f.active_only) p.set('active_only', 'false')
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
   for (const key of SIZE_KEYS) for (const v of f[key]) p.append(key, v)
   if (f.prospects) p.set('prospects', f.prospects)
@@ -145,7 +141,6 @@ export const pageOf = (index: number) => Math.floor(index / PAGE_SIZE) + 1
 export function activeFilterCount(f: Filters): number {
   return (
     LIST_KEYS.reduce((n, k) => n + f[k].length, 0) +
-    (f.active_only ? 0 : 1) +
     (f.has_location === null ? 0 : 1) +
     SIZE_KEYS.reduce((n, k) => n + f[k].length, 0) +
     (f.prospects ? 1 : 0)

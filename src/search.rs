@@ -126,19 +126,6 @@ pub struct SearchHit {
 /// status isn't known yet.
 pub const UNKNOWN_STATUS: &str = "Unknown (not in seed)";
 
-impl SearchHit {
-    /// Unknown counts as active: stubs are mostly large active networks.
-    pub fn counts_as_active(&self) -> bool {
-        counts_as_active(self.is_active)
-    }
-}
-
-/// The rule behind [`SearchHit::counts_as_active`], for any `is_active`
-/// value: unknown (NULL) counts as active.
-pub fn counts_as_active(is_active: Option<bool>) -> bool {
-    is_active.unwrap_or(true)
-}
-
 /// How many candidates to rank before cutting to `limit`.
 const CANDIDATES: usize = 2000;
 
@@ -151,8 +138,8 @@ const SELECT: &str = "SELECT f.frn, f.name, f.status, f.type, c.town, f.postcode
 /// name, or town.
 ///
 /// Ranking: exact FRN; exact name; exact postcode or town; every query word
-/// at the start of a word; anything else. Within each tier, active firms come
-/// before closed ones (unknown status counts as active), then FTS relevance. Queries under 3 characters (after
+/// at the start of a word; anything else. Within each tier, by FTS
+/// relevance. Queries under 3 characters (after
 /// normalising) use a prefix match, since trigrams need 3.
 pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<Vec<SearchHit>> {
     let q = normalise(query);
@@ -196,7 +183,7 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
                  WHERE (s.name LIKE ?1 || '%' OR s.town LIKE ?1 || '%'
                         OR s.postcode_compact LIKE ?2 || '%')
                    AND ?3 IS NOT NULL
-                 ORDER BY COALESCE(f.is_active, 1) DESC, s.name
+                 ORDER BY s.name
                  LIMIT ?4"
             ),
             String::new(),
@@ -224,7 +211,7 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
                  LEFT JOIN firm_contact c ON c.frn = f.frn
                  WHERE firm_search MATCH ?3
                  ORDER BY (s.name = ?1) DESC, (s.postcode_compact = ?2) DESC,
-                          (s.town = ?1) DESC, COALESCE(f.is_active, 1) DESC, bm25(firm_search)
+                          (s.town = ?1) DESC, bm25(firm_search)
                  LIMIT ?4"
             ),
             fts_query,
@@ -250,7 +237,6 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
         a.kind
             .tier()
             .cmp(&b.kind.tier())
-            .then(b.counts_as_active().cmp(&a.counts_as_active()))
             .then(sa.partial_cmp(sb).unwrap_or(Ordering::Equal))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.frn.cmp(&b.frn))

@@ -30,7 +30,6 @@ function result(over: Partial<SearchResult> = {}): SearchResult {
     type: 'Appointed Representative',
     status: 'Appointed Representative',
     is_active: true,
-    active: true,
     active_state: 'active',
     match: null,
     network_name: 'Example Network Ltd',
@@ -132,8 +131,6 @@ describe('results table: default columns', () => {
   it.each([
     ['Authorised', 'active', 'Active', 'dot-ok'],
     ['Appointed Representative', 'active', 'Active', 'dot-ok'],
-    ['Authorised - applied to cancel', 'active', 'Applied to cancel', 'dot-ok'],
-    ['No longer authorised', 'closed', 'Closed', 'dot-off'],
     ['Unknown (not in seed)', 'unknown', 'Unknown', 'dot-warn'],
   ] as const)('status %s → dot + "%s", full text in a tooltip', (status, state, short, tone) => {
     draw([result({ status, active_state: state })])

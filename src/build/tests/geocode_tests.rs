@@ -146,7 +146,7 @@ async fn geocodes_caches_and_never_looks_up_twice() {
     assert_eq!((s.nearest.locations, s.nearest.requests), (1, 1));
     assert_eq!(s.placed, 8);
     assert_eq!((s.placed_terminated, s.terminated_with_region), (1, 1));
-    assert_eq!((s.no_postcode, s.not_found, s.invalid_postcode), (1, 1, 1));
+    assert_eq!((s.no_postcode, s.not_found, s.invalid_postcode), (0, 1, 1));
     // 900001 matches, 900002 is ~440 km off, 900003 (terminated) matches.
     assert_eq!((s.seed_compared, s.seed_over_1km), (3, 1));
     assert_eq!(s.seed_bands, [2, 0, 0, 0, 1]);
@@ -225,7 +225,7 @@ async fn geocodes_caches_and_never_looks_up_twice() {
         &conn,
         "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed' AND has_location = 0",
     );
-    assert_eq!(unplaced, 3);
+    assert_eq!(unplaced, 2);
     let issue: String = one(
         &conn,
         "SELECT frn FROM data_issue WHERE issue = 'seed_location_over_1km'",
@@ -310,7 +310,7 @@ async fn offline_uses_cache_only() {
     let (conn, _) = sample_db();
     let s = geocode(&conn, &raw, None).await.unwrap();
     assert!(s.offline);
-    assert_eq!((s.placed, s.not_in_cache, s.no_postcode), (0, 9, 1));
+    assert_eq!((s.placed, s.not_in_cache, s.no_postcode), (0, 9, 0));
     // Nothing cached: the multiple-postcode field can't be compared.
     assert_eq!(
         (s.multi_checked, s.multi_unchecked, s.postcodes_far_apart),

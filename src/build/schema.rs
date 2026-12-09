@@ -10,8 +10,8 @@ CREATE TABLE firm (
     companies_house_number TEXT,
     is_network             INTEGER NOT NULL DEFAULT 0,
     is_directly_authorised INTEGER,
-    -- 1 active, 0 closed (or a seed firm with no status), NULL unknown
-    -- (network stubs not in the seed). Treat NULL as active.
+    -- 1 for seed firms (closed, cancelling and status-less ones aren't
+    -- loaded), NULL for network stubs (status unknown, not in the seed).
     is_active              INTEGER,
     -- Current client-facing people (person_role), set only for firms with
     -- role data ('counted_from_roles'); never from the seed's headcount.

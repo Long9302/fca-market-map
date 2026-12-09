@@ -25,7 +25,7 @@ interface Props {
   onSort?: (sort: string | null) => void
 }
 
-const TONE = { active: 'ok', closed: 'off', unknown: 'warn' } as const
+const TONE = { active: 'ok', unknown: 'warn' } as const
 
 /** Text on one line, cut with an ellipsis; the whole text in a tooltip. */
 function Clip({ text, className }: { text: string | null | undefined; className?: string }) {

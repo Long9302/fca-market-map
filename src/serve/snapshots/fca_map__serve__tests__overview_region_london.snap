@@ -9,11 +9,6 @@ expression: "s.json(\"/api/overview?region=London\").await"
     "staff_heavy": 0,
     "staff_heavy_share": 0.1
   },
-  "by_active": {
-    "active": 2,
-    "closed": 0,
-    "unknown": 0
-  },
   "by_region": [
     {
       "count": 2,

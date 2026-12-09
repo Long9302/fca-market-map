@@ -28,12 +28,6 @@ export function FilterPanel({ q, filters, onChange }: Props) {
       <h2 className="visually-hidden">Filters</h2>
       <div className="facet">
         <Toggle
-          label="Active firms only"
-          hint="Unknown status counts as active"
-          checked={filters.active_only}
-          onChange={(on) => onChange({ ...filters, active_only: on })}
-        />
-        <Toggle
           label="Has location"
           hint="Placed on the map"
           checked={filters.has_location === true}

@@ -62,9 +62,6 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
       remove: () => ({ ...filters, prospects: null }),
     })
   }
-  if (!filters.active_only) {
-    chips.push({ key: 'active_only', text: 'Including closed firms', remove: () => ({ ...filters, active_only: true }) })
-  }
   if (filters.has_location !== null) {
     chips.push({
       key: 'has_location',

@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react'
 import type { ActiveState } from '../api/types'
 
-export type Tone = 'ok' | 'off' | 'warn'
+export type Tone = 'ok' | 'warn'
 
 const STATE: Record<ActiveState, { tone: Tone; text: string; title: string }> = {
   active: { tone: 'ok', text: 'Active', title: 'Authorised or registered' },
-  closed: { tone: 'off', text: 'Closed', title: 'No longer authorised' },
-  unknown: { tone: 'warn', text: 'Status unknown', title: 'Authorisation status unknown (counted as active)' },
+  unknown: { tone: 'warn', text: 'Status unknown', title: 'Network not in the seed: authorisation status unknown' },
 }
 
 /** A small coloured dot before plain text. The dot is decorative: the text
@@ -20,7 +19,7 @@ export function Dot({ tone, children, title }: { tone: Tone; children: ReactNode
   )
 }
 
-/** Status as dot + text: muted green active, grey closed, amber unknown.
+/** Status as dot + text: muted green active, amber unknown (network stubs).
  *  Uses the seed's status label when there is one. */
 export function StatusDot({ label, state }: { label: string | null; state: ActiveState }) {
   const s = STATE[state]

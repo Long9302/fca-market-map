@@ -19,7 +19,6 @@
   --link: #7fa8ff;
   --focus: #7fa8ff;
   --ok: #5fa874;
-  --off: #80858d;
   --warn: #e3a73a;
   --danger: #f08a8f;
   --hover-tint: rgba(255, 255, 255, 0.05);
@@ -75,7 +74,6 @@
   --link: #1f5fc4;
   --focus: #1f5fc4;
   --ok: #2b8a46;
-  --off: #8a9099;
   --warn: #8a5c00;
   --danger: #c0363b;
   --hover-tint: rgba(16, 24, 40, 0.045);
@@ -151,7 +149,6 @@ h1, h2 { margin: 0; font-weight: 500; }
 .dot-text { display: inline-flex; align-items: center; gap: 6px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot-ok { background: var(--ok); }
-.dot-off { background: var(--off); }
 .dot-warn { background: var(--warn); }
 
 /* ---------- shell ---------- */

@@ -162,8 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     h.frn,
                     truncate(h.name.as_deref().unwrap_or("-"), 50),
                     match h.is_active {
-                        Some(true) => "active",
-                        Some(false) => "closed",
+                        Some(_) => "active",
                         None => "unknown",
                     },
                     truncate(h.status.as_deref().unwrap_or("-"), 24),

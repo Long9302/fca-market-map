@@ -22,7 +22,6 @@ function firm(over: Partial<Firm> = {}): Firm {
     is_network: false,
     is_directly_authorised: false,
     is_active: true,
-    active: true,
     active_state: 'active',
     client_facing_count: null,
     client_facing_source: 'awaiting_fca_register',
@@ -75,7 +74,6 @@ describe('serviceLabel', () => {
 describe('status dot', () => {
   it.each([
     ['active', 'Authorised', 'Authorised', 'dot-ok'],
-    ['closed', null, 'Closed', 'dot-off'],
     ['unknown', null, 'Status unknown', 'dot-warn'],
     ['unknown', 'Authorised', 'Authorised (status unknown)', 'dot-warn'],
     ['unknown', 'Unknown (not in seed)', 'Unknown (not in seed)', 'dot-warn'],
@@ -107,11 +105,15 @@ describe('firm page header', () => {
     expect(summary).toHaveTextContent(/^Authorised · London$/)
   })
 
-  it('a closed firm shows its status with a grey dot', () => {
-    render(<FirmDetails firm={firm({ active_state: 'closed', active: false, is_active: false, status_label: 'No longer authorised' })} />)
+  it('a network stub shows its unknown status with an amber dot', () => {
+    render(
+      <FirmDetails
+        firm={firm({ active_state: 'unknown', is_active: null, is_network: true, type: 'Network', network: null, status_label: 'Unknown (not in seed)', source: 'gtm_seed_network' })}
+      />,
+    )
     const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
-    expect(summary).toHaveTextContent('No longer authorised')
-    expect(summary.querySelector('.dot-off')).not.toBeNull()
+    expect(summary).toHaveTextContent('Unknown (not in seed)')
+    expect(summary.querySelector('.dot-warn')).not.toBeNull()
   })
 })
 

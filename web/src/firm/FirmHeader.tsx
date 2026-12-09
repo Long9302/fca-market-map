@@ -3,7 +3,7 @@ import { Link } from '../components/Link'
 import { StatusDot } from '../components/StatusDot'
 import { firmPath } from '../router'
 
-const TONE = { active: 'ok', closed: 'off', unknown: 'warn' } as const
+const TONE = { active: 'ok', unknown: 'warn' } as const
 
 /** "Appointed representative of <network>" for an active AR with a known
  *  network; otherwise the status, as dot + text. */

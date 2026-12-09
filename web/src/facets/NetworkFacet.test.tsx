@@ -29,7 +29,6 @@ function response(url: string): FilterOptions {
     type: [],
     status: [],
     service: [],
-    active_only: { default: true },
     has_location: { values: [true, false], default: null },
   }
 }

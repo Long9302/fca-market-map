@@ -328,17 +328,12 @@ function ByNetwork({ size, measure, filters, onFilters }: ChartProps) {
 }
 
 function Headlines({ o }: { o: OverviewResponse }) {
-  const networks = o.by_type.find((t) => t.type === 'Network')?.count ?? 0
-  const active = o.by_active.active + o.by_active.unknown
+  const ofType = (type: string) => o.by_type.find((t) => t.type === type)?.count ?? 0
   const tiles = [
     { label: 'Firms', value: fmt(o.total) },
-    {
-      label: 'Active',
-      value: fmt(active),
-      note: o.by_active.unknown ? `incl. ${fmt(o.by_active.unknown)} with unknown status` : undefined,
-    },
-    { label: 'Closed', value: fmt(o.by_active.closed) },
-    { label: 'Networks', value: fmt(networks) },
+    { label: 'Directly authorised', value: fmt(ofType('Directly authorised')) },
+    { label: 'Appointed representatives', value: fmt(ofType('Appointed Representative')) },
+    { label: 'Networks', value: fmt(ofType('Network')) },
     {
       label: 'On map',
       value: fmt(o.placement.placed),

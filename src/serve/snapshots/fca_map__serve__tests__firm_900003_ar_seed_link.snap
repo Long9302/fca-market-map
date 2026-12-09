@@ -3,7 +3,6 @@ source: src/serve/tests.rs
 expression: "s.json(\"/api/firms/900003\").await"
 ---
 {
-  "active": true,
   "active_state": "active",
   "advice_focus": "pure",
   "advisers": {

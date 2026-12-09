@@ -48,13 +48,39 @@ fn is_active_rules() {
 }
 
 #[test]
+fn closed_cancelling_and_statusless_firms_are_not_current() {
+    let firm = |status: Option<&str>| SeedFirm {
+        regulatory_status: status.map(String::from),
+        ..firms_json(serde_json::json!([{ "regulatoryNumber": "1" }])).remove(0)
+    };
+    for status in ["Authorised", "Appointed Representative", " authorised "] {
+        assert!(is_current(&firm(Some(status))), "{status}");
+    }
+    for status in REMOVED_STATUSES
+        .iter()
+        .copied()
+        .chain(["no longer authorised", "", "  "])
+    {
+        assert!(!is_current(&firm(Some(status))), "{status:?}");
+    }
+    assert!(!is_current(&firm(None)));
+}
+
+#[test]
 fn loads_firms_with_types_and_stub_network() {
     let (conn, s) = sample_db();
-    assert_eq!(s.firms_loaded, 11);
-    // 900002 (seed firm) plus stubs 999001, 999002, 999999.
-    assert_eq!(s.networks_found, 4);
-    assert_eq!(s.network_stubs, 3);
-    assert_eq!(s.no_postcode, 1);
+    // 14 seed firms less 900012 (out of scope), 900005 (no longer
+    // authorised), 900013 (applied to cancel) and 900014 (no status).
+    assert_eq!(s.firms_loaded, 10);
+    // 900002 (seed firm) plus stubs 999001, 999002, 999003, 999999.
+    assert_eq!(s.networks_found, 5);
+    assert_eq!(s.network_stubs, 4);
+    assert_eq!(s.no_postcode, 0);
+    let gone: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM firm WHERE frn IN ('900005', '900012', '900013', '900014')",
+    );
+    assert_eq!(gone, 0);
 
     let rows: Vec<FirmRow> = conn
         .prepare(
@@ -112,14 +138,6 @@ fn loads_firms_with_types_and_stub_network() {
                 false,
                 Some(false),
                 Some(true),
-                "gtm_seed"
-            ),
-            row(
-                "900005",
-                TYPE_DA,
-                false,
-                Some(true),
-                Some(false),
                 "gtm_seed"
             ),
             row(
@@ -278,6 +296,8 @@ fn shared_stub_names_get_frn_suffix() {
         vec![
             ("999001".into(), "Dupenet (999001)".into()),
             ("999002".into(), "Dupenet (999002)".into()),
+            // Named only by a status-less firm, which isn't loaded: still a stub.
+            ("999003".into(), "Stubbed Network Ltd".into()),
             // Unique name: unchanged.
             ("999999".into(), "Phantom Network Ltd".into()),
         ]
@@ -403,17 +423,24 @@ fn coordinates_only_in_seed_extra() {
 
 #[test]
 fn blanks_become_null() {
-    let (conn, _) = sample_db();
+    let firms = firms_json(serde_json::json!([
+        { "regulatoryNumber": "1", "name": "Blank Ltd", "regulatoryStatus": "Authorised",
+          "address": "", "city": "  ", "postcode": "", "phone": " ", "website": "",
+          "fcaUrl": "" }
+    ]));
+    let mut conn = Connection::open_in_memory().unwrap();
+    let s = load(&mut conn, firms).unwrap();
+    assert_eq!(s.no_postcode, 1);
     let contact: Vec<Option<String>> = conn
         .query_row(
             "SELECT address_lines, town, postcode, phone, website FROM firm_contact
-             WHERE frn = '900005'",
+             WHERE frn = '1'",
             [],
             |r| (0..5).map(|i| r.get(i)).collect(),
         )
         .unwrap();
     assert_eq!(contact, vec![None; 5]);
-    let fca_url: Option<String> = one(&conn, "SELECT fca_url FROM firm WHERE frn = '900005'");
+    let fca_url: Option<String> = one(&conn, "SELECT fca_url FROM firm WHERE frn = '1'");
     assert_eq!(fca_url, None);
 }
 
@@ -424,7 +451,7 @@ fn contacts_and_services() {
         &conn,
         "SELECT COUNT(*) FROM firm_contact WHERE address_type = 'seed_unspecified'",
     );
-    assert_eq!(contacts, 11);
+    assert_eq!(contacts, 10);
     // Duplicate and blank services are dropped.
     let acme: i64 = one(
         &conn,
@@ -478,7 +505,7 @@ async fn run_writes_via_tmp_and_replaces_existing() {
     fs::write(&opts.out, b"old file").unwrap();
 
     let summary = run(&opts).await.unwrap();
-    assert_eq!(summary.firms_loaded, 11);
+    assert_eq!(summary.firms_loaded, 10);
     assert!(!tmp_path(&opts.out).exists());
     let conn = Connection::open(&opts.out).unwrap();
     assert_eq!(one::<i64>(&conn, "SELECT COUNT(*) FROM firm"), 14);
@@ -524,7 +551,7 @@ fn invalid_postcode_nulled_and_original_kept() {
     let (conn, s) = sample_db();
     assert_eq!(s.invalid_postcode, 1);
     // Invalid postcodes don't count as "no postcode".
-    assert_eq!(s.no_postcode, 1);
+    assert_eq!(s.no_postcode, 0);
     let firm_pc: Option<String> = one(&conn, "SELECT postcode FROM firm WHERE frn = '900007'");
     assert_eq!(firm_pc, None);
     let contact_pc: String = one(
@@ -568,7 +595,8 @@ fn directly_authorised_with_network_is_a_conflict() {
         { "regulatoryNumber": "800003", "name": "Linked DA Ltd",
           "regulatoryStatus": "Authorised",
           "network": { "name": "Conflict Net Ltd", "regulatoryNumber": "800001" } },
-        // Closed DA naming a network that doesn't resolve (name only).
+        // Closed DA naming a network that doesn't resolve: not loaded, so
+        // no issue.
         { "regulatoryNumber": "800004", "name": "Closed DA Ltd",
           "regulatoryStatus": "No longer authorised",
           "network": { "name": "Nowhere Network" } },
@@ -604,10 +632,6 @@ fn directly_authorised_with_network_is_a_conflict() {
                 "status: Authorised; network: Conflict Net Ltd".into()
             ),
             (
-                "800004".into(),
-                "status: No longer authorised; network: Nowhere Network".into()
-            ),
-            (
                 "800006".into(),
                 "status: Authorised; network: Conflict Net Ltd".into()
             ),
@@ -615,17 +639,17 @@ fn directly_authorised_with_network_is_a_conflict() {
     );
     assert_eq!(
         summary.status_network_conflict,
-        vec![("Authorised".into(), 2), ("No longer authorised".into(), 1)]
+        vec![("Authorised".into(), 2)]
     );
     let stat: i64 = one(
         &conn,
         "SELECT value FROM build_stat WHERE key = 'status_network_conflict'",
     );
-    assert_eq!(stat, 3);
+    assert_eq!(stat, 2);
     assert!(
         summary
             .to_string()
-            .contains("Directly authorised firms with a network (status_network_conflict): 3")
+            .contains("Directly authorised firms with a network (status_network_conflict): 2")
     );
 
     // Name inference is for Appointed Representatives only.

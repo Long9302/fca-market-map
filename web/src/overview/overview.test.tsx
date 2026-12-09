@@ -63,7 +63,6 @@ function overview(measure: 'advisers' | 'headcount', over: Partial<OverviewRespo
       { type: 'Network', count: 5 },
     ],
     by_status: [],
-    by_active: { active: 90, closed: 5, unknown: 5 },
     top_networks: [],
     by_region: [],
     placement: { placed: 60, not_placed: 40 },
@@ -131,6 +130,20 @@ describe('sections', () => {
       'Where',
       'Networks',
     ])
+  })
+
+  it('headline tiles: firms by type and placement, no active or closed tiles', async () => {
+    draw()
+    const tiles = await screen.findByLabelText('Headline figures')
+    expect([...tiles.querySelectorAll('.tile-label')].map((t) => t.textContent)).toEqual([
+      'Firms',
+      'Directly authorised',
+      'Appointed representatives',
+      'Networks',
+      'On map',
+    ])
+    expect(tiles).toHaveTextContent('Directly authorised50')
+    expect(tiles).not.toHaveTextContent(/Closed|Active/)
   })
 
   it('asks for a restart when an older server sends no firm_size', async () => {

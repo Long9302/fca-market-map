@@ -136,7 +136,7 @@ function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omi
               <button
                 type="button"
                 className="link-button"
-                onClick={() => onFilters({ ...filters, network: [], region: [], type: [], status: [], service: [], active_only: false, has_location: null })}
+                onClick={() => onFilters({ ...filters, network: [], region: [], type: [], status: [], service: [], has_location: null })}
               >
                 search all firms
               </button>

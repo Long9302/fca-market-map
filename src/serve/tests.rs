@@ -204,16 +204,14 @@ async fn search_returns_hits_with_labels() {
     assert_eq!(hit["type"], "Appointed Representative");
     assert_eq!(hit["status"], "Appointed Representative");
     assert_eq!(hit["active_state"], "active");
-    assert_eq!(hit["active"], true);
     assert_eq!(hit["match"], "word");
 
-    // FRN search; stubs show the unknown label and count as active.
+    // FRN search; stubs show the unknown label and state.
     let v = s.json("/api/search?q=999999").await;
     let hit = &v["results"][0];
     assert_eq!(hit["match"], "frn");
     assert_eq!(hit["status"], "Unknown (not in seed)");
     assert_eq!(hit["is_active"], Value::Null);
-    assert_eq!(hit["active"], true);
     assert_eq!(hit["active_state"], "unknown");
 }
 
@@ -223,16 +221,31 @@ async fn search_applies_filters() {
     // "ltd" matches many; the network filter keeps Testnet's members only.
     let v = s.json("/api/search?q=ltd&network=900002").await;
     assert_eq!(frns(&v, "results", "frn"), vec!["900003"]);
-    // Closed firm hidden by default, shown with active_only=false.
-    assert_eq!(s.json("/api/search?q=dormant").await["total"], 0);
-    let v = s.json("/api/search?q=dormant&active_only=false").await;
-    assert_eq!(v["results"][0]["active_state"], "closed");
+    // Closed, cancelling and status-less firms aren't loaded: not even an
+    // old link's active_only=false (now ignored) finds them.
+    for q in [
+        "dormant",
+        "cancelling",
+        "statusless",
+        "900005",
+        "900013",
+        "900014",
+    ] {
+        assert_eq!(
+            s.json(&format!("/api/search?q={q}")).await["total"],
+            0,
+            "{q}"
+        );
+        let old = s.json(&format!("/api/search?q={q}")).await;
+        assert_eq!(old["total"], 0, "{q}");
+        assert_eq!(s.get(&format!("/api/firms/{q}")).await.status(), 404, "{q}");
+    }
 }
 
 #[tokio::test]
 async fn search_pages_default_to_50_and_browse_without_query() {
     let s = Server::start().await;
-    let v = s.json("/api/search?active_only=false").await;
+    let v = s.json("/api/search").await;
     assert_eq!(v["total"], 14);
     assert_eq!(v["page"], 1);
     assert_eq!(v["page_size"], 50);
@@ -248,16 +261,15 @@ async fn search_pages_default_to_50_and_browse_without_query() {
 async fn pages_join_up_without_duplicates_or_gaps() {
     let s = Server::start().await;
     let cases = [
-        "active_only=false",
         "",
-        "q=ltd&active_only=false",
+        "q=ltd",
         "q=advice",
-        "region=London&region=North+West&active_only=false",
+        "region=London&region=North+West",
         "q=zzzz-no-match",
-        "sort=name&active_only=false",
-        "sort=-town&active_only=false",
+        "sort=name",
+        "sort=-town",
         "sort=network",
-        "q=ltd&sort=-network&active_only=false",
+        "q=ltd&sort=-network",
         "q=advice&sort=town",
     ];
     for case in cases {
@@ -355,7 +367,7 @@ async fn search_results_carry_list_columns() {
     assert_eq!(hit["region"], "North West");
     assert_eq!(hit["district"], "Manchester");
 
-    let all = s.json("/api/search?active_only=false&page_size=200").await;
+    let all = s.json("/api/search?page_size=200").await;
     for r in all["results"].as_array().unwrap() {
         let frn = r["frn"].as_str().unwrap();
         let f = s.json(&format!("/api/firms/{frn}")).await;
@@ -404,9 +416,7 @@ async fn search_results_carry_list_columns() {
         );
         // A search for the FRN returns the same row (the ranked path reads
         // rows the same way as the filter-only path).
-        let hit = &s
-            .json(&format!("/api/search?active_only=false&q={frn}"))
-            .await["results"][0];
+        let hit = &s.json(&format!("/api/search?q={frn}")).await["results"][0];
         let mut same = hit.clone();
         same["match"] = Value::Null;
         assert_eq!(&same, r, "{frn}");
@@ -419,10 +429,7 @@ async fn search_results_carry_list_columns() {
 #[tokio::test]
 async fn search_hits_carry_every_column_field() {
     let s = Server::start().await;
-    for url in [
-        "/api/search?active_only=false",
-        "/api/search?active_only=false&q=testnet",
-    ] {
+    for url in ["/api/search", "/api/search?q=testnet"] {
         let v = s.json(url).await;
         let hit = v["results"][0].as_object().unwrap();
         let mut keys: Vec<&str> = hit.keys().map(String::as_str).collect();
@@ -430,7 +437,6 @@ async fn search_hits_carry_every_column_field() {
         assert_eq!(
             keys,
             [
-                "active",
                 "active_state",
                 "district",
                 "frn",
@@ -468,7 +474,7 @@ async fn search_sorts_by_name_town_and_network() {
         ("town", "town"),
         ("network", "network_name"),
     ] {
-        for base in ["active_only=false", "q=ltd&active_only=false"] {
+        for base in ["", "q=ltd"] {
             for desc in [false, true] {
                 let sort = if desc {
                     format!("-{param}")
@@ -512,12 +518,7 @@ async fn search_sorts_by_name_town_and_network() {
 #[tokio::test]
 async fn bad_filters_are_400() {
     let s = Server::start().await;
-    for q in [
-        "netwrok=1",
-        "network=abc",
-        "active_only=maybe",
-        "has_location=2",
-    ] {
+    for q in ["netwrok=1", "network=abc", "has_location=2"] {
         let resp = s.get(&format!("/api/map?{q}")).await;
         assert_eq!(resp.status(), 400, "{q}");
         let body: Value = resp.json().await.unwrap();
@@ -620,7 +621,6 @@ async fn map_is_geojson_of_placed_firms() {
     assert_eq!(
         keys,
         [
-            "active",
             "active_state",
             "district_code",
             "employee_count_estimate",
@@ -657,12 +657,17 @@ async fn filter_options() {
         v["region"],
         serde_json::json!(["London", "North West", "West Midlands"])
     );
-    assert!(
-        v["status"]
-            .as_array()
-            .unwrap()
-            .contains(&"Unknown (not in seed)".into())
+    // Only current statuses, plus the stubs' unknown one.
+    assert_eq!(
+        v["status"],
+        serde_json::json!([
+            "Appointed Representative",
+            "Appointed Representative - Introducer",
+            "Authorised",
+            "Unknown (not in seed)"
+        ])
     );
+    assert!(v.get("active_only").is_none());
     assert_eq!(
         v["service"],
         serde_json::json!([
@@ -698,7 +703,7 @@ async fn export_csv_rows() {
         .records()
         .map(|r| r.unwrap().iter().map(String::from).collect())
         .collect();
-    assert_eq!(rows.len(), 13, "14 firms minus the closed one");
+    assert_eq!(rows.len(), 14, "every loaded firm (10 seed firms, 4 stubs)");
     let col = |name: &str| api::EXPORT_COLUMNS.iter().position(|c| *c == name).unwrap();
     let row = |frn: &str| rows.iter().find(|r| r[0] == frn).unwrap().clone();
 
@@ -727,7 +732,6 @@ async fn same_filters_same_firms_everywhere() {
     let s = Server::start().await;
     let cases = [
         "",
-        "active_only=false",
         "network=900002",
         "network=900002,999001&network=999999",
         "region=London",
@@ -736,10 +740,10 @@ async fn same_filters_same_firms_everywhere() {
         "status=Unknown%20(not%20in%20seed)",
         "status=Authorised",
         "service=Pensions",
-        "service=Pensions&service=Mortgages&active_only=false",
+        "service=Pensions&service=Mortgages",
         "has_location=true",
         "has_location=false",
-        "type=Network&has_location=false&active_only=false",
+        "type=Network&has_location=false",
     ];
     for filters in cases {
         let search = s.json(&format!("/api/search?{filters}")).await;
@@ -776,15 +780,14 @@ async fn same_filters_same_firms_everywhere() {
 
     // Spot checks on what the filters mean.
     let count = |v: Value| v["total"].as_u64().unwrap();
-    assert_eq!(count(s.json("/api/overview").await), 13);
-    assert_eq!(count(s.json("/api/overview?active_only=false").await), 14);
+    assert_eq!(count(s.json("/api/overview").await), 14);
     assert_eq!(count(s.json("/api/overview?network=900002").await), 2);
     assert_eq!(
         count(
             s.json("/api/overview?status=Unknown%20(not%20in%20seed)")
                 .await
         ),
-        3
+        4
     );
     assert_eq!(count(s.json("/api/overview?has_location=true").await), 5);
 }
@@ -802,12 +805,12 @@ async fn search_with_query_matches_export_for_same_filters() {
 #[tokio::test]
 async fn rebuilt_database_is_picked_up_without_restart() {
     let s = Server::start().await;
-    assert_eq!(s.json("/api/overview").await["total"], 13);
+    assert_eq!(s.json("/api/overview").await["total"], 14);
     // Rebuild without two firms and swap it in, as `fca-map build` does.
     let tmp = s.db.with_extension("sqlite.tmp");
     build_db(&tmp, &["900001", "900011"]);
     fs::rename(&tmp, &s.db).unwrap();
-    assert_eq!(s.json("/api/overview").await["total"], 11);
+    assert_eq!(s.json("/api/overview").await["total"], 12);
     assert_eq!(s.get("/api/firms/900001").await.status(), 404);
 }
 
@@ -930,10 +933,9 @@ async fn facet_counts_match_search_totals() {
     let s = Server::start().await;
     let cases = [
         "",
-        "active_only=false",
         "region=London",
         "region=North+West&type=Appointed+Representative",
-        "service=Mortgages&active_only=false",
+        "service=Mortgages",
         "network=900002",
         "q=advice",
         "q=advice&region=London&region=North+West",
@@ -978,7 +980,7 @@ async fn facet_counts_match_search_totals() {
 #[tokio::test]
 async fn areas_count_placed_firms_by_region_and_district() {
     let s = Server::start().await;
-    let v = s.json("/api/areas?active_only=false").await;
+    let v = s.json("/api/areas").await;
     assert_eq!(
         v["regions"],
         serde_json::json!([
@@ -994,7 +996,7 @@ async fn areas_count_placed_firms_by_region_and_district() {
     assert_eq!(v["districts"].as_array().unwrap().len(), 4);
 
     // The shared filters apply.
-    let london = s.json("/api/areas?active_only=false&region=London").await;
+    let london = s.json("/api/areas?region=London").await;
     assert_eq!(
         london["regions"],
         serde_json::json!([{ "name": "London", "count": 2 }])
@@ -1002,12 +1004,7 @@ async fn areas_count_placed_firms_by_region_and_district() {
     assert_eq!(london["districts"].as_array().unwrap().len(), 1);
 
     // Region and district totals match the map's point count for any filter.
-    for q in [
-        "",
-        "active_only=false",
-        "type=Appointed+Representative",
-        "region=North+West",
-    ] {
+    for q in ["", "type=Appointed+Representative", "region=North+West"] {
         let map = s.json(&format!("/api/map?{q}")).await;
         let points = map["features"].as_array().unwrap().len() as i64;
         let areas = s.json(&format!("/api/areas?{q}")).await;
@@ -1152,9 +1149,7 @@ async fn meta_says_whether_the_database_is_the_demo() {
 #[tokio::test]
 async fn movements_feed_newest_first_with_filters() {
     let s = Server::start_demo().await;
-    let all = s
-        .json("/api/movements?active_only=false&page_size=200")
-        .await;
+    let all = s.json("/api/movements?page_size=200").await;
     // 15 moves, 6 joiners and 6 leavers (one of each: the 116-day gap).
     assert_eq!(all["total"], 27);
     let results = all["results"].as_array().unwrap();
@@ -1547,12 +1542,12 @@ async fn out_of_scope_seed_firms_are_not_loaded() {
     // 900012 lists only mortgages and insurance: no page, no search hit, not
     // in the export, the map or its network's members.
     assert_eq!(s.get("/api/firms/900012").await.status(), 404);
-    let v = s.json("/api/search?q=excluded&active_only=false").await;
+    let v = s.json("/api/search?q=excluded").await;
     assert_eq!(v["total"], 0);
     assert_eq!(s.json("/api/search?q=900012").await["total"], 0);
-    let export = s.csv("/api/export.csv?active_only=false").await;
+    let export = s.csv("/api/export.csv").await;
     assert!(export.iter().all(|r| r[0] != "900012"));
-    let map = s.json("/api/map?active_only=false").await.to_string();
+    let map = s.json("/api/map").await.to_string();
     assert!(!map.contains("900012"));
     let net = s.json("/api/firms/900002").await;
     assert_eq!(net["members"]["count"], 2);
@@ -1772,4 +1767,40 @@ async fn size_band_focus_and_prospect_filters() {
             "{bad}"
         );
     }
+}
+
+#[tokio::test]
+async fn active_only_from_old_links_is_ignored() {
+    let s = Server::start().await;
+    // Every remaining firm is active (or a stub), so the parameter changes
+    // nothing, whatever its value.
+    let base = s.json("/api/search").await["total"].clone();
+    assert_eq!(base, 14);
+    for q in ["active_only=false", "active_only=true", "active_only=maybe"] {
+        for path in ["/api/search", "/api/overview", "/api/filters"] {
+            let resp = s.get(&format!("{path}?{q}")).await;
+            assert_eq!(resp.status(), 200, "{path}?{q}");
+        }
+        assert_eq!(
+            s.json(&format!("/api/search?{q}")).await["total"],
+            base,
+            "{q}"
+        );
+        assert_eq!(
+            s.csv(&format!("/api/export.csv?{q}")).await.len(),
+            14,
+            "{q}"
+        );
+    }
+    // No closed state anywhere: seed firms are active, stubs unknown.
+    let all = s.json("/api/search?page_size=200").await;
+    let states: std::collections::BTreeSet<String> = all["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["active_state"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(states, ["active".to_string(), "unknown".to_string()].into());
+    let o = s.json("/api/overview").await;
+    assert!(o.get("by_active").is_none());
 }

@@ -238,5 +238,31 @@
     "yearFounded": 2001,
     "employeeCount": 7,
     "services": ["MORTGAGES", "INSURANCE"]
+  },
+  {
+    "id": "seed-13",
+    "regulatoryNumber": "900013",
+    "name": "Cancelling Planners Ltd",
+    "type": "firm",
+    "regulatoryStatus": "Authorised - applied to cancel",
+    "network": null,
+    "city": "Closeby",
+    "postcode": "ZZ13 3AA",
+    "phone": "01632 960913",
+    "employeeCount": 5,
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
+  },
+  {
+    "id": "seed-14",
+    "regulatoryNumber": "900014",
+    "name": "Statusless Advice Ltd",
+    "type": "firm",
+    "regulatoryStatus": null,
+    "network": { "name": "Stubbed Network Ltd", "regulatoryNumber": "999003" },
+    "city": "Closeby",
+    "postcode": "ZZ14 4AA",
+    "phone": "01632 960914",
+    "employeeCount": 5,
+    "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"]
   }
 ]

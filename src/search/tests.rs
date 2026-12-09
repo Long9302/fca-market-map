@@ -1,6 +1,6 @@
 use std::fs;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use super::*;
 use crate::build::{load, seed::SeedFirm};
@@ -125,19 +125,22 @@ fn town_search() {
 }
 
 #[test]
-fn active_firms_before_closed() {
+fn closed_cancelling_and_statusless_firms_are_not_searchable() {
     let conn = indexed_db();
+    // Dormant Planners (no longer authorised), Cancelling Planners (applied
+    // to cancel) and Statusless Advice (no status) aren't loaded.
     let hits = search(&conn, "plan", 20).unwrap();
-    let order: Vec<(&str, Option<bool>)> =
-        hits.iter().map(|h| (h.frn.as_str(), h.is_active)).collect();
-    // Dormant Planners Ltd is "No longer authorised": last.
-    assert_eq!(order.last(), Some(&("900005", Some(false))));
-    assert!(
-        order[..order.len() - 1]
-            .iter()
-            .all(|(_, active)| *active == Some(true))
-    );
-    assert_eq!(order.len(), 3);
+    assert!(hits.iter().all(|h| h.is_active == Some(true)));
+    for (q, frn) in [
+        ("dormant", "900005"),
+        ("cancelling", "900013"),
+        ("statusless", "900014"),
+    ] {
+        assert!(frns(&conn, q).is_empty(), "{q}");
+        assert!(frns(&conn, frn).is_empty(), "{frn}");
+    }
+    // The network stub only the status-less firm named is still there.
+    assert_eq!(first(&conn, "999003").frn, "999003");
 }
 
 #[test]
@@ -189,17 +192,19 @@ fn whole_town_and_word_start_beat_inside_word() {
         {"regulatoryNumber": "800003", "name": "Northgate Planning Ltd",
          "regulatoryStatus": "Authorised", "city": "Chester", "postcode": "ZY3 3AA"},
         {"regulatoryNumber": "800004", "name": "Old Rows Ltd",
-         "regulatoryStatus": "No longer authorised", "city": "Chester", "postcode": "ZY4 4AA"},
+         "regulatoryStatus": "Authorised", "city": "Chester", "postcode": "ZY4 4AA"},
         {"regulatoryNumber": "800005", "name": "Peak Money Ltd",
          "regulatoryStatus": "Authorised", "city": "Chesterfield", "postcode": "ZY5 5AA"}
     ]"#,
     );
     let hits = search(&conn, "chester", 20).unwrap();
     let got: Vec<(&str, MatchKind)> = hits.iter().map(|h| (h.frn.as_str(), h.kind)).collect();
-    // Exact town (active first), then word starts, then inside a word.
+    // Exact town, then word starts, then inside a word.
+    let mut exact: Vec<(&str, MatchKind)> = got[..2].to_vec();
+    exact.sort();
     assert_eq!(
-        &got[..2],
-        &[
+        exact,
+        [
             ("800003", MatchKind::ExactTown),
             ("800004", MatchKind::ExactTown)
         ]
@@ -242,7 +247,7 @@ fn exact_postcode_beats_partial_postcode() {
 }
 
 #[test]
-fn stub_status_unknown_ranks_as_active() {
+fn stub_status_is_unknown_and_closed_firms_are_left_out() {
     let conn = ranking_db(
         r#"[
         {"regulatoryNumber": "700010", "name": "Acorn Advisers Ltd",
@@ -255,29 +260,23 @@ fn stub_status_unknown_ranks_as_active() {
          "city": "Elmford", "postcode": "ZY7 3AA"}
     ]"#,
     );
-
-    // The stub's is_active is NULL; a seed firm with no status stays 0.
-    let active = |frn: &str| -> Option<bool> {
+    // The stub's is_active is NULL; the closed and status-less seed firms
+    // aren't loaded at all.
+    let active = |frn: &str| -> Option<Option<bool>> {
         conn.query_row("SELECT is_active FROM firm WHERE frn = ?1", [frn], |r| {
             r.get(0)
         })
+        .optional()
         .unwrap()
     };
-    assert_eq!(active("700001"), None);
-    assert_eq!(active("700012"), Some(false));
-    assert_eq!(active("700010"), Some(false));
+    assert_eq!(active("700001"), Some(None));
+    assert_eq!(active("700011"), Some(Some(true)));
+    assert_eq!(active("700010"), None);
+    assert_eq!(active("700012"), None);
 
-    // All three match "acorn" at a word start; the unknown stub ranks with
-    // active firms, ahead of the two inactive seed firms.
     let hits = search(&conn, "acorn", 20).unwrap();
-    assert_eq!(hits.len(), 3);
-    let stub = &hits[0];
-    assert_eq!(stub.frn, "700001");
-    assert_eq!(stub.is_active, None);
-    assert!(stub.counts_as_active());
-    assert_eq!(stub.status.as_deref(), Some(UNKNOWN_STATUS));
-    // A seed firm with no status shows no status, not "Unknown (not in seed)".
-    let mystery = hits.iter().find(|h| h.frn == "700012").unwrap();
-    assert_eq!(mystery.status, None);
-    assert!(!mystery.counts_as_active());
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].frn, "700001");
+    assert_eq!(hits[0].is_active, None);
+    assert_eq!(hits[0].status.as_deref(), Some(UNKNOWN_STATUS));
 }

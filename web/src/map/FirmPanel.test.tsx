@@ -12,7 +12,6 @@ function firm(i: number, over: Partial<MapFirmProps> = {}): MapFirmProps {
     town: 'Leeds',
     type: 'Directly authorised',
     is_active: true,
-    active: true,
     active_state: 'active',
     network_frn: null,
     employee_count_estimate: null,
