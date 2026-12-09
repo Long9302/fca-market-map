@@ -682,9 +682,6 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .prospect-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border-strong); padding: 4px 8px 4px 0; }
 .prospect-table td { border-bottom: 1px solid var(--border); padding: 5px 8px 5px 0; vertical-align: top; }
 .prospect-table .num { text-align: right; padding-right: 16px; }
-.tag { display: inline-block; padding: 0 6px; border-radius: 2px; font-size: 11px; border: 1px solid var(--border-strong); }
-.tag-mixed { border-color: var(--warn); color: var(--text); }
-.tag-pure { border-color: var(--accent); color: var(--text); }
 
 /* ---------- firm page: sales snapshot ---------- */
 .snapshot { margin-bottom: 4px; }

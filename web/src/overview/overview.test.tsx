@@ -7,7 +7,6 @@ import { NO_ADVISERS_YET, OverviewTab } from './OverviewTab'
 
 const RULES = [
   'Directly authorised: decides for itself, not through a network',
-  'Pure advice: no accountancy, legal or software services',
   'Has a phone number',
 ]
 
@@ -36,10 +35,6 @@ const SIZE: FirmSize = {
     { region: 'London', firms: 40, known: 40, sum: 80 },
   ],
   by_network: [{ network_frn: '465124', name: 'Sense Network', firms: 20, known: 20, sum: 31 }],
-  focus: [
-    { focus: 'pure', firms: 80, known: 75, sum: 120 },
-    { focus: 'mixed', firms: 20, known: 15, sum: 23 },
-  ],
 }
 
 /** The overview as the server sends it, with or without adviser counts. */
@@ -160,12 +155,15 @@ describe('sections', () => {
 })
 
 describe('who to call', () => {
-  it('no adviser data: three rules, firms by name, no advisers column', async () => {
+  it('no adviser data: two rules, firms by name, no advisers column', async () => {
     draw()
     const panel = await prospectsPanel()
     expect(panel).toHaveTextContent('25 firms to call')
     const rules = within(panel).getByRole('list', { name: 'Rules' })
-    expect([...rules.querySelectorAll('li')].map((l) => l.textContent)).toEqual(RULES)
+    expect([...rules.querySelectorAll('li')].map((l) => l.textContent)).toEqual([
+      'Directly authorised: decides for itself, not through a network',
+      'Has a phone number',
+    ])
     expect(within(panel).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Firm', 'Location', 'Phone'])
     const rows = within(panel).getAllByRole('row').slice(1)
     expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
@@ -214,15 +212,14 @@ describe('firm size', () => {
     expect(screen.queryByText('Advisers by network (top 10)')).toBeNull()
   })
 
-  it('with adviser data: bands, pure vs mixed and advisers by network, each a filter', async () => {
+  it('with adviser data: bands and advisers by network, each a filter; no pure vs mixed', async () => {
     const { onFilters } = draw({ advisers: 12 })
     await screen.findByText('Adviser size bands')
     expect(screen.queryByText(NO_ADVISERS_YET)).toBeNull()
     fireEvent.click(within(chart('Adviser size bands')).getByRole('button', { name: /^2–5 advisers: 40 firms/ }))
     expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, advisers: ['2-5'] })
-    expect(bars('Pure vs mixed advice firms')[0]).toBe('Pure advice: 80 firms · 120 advisers')
-    fireEvent.click(within(chart('Pure vs mixed advice firms')).getByRole('button', { name: /^Mixed/ }))
-    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, focus: ['mixed'] })
+    expect(screen.queryByText('Pure vs mixed advice firms')).toBeNull()
+    expect(screen.queryByText(/advice focus|pure advice|mixed/i)).toBeNull()
     fireEvent.click(within(chart('Advisers by network (top 10)')).getByRole('button', { name: /^Sense Network: 31 advisers/ }))
     expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, network: ['465124'] })
   })

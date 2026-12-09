@@ -148,11 +148,6 @@ export interface Firm {
   members: { count: number; list: Member[] } | null
   data_issues: DataIssue[]
   seed_estimates: SeedEstimates | null
-  /** "pure" (advice only) or "mixed" (also accountancy, legal or software);
-   *  null for network stubs. Missing from older servers. */
-  advice_focus?: 'pure' | 'mixed' | null
-  /** Other lines of business, e.g. ["ACCOUNTANT", "CORPORATE_ADVISORY"]. */
-  other_services?: string[] | null
   /** Current client-facing people (FCA Register); count null when the firm
    *  has no role data (never the seed headcount). */
   advisers?: { count: number | null; source: string; list: Adviser[] }
@@ -220,7 +215,7 @@ export interface Prospect {
   phone: string | null
 }
 
-/** Best prospects: directly authorised, pure advice, a phone; plus 2 or
+/** Best prospects: directly authorised with a phone; plus 2 or
  *  more advisers once adviser data exists (`by_advisers`). */
 export interface BestProspects {
   count: number
@@ -241,7 +236,6 @@ export interface FirmSize {
   unknown?: number
   by_region?: { region: string | null; firms: number; known: number; sum: number }[]
   by_network?: { network_frn: string; name: string | null; firms: number; known: number; sum: number }[]
-  focus?: { focus: 'pure' | 'mixed' | null; firms: number; known: number; sum: number }[]
 }
 
 export interface OverviewResponse {

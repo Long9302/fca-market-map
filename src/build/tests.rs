@@ -697,72 +697,40 @@ fn firms_json(mut v: serde_json::Value) -> Vec<SeedFirm> {
 }
 
 #[test]
-fn advice_focus_pure_or_mixed() {
+fn no_advice_focus_or_other_services() {
     let firms = firms_json(serde_json::json!([
         { "regulatoryNumber": "1", "regulatoryStatus": "Authorised",
-          "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "INSURANCE", "MORTGAGES", "OTHER"] },
-        { "regulatoryNumber": "2", "regulatoryStatus": "Authorised",
-          "services": ["ADVISORY", "LEGAL", "CORPORATE_ADVISORY"] },
-        { "regulatoryNumber": "3", "regulatoryStatus": "Appointed Representative",
-          "network": { "name": "Stub Net", "regulatoryNumber": "9" }, "services": ["SOFTWARE"] },
-        { "regulatoryNumber": "4", "regulatoryStatus": "Authorised", "services": [] },
-        { "regulatoryNumber": "5", "regulatoryStatus": "Authorised", "services": ["ACCOUNTANT"] },
-        // Corporate advisory alone doesn't make a firm mixed, but is listed.
-        { "regulatoryNumber": "6", "regulatoryStatus": "Authorised",
-          "services": ["CORPORATE_ADVISORY", "INSURANCE"] },
+          "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "ACCOUNTANT", "LEGAL"] },
     ]));
     let mut conn = Connection::open_in_memory().unwrap();
     let summary = load(&mut conn, firms).unwrap();
-    let focus = |frn: &str| -> (Option<String>, Option<String>) {
-        conn.query_row(
-            "SELECT advice_focus, other_services FROM firm WHERE frn = ?1",
-            [frn],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('firm')")
         .unwrap()
-    };
-    // Insurance and mortgages don't make a firm mixed.
-    assert_eq!(focus("1"), (Some("pure".into()), Some("[]".into())));
-    // Listed in MIXED_SERVICES order.
-    assert_eq!(
-        focus("2"),
-        (
-            Some("mixed".into()),
-            Some(r#"["LEGAL","CORPORATE_ADVISORY"]"#.into())
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert!(
+        !columns
+            .iter()
+            .any(|c| c == "advice_focus" || c == "other_services"),
+        "{columns:?}"
+    );
+    // The services themselves are still kept (the firm page lists them).
+    let services: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM firm_service WHERE frn = '1'",
+            [],
+            |r| r.get(0),
         )
-    );
-    assert_eq!(
-        focus("3"),
-        (Some("mixed".into()), Some(r#"["SOFTWARE"]"#.into()))
-    );
-    assert_eq!(focus("4"), (Some("pure".into()), Some("[]".into())));
-    assert_eq!(
-        focus("5"),
-        (Some("mixed".into()), Some(r#"["ACCOUNTANT"]"#.into()))
-    );
-    assert_eq!(
-        focus("6"),
-        (
-            Some("pure".into()),
-            Some(r#"["CORPORATE_ADVISORY"]"#.into())
-        )
-    );
-    // Network stub: no services in the seed, so no focus.
-    assert_eq!(focus("9"), (None, None));
-    assert_eq!(
-        summary.advice_focus,
-        vec![("mixed".to_string(), 3), ("pure".to_string(), 3)]
-    );
-    assert_eq!(
-        summary.mixed_by_service,
-        vec![
-            ("ACCOUNTANT".to_string(), 1),
-            ("LEGAL".to_string(), 1),
-            ("SOFTWARE".to_string(), 1),
-        ]
-    );
+        .unwrap();
+    assert_eq!(services, 5);
     let text = summary.to_string();
-    assert!(text.contains("Advice focus (mixed: services include any of ACCOUNTANT, LEGAL, SOFTWARE):\n        3  mixed\n        3  pure"), "{text}");
+    assert!(
+        !text.contains("Advice focus") && !text.contains("Mixed firms"),
+        "{text}"
+    );
 }
 
 // ---------- people, snapshots, movements ----------
@@ -1155,19 +1123,16 @@ fn demo_database_from_fixture() {
         ]
     );
 
-    // The mixed firm with 90 staff and one adviser.
-    let (focus, other, advisers, staff): (String, String, i64, i64) = conn
+    // The firm with 90 staff (seed, kept for reference) and one adviser.
+    let (advisers, staff): (i64, i64) = conn
         .query_row(
-            "SELECT f.advice_focus, f.other_services, f.client_facing_count, e.employee_count_estimate
+            "SELECT f.client_facing_count, e.employee_count_estimate
              FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE f.frn = 'DEMO-F007'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(
-        (focus.as_str(), other.as_str(), advisers, staff),
-        ("mixed", r#"["ACCOUNTANT"]"#, 1, 90)
-    );
+    assert_eq!((advisers, staff), (1, 90));
     // Every size band has a firm: 1, 2-5, 6-10, 11-50, 50+ (and some 0).
     for (lo, hi) in [(0, 0), (1, 1), (2, 5), (6, 10), (11, 50), (51, 10_000)] {
         let n: i64 = conn

@@ -27,14 +27,6 @@ CREATE TABLE firm (
     district               TEXT,
     district_code          TEXT,
     has_location           INTEGER NOT NULL DEFAULT 0,
-    -- 'mixed' if a seed firm's services include any of ACCOUNTANT, LEGAL or
-    -- SOFTWARE (corporate advisory, insurance and mortgages don't count),
-    -- else 'pure'. other_services: a JSON array of the ACCOUNTANT, LEGAL,
-    -- SOFTWARE and CORPORATE_ADVISORY it lists. NULL for network stubs (the
-    -- seed lists no services for them). Only seed firms offering advisory,
-    -- retirement planning and investment are loaded at all.
-    advice_focus           TEXT,
-    other_services         TEXT,
     location_source        TEXT,
     fca_url                TEXT,
     source                 TEXT NOT NULL,

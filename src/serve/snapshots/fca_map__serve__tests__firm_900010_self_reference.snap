@@ -4,7 +4,6 @@ expression: "s.json(\"/api/firms/900010\").await"
 ---
 {
   "active_state": "active",
-  "advice_focus": "pure",
   "advisers": {
     "count": null,
     "list": [],
@@ -59,7 +58,6 @@ expression: "s.json(\"/api/firms/900010\").await"
     "member_count": null,
     "name": null
   },
-  "other_services": [],
   "postcode": "ZZ10 1KK",
   "region": null,
   "seed_estimates": {

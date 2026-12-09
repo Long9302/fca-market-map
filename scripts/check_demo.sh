@@ -107,14 +107,12 @@ check "the gap is over 100 days" "116" \
     "$(q "SELECT CAST(julianday('2026-11-03') - julianday('2026-07-10') AS INTEGER)")"
 
 section "4. Advisers"
-check "90-staff firm ($STAFF_FIRM): staff, client-facing count, source, focus" \
-    "90|1|counted_from_roles|mixed" \
-    "$(q "SELECT e.employee_count_estimate, f.client_facing_count, f.client_facing_source, f.advice_focus
+check "90-staff firm ($STAFF_FIRM): staff (seed, kept for reference), client-facing count, source" \
+    "90|1|counted_from_roles" \
+    "$(q "SELECT e.employee_count_estimate, f.client_facing_count, f.client_facing_source
           FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE f.frn = '$STAFF_FIRM'")"
-check "mixed only for accountancy, legal or software (not corporate advisory)" "0" \
-    "$(q "SELECT COUNT(*) FROM firm f WHERE (f.advice_focus = 'mixed') <> EXISTS (
-            SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service IN ('ACCOUNTANT', 'LEGAL', 'SOFTWARE'))
-            AND f.advice_focus IS NOT NULL")"
+check "no advice_focus or other_services column in the demo firm table" "0" \
+    "$(q "SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name IN ('advice_focus', 'other_services')")"
 
 section "5. Serve on 127.0.0.1:$PORT"
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -136,8 +134,8 @@ else
         "$(json "$TMP/s.json" "d['enabled'], d['by_type']['moved'], d['by_type']['joined'], d['by_type']['left']" | tr -d "(),")"
     check "/api/meta is_demo" "True" \
         "$(curl -s -o "$TMP/meta.json" "$B/api/meta"; json "$TMP/meta.json" "d['is_demo']")"
-    check "/api/firms/$STAFF_FIRM advisers" "1 mixed" \
-        "$(curl -s -o "$TMP/f.json" "$B/api/firms/$STAFF_FIRM"; json "$TMP/f.json" "d['advisers']['count'], d['advice_focus']" | tr -d "(),'")"
+    check "/api/firms/$STAFF_FIRM advisers (no advice focus or other lines of business)" "1 False False" \
+        "$(curl -s -o "$TMP/f.json" "$B/api/firms/$STAFF_FIRM"; json "$TMP/f.json" "d['advisers']['count'], 'advice_focus' in d, 'other_services' in d" | tr -d "(),'")"
 
     # Sorting by advisers: most first (or fewest), no count last, ties by
     # name; pages join up; the export follows the sort.

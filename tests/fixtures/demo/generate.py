@@ -67,8 +67,8 @@ COMPLIANCE = "SMF16 Compliance Oversight"
 # Current (2026-11-15) advisers per firm, firm 1 first: one 50+, two 11-50,
 # four 6-10, fifteen 2-5, fifteen with 1, three with none.
 ADVISERS = [55, 14, 12, 8, 7, 6, 6] + [rng.randint(2, 5) for _ in range(15)] + [1] * 15 + [0, 0, 0]
-# Mixed: accountancy, legal or software. Corporate advisory (firms 3 and
-# 30) is listed but doesn't make a firm mixed.
+# Other services alongside advice: accountancy, legal, software, corporate advisory (firms 3 and
+# 30).
 MIXED = {3: ["CORPORATE_ADVISORY"], 7: ["ACCOUNTANT"], 12: ["LEGAL"], 18: ["SOFTWARE"],
          25: ["ACCOUNTANT"], 30: ["CORPORATE_ADVISORY", "LEGAL"]}
 # Firm 7: an accountancy with 90 staff of whom one is an adviser.

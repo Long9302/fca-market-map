@@ -9,7 +9,7 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 9] = [
+pub const FILTER_KEYS: [&str; 8] = [
     "network",
     "region",
     "type",
@@ -17,7 +17,6 @@ pub const FILTER_KEYS: [&str; 9] = [
     "service",
     "has_location",
     "advisers",
-    "focus",
     "prospects",
 ];
 
@@ -28,14 +27,13 @@ pub const PROSPECT_MIN: i64 = 2;
 pub const HAS_ADVISER_DATA_SQL: &str =
     "EXISTS (SELECT 1 FROM firm a WHERE a.client_facing_count IS NOT NULL)";
 
-/// Best prospects among `firm f` (or any row aliased `f` with `frn`, `type`,
-/// `advice_focus` and `client_facing_count`): directly authorised (decides
-/// for itself), pure advice and a phone number to call; once the database
-/// has adviser counts, also at least PROSPECT_MIN advisers. The seed's
-/// headcount is never used.
+/// Best prospects among `firm f` (or any row aliased `f` with `frn`, `type`
+/// and `client_facing_count`): directly authorised (decides for itself)
+/// with a phone number to call; once the database has adviser counts, also
+/// at least PROSPECT_MIN advisers. The seed's headcount is never used.
 pub fn prospect_sql() -> String {
     format!(
-        "f.type = 'Directly authorised' AND f.advice_focus = 'pure'
+        "f.type = 'Directly authorised'
          AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')
          AND (NOT {HAS_ADVISER_DATA_SQL} OR f.client_facing_count >= {PROSPECT_MIN})"
     )
@@ -65,8 +63,6 @@ pub struct Filters {
     pub has_location: Option<bool>,
     /// Adviser size bands (FCA client-facing count), e.g. "2-5".
     pub advisers: Vec<String>,
-    /// Advice focus: "pure" or "mixed".
-    pub focus: Vec<String>,
     /// Only best prospects (see [`prospect_sql`]).
     pub prospects: bool,
 }
@@ -119,6 +115,8 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "has_location" => f.has_location = Some(parse_bool(key, value)?),
             // The seed's headcount isn't used any more; old links still work.
             "headcount" => {}
+            // Advice focus (pure / mixed) isn't kept any more; old links still work.
+            "focus" => {}
             "advisers" => {
                 for band in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     if band_range(band).is_none() {
@@ -129,10 +127,6 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
                     f.advisers.push(band.replace('–', "-"));
                 }
             }
-            "focus" => match value {
-                "pure" | "mixed" => f.focus.push(value.to_string()),
-                _ => return Err(format!("focus must be pure or mixed, got {value:?}")),
-            },
             // "advisers" and "headcount" are from old links (one rule now).
             "prospects" => {
                 f.prospects = match value.to_ascii_lowercase().as_str() {
@@ -246,7 +240,6 @@ impl Filters {
                 .collect();
             conds.push(format!("({})", ranges.join(" OR ")));
         }
-        list(&mut conds, "f.advice_focus IN ({})", &self.focus);
         if self.prospects {
             conds.push(format!("({})", prospect_sql()));
         }

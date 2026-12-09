@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FILTERS, activeFilterCount, fromSearch, toParams } from './filters'
 
-describe('size, focus and prospect filters', () => {
+describe('size and prospect filters', () => {
   it('round-trip through the URL in API form; bad values are dropped', () => {
     const { filters } = fromSearch(
       '?advisers=2%E2%80%935&advisers=50%2B&headcount=11-50&focus=mixed&focus=other&prospects=true',
     )
-    // The seed's headcount is ignored (old links), never written.
-    expect(filters).toEqual({ ...DEFAULT_FILTERS, advisers: ['2-5', '50+'], focus: ['mixed'], prospects: true })
-    expect(toParams('', filters).toString()).toBe('advisers=2-5&advisers=50%2B&focus=mixed&prospects=true')
-    expect(activeFilterCount(filters)).toBe(4)
+    // The seed's headcount and advice focus are ignored (old links), never written.
+    expect(filters).toEqual({ ...DEFAULT_FILTERS, advisers: ['2-5', '50+'], prospects: true })
+    expect(filters).not.toHaveProperty('focus')
+    expect(toParams('', filters).toString()).toBe('advisers=2-5&advisers=50%2B&prospects=true')
+    expect(activeFilterCount(filters)).toBe(3)
     expect(fromSearch('?prospects=staff').filters.prospects).toBe(false)
     // Old links' measure-specific prospects mean the one rule now.
     for (const old of ['advisers', 'headcount']) expect(fromSearch(`?prospects=${old}`).filters.prospects).toBe(true)

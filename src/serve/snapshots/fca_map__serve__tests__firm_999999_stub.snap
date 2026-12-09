@@ -4,7 +4,6 @@ expression: "s.json(\"/api/firms/999999\").await"
 ---
 {
   "active_state": "unknown",
-  "advice_focus": null,
   "advisers": {
     "count": null,
     "list": [],
@@ -49,7 +48,6 @@ expression: "s.json(\"/api/firms/999999\").await"
   },
   "name": "Phantom Network Ltd",
   "network": null,
-  "other_services": null,
   "postcode": null,
   "region": null,
   "seed_estimates": null,

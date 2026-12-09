@@ -4,7 +4,6 @@ expression: "s.json(\"/api/firms/900003\").await"
 ---
 {
   "active_state": "active",
-  "advice_focus": "pure",
   "advisers": {
     "count": null,
     "list": [],
@@ -54,7 +53,6 @@ expression: "s.json(\"/api/firms/900003\").await"
     "member_count": 2,
     "name": "Testnet Partners Ltd"
   },
-  "other_services": [],
   "postcode": "ZZ3 3CC",
   "region": "North West",
   "seed_estimates": {

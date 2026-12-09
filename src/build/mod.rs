@@ -69,10 +69,6 @@ pub struct Summary {
     /// Directly authorised firms with a network (status_network_conflict),
     /// by status.
     pub status_network_conflict: Vec<(String, i64)>,
-    /// Seed firms by advice focus ('pure', 'mixed').
-    pub advice_focus: Vec<(String, i64)>,
-    /// Mixed firms listing each of [`MIXED_SERVICES`].
-    pub mixed_by_service: Vec<(String, i64)>,
     /// Set once people, snapshots and movements have been processed.
     pub people: Option<people::PeopleSummary>,
     /// Set once geocoding has run.
@@ -143,18 +139,6 @@ impl fmt::Display for Summary {
         for (status, n) in &self.status_network_conflict {
             write!(f, "\n  {n:>7}  {status}")?;
         }
-        write!(
-            f,
-            "\nAdvice focus (mixed: services include any of {}):",
-            MIXED_SERVICES.join(", ")
-        )?;
-        for (focus, n) in &self.advice_focus {
-            write!(f, "\n  {n:>7}  {focus}")?;
-        }
-        write!(f, "\nMixed firms by service:")?;
-        for (service, n) in &self.mixed_by_service {
-            write!(f, "\n  {n:>7}  {service}")?;
-        }
         if let Some(people) = &self.people {
             write!(f, "\n{people}")?;
         }
@@ -177,12 +161,6 @@ pub const ISSUE_INVALID_POSTCODE: &str = "invalid_postcode";
 /// Only seed firms whose services include all of these are loaded; the rest
 /// are left out of the database entirely (network stubs are kept).
 pub const SCOPE_SERVICES: [&str; 3] = ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"];
-/// A seed firm listing any of these is 'mixed' (advice alongside other
-/// professional services); otherwise 'pure'. Corporate advisory, insurance
-/// and mortgages don't make a firm mixed.
-pub const MIXED_SERVICES: [&str; 3] = ["ACCOUNTANT", "LEGAL", "SOFTWARE"];
-/// Listed in `firm.other_services` (in this order) when a firm offers them.
-pub const OTHER_SERVICES: [&str; 4] = ["ACCOUNTANT", "LEGAL", "SOFTWARE", "CORPORATE_ADVISORY"];
 
 /// A seed firm is in scope (loaded) only if it lists every [`SCOPE_SERVICES`].
 pub fn in_scope(firm: &SeedFirm) -> bool {
@@ -214,8 +192,6 @@ pub fn is_current(firm: &SeedFirm) -> bool {
 pub fn is_loaded(firm: &SeedFirm) -> bool {
     in_scope(firm) && is_current(firm)
 }
-pub const FOCUS_PURE: &str = "pure";
-pub const FOCUS_MIXED: &str = "mixed";
 /// A firm typed Directly authorised that has a network
 /// link or names a network in the seed: its status and network disagree.
 pub const ISSUE_STATUS_NETWORK_CONFLICT: &str = "status_network_conflict";
@@ -631,8 +607,6 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         params![ISSUE_STATUS_NETWORK_CONFLICT, TYPE_DA],
     )?;
 
-    apply_advice_focus(conn)?;
-
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
     let group = |sql: &str| -> rusqlite::Result<Vec<(String, i64)>> {
         conn.prepare(sql)?
@@ -686,19 +660,6 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
             .map(|(_, n)| n)
             .sum::<i64>()],
     )?;
-    summary.advice_focus = group(
-        "SELECT advice_focus, COUNT(*) FROM firm WHERE source = 'gtm_seed' AND advice_focus IS NOT NULL
-         GROUP BY 1 ORDER BY 2 DESC, 1",
-    )?;
-    for service in MIXED_SERVICES {
-        let n = conn.query_row(
-            "SELECT COUNT(*) FROM firm f WHERE f.advice_focus = 'mixed'
-               AND EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = ?1)",
-            [service],
-            |r| r.get::<_, i64>(0),
-        )?;
-        summary.mixed_by_service.push((service.to_string(), n));
-    }
     summary.self_referencing = conn
         .prepare(
             "SELECT d.frn, f.name FROM data_issue d LEFT JOIN firm f ON f.frn = d.frn
@@ -717,48 +678,6 @@ pub fn set_demo_flag(conn: &Connection, is_demo: bool) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO build_stat (key, value) VALUES (?1, ?2)",
         params![STAT_IS_DEMO, is_demo],
-    )?;
-    Ok(())
-}
-
-/// Sets `firm.advice_focus` and `firm.other_services` for seed firms:
-/// other_services lists the [`OTHER_SERVICES`] they offer (in that order, as
-/// a JSON array); 'mixed' if that includes any of [`MIXED_SERVICES`], else
-/// 'pure'.
-/// Network stubs have no services in the seed, so both stay NULL.
-pub fn apply_advice_focus(conn: &Connection) -> rusqlite::Result<()> {
-    let quoted = |list: &[&str]| {
-        list.iter()
-            .map(|s| format!("'{s}'"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let (list, mixed) = (quoted(&OTHER_SERVICES), quoted(&MIXED_SERVICES));
-    let order: String = OTHER_SERVICES
-        .iter()
-        .enumerate()
-        .map(|(i, s)| format!(" WHEN '{s}' THEN {i}"))
-        .collect();
-    conn.execute(
-        &format!(
-            "UPDATE firm SET other_services = COALESCE(
-                 (SELECT json_group_array(service) FROM
-                    (SELECT service FROM firm_service s
-                     WHERE s.frn = firm.frn AND s.service IN ({list})
-                     ORDER BY CASE service{order} END)),
-                 '[]')
-             WHERE source = '{SOURCE_SEED}'"
-        ),
-        [],
-    )?;
-    conn.execute(
-        &format!(
-            "UPDATE firm SET advice_focus =
-                 CASE WHEN EXISTS (SELECT 1 FROM json_each(other_services) WHERE value IN ({mixed}))
-                      THEN '{FOCUS_MIXED}' ELSE '{FOCUS_PURE}' END
-             WHERE source = '{SOURCE_SEED}'"
-        ),
-        [],
     )?;
     Ok(())
 }

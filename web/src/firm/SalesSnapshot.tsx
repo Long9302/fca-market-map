@@ -4,25 +4,11 @@ import { firmPath } from '../router'
 import { fmt } from '../text'
 import { NotKnown, Row, Rows, Section } from './Section'
 
-/** Other lines of business, in words. */
-const OTHER: Record<string, string> = {
-  ACCOUNTANT: 'accountancy',
-  LEGAL: 'legal',
-  SOFTWARE: 'software',
-  CORPORATE_ADVISORY: 'corporate advisory',
-}
-/** The ones that make a firm "mixed". */
-const MIXED = ['ACCOUNTANT', 'LEGAL', 'SOFTWARE']
-
-const words = (codes: string[]) => codes.map((c) => OTHER[c] ?? c.toLowerCase().replaceAll('_', ' '))
-const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-
-/** What a salesperson needs first: how many advisers, who decides, what
- *  kind of firm, what else it does and how to reach it. (Never the seed's
- *  headcount or year founded: unreliable.) */
+/** What a salesperson needs first: how many advisers, who decides and how
+ *  to reach it. (Never the seed's headcount or year founded: unreliable.)
+ *  The firm's services are listed in the Business section. */
 export function SalesSnapshot({ firm }: { firm: Firm }) {
   const advisers = firm.advisers
-  const other = firm.other_services ?? []
   const has = (k: 'phone' | 'website') => firm.contacts.some((c) => c[k]?.trim())
   const reach = [
     { label: 'Phone', ok: has('phone') },
@@ -46,21 +32,6 @@ export function SalesSnapshot({ firm }: { firm: Firm }) {
           </Row>
           <Row label="Who decides">
             <WhoDecides firm={firm} />
-          </Row>
-          <Row label="Advice focus">
-            {firm.advice_focus === 'pure' ? (
-              <span className="tag tag-pure">Pure advice</span>
-            ) : firm.advice_focus === 'mixed' ? (
-              <span>
-                <span className="tag tag-mixed">Mixed</span> also{' '}
-                {words(other.filter((s) => MIXED.includes(s))).join(', ')}
-              </span>
-            ) : (
-              <NotKnown />
-            )}
-          </Row>
-          <Row label="Other lines of business">
-            {other.length ? sentence(words(other).join(', ')) : <span className="muted">None</span>}
           </Row>
           <Row label="Reachability">
             <span className="reach" aria-label="Reachability">

@@ -11,16 +11,14 @@ export interface Filters {
   has_location: boolean | null
   /** Adviser size bands (FCA client-facing count), e.g. "2-5". */
   advisers: string[]
-  /** Advice focus: "pure" or "mixed". */
-  focus: string[]
   /** Only best prospects (the API's rule). */
   prospects: boolean
 }
 
-/** Filters on size and advice focus (set from the overview's charts). The
- *  seed's headcount is never a filter. */
-export type SizeKey = 'advisers' | 'focus'
-export const SIZE_KEYS: SizeKey[] = ['advisers', 'focus']
+/** Filters on size (set from the overview's charts). The seed's headcount
+ *  is never a filter. */
+export type SizeKey = 'advisers'
+export const SIZE_KEYS: SizeKey[] = ['advisers']
 export const SIZE_BANDS = ['1', '2-5', '6-10', '11-50', '50+']
 
 /** A band label as the API gives it ("2–5") to its filter value ("2-5"). */
@@ -37,7 +35,6 @@ export const DEFAULT_FILTERS: Filters = {
   service: [],
   has_location: null,
   advisers: [],
-  focus: [],
   prospects: false,
 }
 
@@ -83,8 +80,9 @@ const validSort = (v: string | null) =>
 export const effectiveSort = (q: string, sort: string | null): string => sort ?? (q.trim() ? 'relevance' : 'name')
 
 /** Reads `q`, the filters, the list page and view from a query string;
- *  unknown keys are ignored (e.g. `active_only` and `headcount` from old
- *  links: closed firms aren't loaded, and the seed's headcount isn't used). */
+ *  unknown keys are ignored (e.g. `active_only`, `headcount` and `focus`
+ *  from old links: closed firms aren't loaded, and the seed's headcount and
+ *  advice focus aren't used). */
 export function fromSearch(search: string): { q: string; filters: Filters; page: number; view: ListView } {
   const p = new URLSearchParams(search)
   const list = (key: ListKey) =>
@@ -112,7 +110,6 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       service: list('service'),
       has_location: parseBool(p.get('has_location')),
       advisers: bands('advisers'),
-      focus: p.getAll('focus').filter((v) => v === 'pure' || v === 'mixed'),
       prospects: prospectsOf(p.get('prospects')),
     },
   }

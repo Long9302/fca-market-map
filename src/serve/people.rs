@@ -384,19 +384,14 @@ fn is_date(s: &str) -> bool {
         && matches!(s[8..10].parse::<u8>(), Ok(1..=31))
 }
 
-/// Firm page additions: advice focus, advisers (from the latest snapshot of
+/// Firm page additions: advisers (from the latest snapshot of
 /// current roles) and recent movements in and out.
 pub fn firm_people(conn: &Connection, frn: &str) -> rusqlite::Result<Vec<(&'static str, Value)>> {
-    let (focus, other, count, source): (Option<String>, Option<String>, Option<i64>, String) = conn
-        .query_row(
-            "SELECT advice_focus, other_services, client_facing_count, client_facing_source
-             FROM firm WHERE frn = ?1",
-            [frn],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
-    let other_services: Value = other
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Value::Null);
+    let (count, source): (Option<i64>, String) = conn.query_row(
+        "SELECT client_facing_count, client_facing_source FROM firm WHERE frn = ?1",
+        [frn],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
 
     // Each adviser once, with every current role they hold at the firm.
     let list: Vec<Value> = match latest_snapshot(conn)? {
@@ -463,8 +458,6 @@ pub fn firm_people(conn: &Connection, frn: &str) -> rusqlite::Result<Vec<(&'stat
         "out": recent("from_frn")?,
     });
     Ok(vec![
-        ("advice_focus", focus.into()),
-        ("other_services", other_services),
         ("advisers", advisers),
         ("movements", movements),
         ("is_demo", is_demo(conn)?.into()),
@@ -541,13 +534,6 @@ pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
         |r| json!({ "network_frn": r[0], "name": r[1], "firms": r[2], "known": r[3], "sum": r[4] }),
     )
     .collect();
-    let focus: Vec<Value> = rows(&format!(
-        "SELECT advice_focus, COUNT(*), COUNT({col}), COALESCE(SUM({col}), 0)
-         FROM sel GROUP BY 1 ORDER BY advice_focus IS NULL, advice_focus = 'mixed', advice_focus"
-    ))?
-    .into_iter()
-    .map(|r| json!({ "focus": r[0], "firms": r[1], "known": r[2], "sum": r[3] }))
-    .collect();
     Ok(json!({
         "available": true,
         "known": known,
@@ -556,7 +542,6 @@ pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
         "unknown": get("unknown"),
         "by_region": by_region,
         "by_network": by_network,
-        "focus": focus,
     }))
 }
 
@@ -589,7 +574,6 @@ pub fn best_prospects(rows: Rows, advisers: bool) -> rusqlite::Result<Value> {
     .collect();
     let mut rules = vec![
         "Directly authorised: decides for itself, not through a network".to_string(),
-        "Pure advice: no accountancy, legal or software services".to_string(),
         "Has a phone number".to_string(),
     ];
     if advisers {

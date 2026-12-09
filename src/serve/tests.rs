@@ -1247,12 +1247,12 @@ async fn movements_feed_newest_first_with_filters() {
 }
 
 #[tokio::test]
-async fn firm_page_advisers_focus_and_movements() {
+async fn firm_page_advisers_and_movements() {
     let s = Server::start_demo().await;
     // The accountancy: one adviser (its seed headcount is never shown).
     let f = s.json("/api/firms/DEMO-F007").await;
-    assert_eq!(f["advice_focus"], "mixed");
-    assert_eq!(f["other_services"], serde_json::json!(["ACCOUNTANT"]));
+    // No advice focus or other lines of business; the services stay.
+    assert!(f.get("advice_focus").is_none() && f.get("other_services").is_none());
     assert_eq!(f["advisers"]["count"], 1);
     assert_eq!(f["advisers"]["source"], "counted_from_roles");
     assert_eq!(f["advisers"]["list"].as_array().unwrap().len(), 1);
@@ -1324,7 +1324,7 @@ async fn firm_page_advisers_focus_and_movements() {
         f["advisers"],
         serde_json::json!({ "count": null, "source": "none", "list": [] })
     );
-    assert_eq!(f["advice_focus"], "pure");
+    assert!(f.get("advice_focus").is_none() && f.get("other_services").is_none());
     assert_eq!(f["movements"]["latest_period"], Value::Null);
 }
 
@@ -1370,11 +1370,8 @@ async fn overview_firm_size_and_prospects_by_advisers() {
             .collect();
         assert_eq!(bands, ["1", "2–5", "6–10", "11–50", "50+"]);
         let region_sum = sum_of(fs, "by_region", "sum");
-        assert_eq!(
-            (sum_of(fs, "focus", "sum"), sum_of(fs, "focus", "firms")),
-            (region_sum, total),
-            "{q}"
-        );
+        assert_eq!(sum_of(fs, "by_region", "firms"), total, "{q}");
+        assert!(fs.get("focus").is_none(), "{q}");
         let in_sel = s
             .json(&format!(
                 "/api/search?{}&page_size=200",
@@ -1396,17 +1393,17 @@ async fn overview_firm_size_and_prospects_by_advisers() {
         assert_eq!(region_sum, expected, "{q}");
         assert!(fs["by_network"].as_array().unwrap().len() <= 10);
         let rules = v["best_prospects"]["rules"].as_array().unwrap();
-        assert_eq!(rules.len(), 4, "{q}");
-        assert_eq!(rules[3], "2 or more advisers (FCA Register)", "{q}");
+        assert_eq!(rules.len(), 3, "{q}");
+        assert_eq!(rules[2], "2 or more advisers (FCA Register)", "{q}");
     }
 
-    // Best prospects with adviser data: directly authorised, pure, a phone,
+    // Best prospects with adviser data: directly authorised, a phone,
     // 2+ advisers; most advisers first.
     let v = s.json("/api/overview").await;
     let expected: i64 = query_one(
         &s.db,
         "SELECT COUNT(*) FROM firm f
-         WHERE type = 'Directly authorised' AND advice_focus = 'pure' AND client_facing_count >= 2
+         WHERE type = 'Directly authorised' AND client_facing_count >= 2
            AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
     );
     let bp = &v["best_prospects"];
@@ -1440,13 +1437,7 @@ async fn overview_firm_size_and_prospects_by_advisers() {
             "{q}"
         );
     }
-    let focus: Vec<&str> = v["firm_size"]["focus"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["focus"].as_str().unwrap())
-        .collect();
-    assert_eq!(focus, ["pure", "mixed"]);
+    assert!(v["firm_size"].get("focus").is_none());
 
     // Real database: no adviser counts, so no size block, and best prospects
     // drop the adviser rule (nothing replaces it).
@@ -1461,14 +1452,13 @@ async fn overview_firm_size_and_prospects_by_advisers() {
         bp["rules"],
         serde_json::json!([
             "Directly authorised: decides for itself, not through a network",
-            "Pure advice: no accountancy, legal or software services",
             "Has a phone number",
         ])
     );
     assert_eq!(bp["by_advisers"], false);
     let expected: i64 = query_one(
         &real.db,
-        "SELECT COUNT(*) FROM firm f WHERE type = 'Directly authorised' AND advice_focus = 'pure'
+        "SELECT COUNT(*) FROM firm f WHERE type = 'Directly authorised'
            AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(c.phone) <> '')",
     );
     assert!(expected > 0);
@@ -1645,7 +1635,7 @@ async fn demo_ids_work_in_firm_pages_search_and_network_filter() {
 }
 
 #[tokio::test]
-async fn size_band_focus_and_prospect_filters() {
+async fn size_band_and_prospect_filters() {
     let s = Server::start_demo().await;
     let total = |q: &str| {
         let q = q.to_string();
@@ -1668,10 +1658,12 @@ async fn size_band_focus_and_prospect_filters() {
         ),
         // The seed's headcount isn't a filter any more: old links ignore it.
         ("headcount=11-50", "1 = 1"),
-        ("focus=mixed", "advice_focus = 'mixed'"),
+        // Advice focus isn't kept any more: old links ignore it.
+        ("focus=mixed", "1 = 1"),
+        ("focus=other", "1 = 1"),
         (
             "focus=pure&advisers=6-10",
-            "advice_focus = 'pure' AND client_facing_count BETWEEN 6 AND 10",
+            "client_facing_count BETWEEN 6 AND 10",
         ),
     ] {
         let expected: i64 = query_one(
@@ -1691,7 +1683,7 @@ async fn size_band_focus_and_prospect_filters() {
             "{q}"
         );
     }
-    for bad in ["advisers=3-4", "focus=other", "prospects=staff"] {
+    for bad in ["advisers=3-4", "prospects=staff"] {
         assert_eq!(
             s.get(&format!("/api/search?{bad}")).await.status(),
             400,

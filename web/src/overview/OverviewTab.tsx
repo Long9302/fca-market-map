@@ -7,7 +7,7 @@ import { StatTiles } from '../components/StatTiles'
 import { type Filters, bandValue } from '../filters'
 import { firmPath } from '../router'
 import { fmt, titleCase } from '../text'
-import { type Bar, Bars } from './Bars'
+import { Bars } from './Bars'
 
 interface Props {
   filters: Filters
@@ -68,7 +68,6 @@ export function OverviewTab({ filters, onFilters }: Props) {
       ) : (
         <div className="overview-charts">
           <SizeBands size={size} {...shared} />
-          <PureVsMixed size={size} {...shared} />
           <AdvisersByNetwork size={size} {...shared} />
         </div>
       )}
@@ -179,30 +178,6 @@ function SizeBands({ size, filters, onFilters }: FilterProps & { size: FirmSize 
           onSelect: () => onFilters({ ...filters, advisers: [value] }),
         }
       })}
-    />
-  )
-}
-
-function PureVsMixed({ size, filters, onFilters }: FilterProps & { size: FirmSize }) {
-  const label = { pure: 'Pure advice', mixed: 'Mixed (also accountancy, legal or software)' }
-  return (
-    <Bars
-      title="Pure vs mixed advice firms"
-      subtitle={`Firms by advice focus · ${ADVISERS_SOURCE}`}
-      actionHint="Show only these firms"
-      bars={(size.focus ?? [])
-        .filter((f) => f.focus !== null)
-        .map((f): Bar => {
-          const focus = f.focus as 'pure' | 'mixed'
-          return {
-            key: focus,
-            label: label[focus],
-            value: f.firms,
-            valueText: `${plural(f.firms, 'firm')} · ${plural(f.sum, 'adviser')}`,
-            selected: filters.focus.length === 1 && filters.focus[0] === focus,
-            onSelect: () => onFilters({ ...filters, focus: [focus] }),
-          }
-        })}
     />
   )
 }

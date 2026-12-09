@@ -136,7 +136,7 @@ describe('firm page as a single list', () => {
     render(<FirmDetails firm={firm()} />)
     const labels = screen.getAllByRole('term').map((t) => t.textContent)
     expect(labels).toEqual([
-      'Advisers', 'Who decides', 'Advice focus', 'Other lines of business', 'Reachability',
+      'Advisers', 'Who decides', 'Reachability',
       'Phone', 'Website', 'Address',
       'Region', 'District', 'On map',
       'Type', 'Network', 'Services', 'Client-facing count', 'People and roles', 'Permissions',
@@ -266,33 +266,32 @@ describe('sales snapshot', () => {
   const val = (label: string) => within(snap()).getByText(label, { selector: 'dt' }).parentElement!.querySelector('dd')!
 
   it('AR on the real data: advisers awaiting FCA, buys through its network, no size row', () => {
-    render(<FirmDetails firm={firm({ advice_focus: 'pure', other_services: [], advisers: { count: null, source: 'awaiting_fca_register', list: [] } })} />)
+    render(<FirmDetails firm={firm({ advisers: { count: null, source: 'awaiting_fca_register', list: [] } })} />)
     expect(val('Advisers')).toHaveTextContent('Awaiting FCA Register')
     expect(val('Who decides')).toHaveTextContent('Buys through Example Network Ltd')
     expect(within(val('Who decides')).getByRole('link')).toHaveAttribute('href', '/firm/195351')
-    expect(val('Advice focus')).toHaveTextContent('Pure advice')
     expect(within(snap()).queryByText('Size')).toBeNull()
-    expect(val('Other lines of business')).toHaveTextContent('None')
     expect(within(snap()).queryByText('Adviser names')).toBeNull()
   })
 
-  it('DA, mixed: decides for itself, what else it does, reachability ticks', () => {
+  it('DA: decides for itself, reachability ticks; no advice focus or other lines of business', () => {
     render(
       <FirmDetails
         firm={firm({
           type: 'Directly authorised',
           is_directly_authorised: true,
           network: null,
-          advice_focus: 'mixed',
-          other_services: ['ACCOUNTANT', 'LEGAL', 'CORPORATE_ADVISORY'],
+          services: ['ADVISORY', 'ACCOUNTANT', 'LEGAL', 'CORPORATE_ADVISORY'],
           contacts: [contact({ phone: '0113 496 0000' })],
           seed_estimates: { linkedin: 'https://www.linkedin.com/company/x', seed_latitude: null, seed_longitude: null, note: '' },
         })}
       />,
     )
     expect(val('Who decides')).toHaveTextContent(/^Decides for itself$/)
-    expect(val('Advice focus')).toHaveTextContent(/^Mixed also accountancy, legal$/)
-    expect(val('Other lines of business')).toHaveTextContent('Accountancy, legal, corporate advisory')
+    expect(within(snap()).queryByText(/advice focus|lines of business|pure|mixed/i)).toBeNull()
+    // The Services list in Business still shows every service.
+    const business = screen.getByRole('heading', { name: 'Business' }).closest('section') as HTMLElement
+    expect(within(business).getByText('Services', { selector: 'dt' }).parentElement!.querySelector('dd')).toHaveTextContent(/accountan/i)
     expect(val('Reachability')).toHaveTextContent('✓ Phone: yes✗ Website: no✓ LinkedIn: yes')
   })
 

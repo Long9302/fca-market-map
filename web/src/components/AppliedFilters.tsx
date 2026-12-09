@@ -19,7 +19,6 @@ const TITLES: Record<ListKey, string> = {
 
 const SIZE_TITLES: Record<SizeKey, (v: string) => string> = {
   advisers: (v) => `Advisers (FCA): ${v.replace('-', '–')}`,
-  focus: (v) => (v === 'pure' ? 'Pure advice' : 'Mixed advice'),
 }
 
 interface Chip {

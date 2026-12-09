@@ -12,7 +12,6 @@ expression: "s.json(\"/api/overview?region=London\").await"
     "listed": 1,
     "rules": [
       "Directly authorised: decides for itself, not through a network",
-      "Pure advice: no accountancy, legal or software services",
       "Has a phone number"
     ],
     "top": [
