@@ -23,3 +23,8 @@ export function Row({ label, children }: { label: string; children: ReactNode })
     </>
   )
 }
+
+/** Shown where a value is missing, so the row doesn't look broken. */
+export function NotAvailable() {
+  return <span className="muted">Not available</span>
+}

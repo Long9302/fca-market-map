@@ -15,10 +15,10 @@ export function NamedLink({ raw, label, sub }: {
   if (!u) return <span className="named-link-plain">{raw}</span>
   return (
     <span className="named-link">
-      <a href={u.href} target="_blank" rel="noopener noreferrer" title={u.href}>
-        {label(u)}
-        <span aria-hidden="true" className="ext-icon"> ↗</span>
-        <span className="visually-hidden"> (opens in a new tab)</span>
+      <a href={raw.trim()} target="_blank" rel="noopener noreferrer" title={raw.trim()}>
+        {label(u)}{' '}
+        <span aria-hidden="true" className="ext-icon">↗</span>
+        <span className="visually-hidden">(opens in a new tab)</span>
       </a>
       <span className="named-link-sub muted small">{sub(u)}</span>
     </span>

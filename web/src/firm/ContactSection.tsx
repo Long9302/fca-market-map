@@ -1,7 +1,7 @@
 import type { Contact } from '../api/types'
 import { NamedLink } from './NamedLink'
 import { domainOf } from './urls'
-import { Row, Section } from './Section'
+import { NotAvailable, Row, Section } from './Section'
 
 /** Address lines, adding town and postcode only when the lines lack them. */
 function address(c: Contact): string | null {
@@ -20,7 +20,13 @@ export function ContactSection({ contacts, firmName }: { contacts: Contact[]; fi
           <Row label="Address">{address(c)}</Row>
           <Row label="Phone">{c.phone && <a href={`tel:${c.phone.replace(/\s+/g, '')}`}>{c.phone}</a>}</Row>
           <Row label="Email">{c.email && <a href={`mailto:${c.email}`}>{c.email}</a>}</Row>
-          <Row label="Website">{c.website && <NamedLink raw={c.website} label={(u) => firmName ?? domainOf(u)} sub={domainOf} />}</Row>
+          <Row label="Website">
+            {c.website?.trim() ? (
+              <NamedLink raw={c.website} label={(u) => firmName ?? domainOf(u)} sub={domainOf} />
+            ) : (
+              <NotAvailable />
+            )}
+          </Row>
           <Row label="Contact">{c.contact_name}</Row>
         </dl>
       ))}

@@ -1,7 +1,7 @@
 import type { SeedEstimates } from '../api/types'
 import { NamedLink } from './NamedLink'
 import { shortUrl } from './urls'
-import { Row, Section } from './Section'
+import { NotAvailable, Row, Section } from './Section'
 
 /** Third-party seed estimates: kept apart from FCA data. */
 export function SeedEstimatesSection({ seed, firmName }: { seed: SeedEstimates | null; firmName: string | null }) {
@@ -14,7 +14,7 @@ export function SeedEstimatesSection({ seed, firmName }: { seed: SeedEstimates |
           <dl className="facts">
             <Row label="Headcount (estimate)">{seed.employee_count_estimate ?? '—'}</Row>
             <Row label="Year founded">{seed.year_founded ?? '—'}</Row>
-            <Row label="LinkedIn">{seed.linkedin ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : '—'}</Row>
+            <Row label="LinkedIn">{seed.linkedin?.trim() ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : <NotAvailable />}</Row>
           </dl>
           <p className="muted small">{seed.note}</p>
           <p className="muted small">
