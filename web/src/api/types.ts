@@ -26,10 +26,6 @@ export interface SearchResult {
   region: string | null
   district: string | null
   phone: string | null
-  website: string | null
-  services: string[]
-  /** Third-party seed estimate; never a client-facing count. */
-  employee_count_estimate: string | number | null
 }
 
 export interface SearchResponse {

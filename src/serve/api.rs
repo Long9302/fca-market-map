@@ -102,6 +102,8 @@ fn csv_cell(v: Sql) -> String {
 
 // ---------- /api/search ----------
 
+/// One row of the results list: every field the list's columns show (the
+/// Columns menu included), read by one query ([`RESULT_SELECT`]).
 #[derive(Debug, Serialize)]
 pub struct SearchResult {
     frn: String,
@@ -117,14 +119,6 @@ pub struct SearchResult {
     /// Why it matched; null when browsing by filters with no query.
     #[serde(rename = "match")]
     match_kind: Option<&'static str>,
-    #[serde(flatten)]
-    extra: ResultExtra,
-}
-
-/// The rest of a result row, for the list's optional columns: filled for the
-/// page only, by [`fill_extras`].
-#[derive(Debug, Default, Serialize)]
-pub struct ResultExtra {
     /// The linked network (seed FRN before inferred), as on the firm page.
     network_name: Option<String>,
     network_frn: Option<String>,
@@ -134,58 +128,43 @@ pub struct ResultExtra {
     region: Option<String>,
     district: Option<String>,
     phone: Option<String>,
-    website: Option<String>,
-    services: Vec<String>,
-    /// Third-party seed estimate; never a client-facing count.
-    employee_count_estimate: Value,
 }
 
-/// Fills [`ResultExtra`] for one page of results (one query).
-fn fill_extras(conn: &Connection, results: &mut [SearchResult]) -> rusqlite::Result<()> {
-    if results.is_empty() {
-        return Ok(());
-    }
-    let marks = vec!["?"; results.len()].join(",");
-    let sql = format!(
-        "SELECT f.frn, n.name, m.network_frn, m.link_source, f.region, f.district,
-                c.phone, c.website, e.employee_count_estimate,
-                (SELECT group_concat(service, '|') FROM
-                    (SELECT service FROM firm_service s WHERE s.frn = f.frn ORDER BY service))
-         FROM firm f {links} {CONTACT_JOIN} LEFT JOIN seed_extra e ON e.frn = f.frn
-         WHERE f.frn IN ({marks})",
+/// The select list and joins for [`SearchResult`] rows; read with
+/// [`result_row`]. Callers add WHERE / ORDER BY / LIMIT.
+fn result_select() -> String {
+    format!(
+        "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active,
+                n.name, m.network_frn, m.link_source, f.region, f.district, c.phone
+         FROM firm f {CONTACT_JOIN} {links}",
+        status = status_label_sql(),
         links = link_join()
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let mut by_frn: HashMap<String, ResultExtra> = stmt
-        .query_map(
-            params_from_iter(results.iter().map(|r| r.frn.as_str())),
-            |r| {
-                let services: Option<String> = r.get(9)?;
-                Ok((
-                    r.get::<_, String>(0)?,
-                    ResultExtra {
-                        network_name: r.get(1)?,
-                        network_frn: r.get(2)?,
-                        network_link_source: r.get(3)?,
-                        region: r.get(4)?,
-                        district: r.get(5)?,
-                        phone: r.get(6)?,
-                        website: r.get(7)?,
-                        services: services
-                            .map(|s| s.split('|').map(str::to_string).collect())
-                            .unwrap_or_default(),
-                        employee_count_estimate: json_value(r.get(8)?),
-                    },
-                ))
-            },
-        )?
-        .collect::<rusqlite::Result<_>>()?;
-    for res in results.iter_mut() {
-        if let Some(extra) = by_frn.remove(&res.frn) {
-            res.extra = extra;
-        }
-    }
-    Ok(())
+    )
+}
+
+fn result_row(
+    r: &rusqlite::Row,
+    match_kind: Option<&'static str>,
+) -> rusqlite::Result<SearchResult> {
+    let is_active: Option<bool> = r.get(6)?;
+    Ok(SearchResult {
+        frn: r.get(0)?,
+        name: r.get(1)?,
+        town: r.get(2)?,
+        postcode: r.get(3)?,
+        firm_type: r.get(4)?,
+        status: r.get(5)?,
+        is_active,
+        active: counts_as_active(is_active),
+        active_state: active_state(is_active),
+        match_kind,
+        network_name: r.get(7)?,
+        network_frn: r.get(8)?,
+        network_link_source: r.get(9)?,
+        region: r.get(10)?,
+        district: r.get(11)?,
+        phone: r.get(12)?,
+    })
 }
 
 /// Columns the list can be sorted by (`sort=name`, `sort=-town`, ...).
@@ -352,22 +331,30 @@ pub async fn search(
                     hits = keyed.into_iter().map(|(_, _, h)| h).collect();
                 }
                 let total = hits.len();
-                let results = hits
+                let page: Vec<_> = hits.into_iter().skip(offset).take(paging.size).collect();
+                let mut rows: HashMap<String, SearchResult> = HashMap::new();
+                if !page.is_empty() {
+                    let sql = format!(
+                        "{select} WHERE f.frn IN ({marks})",
+                        select = result_select(),
+                        marks = vec!["?"; page.len()].join(",")
+                    );
+                    let mut stmt = conn.prepare(&sql)?;
+                    for row in stmt
+                        .query_map(params_from_iter(page.iter().map(|h| h.frn.as_str())), |r| {
+                            result_row(r, None)
+                        })?
+                    {
+                        let row = row?;
+                        rows.insert(row.frn.clone(), row);
+                    }
+                }
+                let results = page
                     .into_iter()
-                    .skip(offset)
-                    .take(paging.size)
-                    .map(|h| SearchResult {
-                        active: h.counts_as_active(),
-                        active_state: active_state(h.is_active),
-                        match_kind: Some(match_name(h.kind)),
-                        frn: h.frn,
-                        name: h.name,
-                        town: h.town,
-                        postcode: h.postcode,
-                        firm_type: h.firm_type,
-                        status: h.status,
-                        is_active: h.is_active,
-                        extra: ResultExtra::default(),
+                    .filter_map(|h| {
+                        let mut row = rows.remove(&h.frn)?;
+                        row.match_kind = Some(match_name(h.kind));
+                        Some(row)
                     })
                     .collect();
                 (total, results)
@@ -386,40 +373,18 @@ pub async fn search(
                     }
                 };
                 let sql = format!(
-                    "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active
-                     FROM firm f {CONTACT_JOIN} {links}
-                     WHERE {cond}
-                     ORDER BY {order}
-                     LIMIT ? OFFSET ?",
-                    status = status_label_sql(),
-                    links = link_join()
+                    "{select} WHERE {cond} ORDER BY {order} LIMIT ? OFFSET ?",
+                    select = result_select()
                 );
                 params.push(Sql::Integer(paging.size as i64));
                 params.push(Sql::Integer(i64::try_from(offset).unwrap_or(i64::MAX)));
                 let mut stmt = conn.prepare(&sql)?;
                 let results = stmt
-                    .query_map(params_from_iter(params), |r| {
-                        let is_active: Option<bool> = r.get(6)?;
-                        Ok(SearchResult {
-                            frn: r.get(0)?,
-                            name: r.get(1)?,
-                            town: r.get(2)?,
-                            postcode: r.get(3)?,
-                            firm_type: r.get(4)?,
-                            status: r.get(5)?,
-                            is_active,
-                            active: counts_as_active(is_active),
-                            active_state: active_state(is_active),
-                            match_kind: None,
-                            extra: ResultExtra::default(),
-                        })
-                    })?
+                    .query_map(params_from_iter(params), |r| result_row(r, None))?
                     .collect::<rusqlite::Result<_>>()?;
                 (allowed.len(), results)
             }
         };
-        let mut results = results;
-        fill_extras(conn, &mut results)?;
         Ok(Json(json!({
             "query": q,
             "total": total,

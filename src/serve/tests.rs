@@ -369,7 +369,8 @@ async fn search_results_carry_list_columns() {
         );
         assert_eq!(r["region"], f["region"], "{frn}");
         assert_eq!(r["district"], f["district"], "{frn}");
-        assert_eq!(r["services"], f["services"], "{frn}");
+        assert_eq!(r["postcode"], f["postcode"], "{frn}");
+        assert_eq!(r["type"], f["type"], "{frn}");
         let contact = &f["contacts"][0];
         assert_eq!(
             r["phone"],
@@ -380,22 +381,53 @@ async fn search_results_carry_list_columns() {
             },
             "{frn}"
         );
+        // A search for the FRN returns the same row (the ranked path reads
+        // rows the same way as the filter-only path).
+        let hit = &s
+            .json(&format!("/api/search?active_only=false&q={frn}"))
+            .await["results"][0];
+        let mut same = hit.clone();
+        same["match"] = Value::Null;
+        assert_eq!(&same, r, "{frn}");
+    }
+}
+
+/// Every hit carries exactly the fields the results list's columns use, the
+/// Columns menu's included (web/src/components/columns.ts names each one's
+/// field), and nothing the table no longer shows.
+#[tokio::test]
+async fn search_hits_carry_every_column_field() {
+    let s = Server::start().await;
+    for url in [
+        "/api/search?active_only=false",
+        "/api/search?active_only=false&q=testnet",
+    ] {
+        let v = s.json(url).await;
+        let hit = v["results"][0].as_object().unwrap();
+        let mut keys: Vec<&str> = hit.keys().map(String::as_str).collect();
+        keys.sort_unstable();
         assert_eq!(
-            r["website"],
-            if contact.is_null() {
-                Value::Null
-            } else {
-                contact["website"].clone()
-            },
-            "{frn}"
+            keys,
+            [
+                "active",
+                "active_state",
+                "district",
+                "frn",
+                "is_active",
+                "match",
+                "name",
+                "network_frn",
+                "network_link_source",
+                "network_name",
+                "phone",
+                "postcode",
+                "region",
+                "status",
+                "town",
+                "type",
+            ],
+            "{url}"
         );
-        let seed = &f["seed_estimates"];
-        let est = if seed.is_null() {
-            Value::Null
-        } else {
-            seed["employee_count_estimate"].clone()
-        };
-        assert_eq!(r["employee_count_estimate"], est, "{frn}");
     }
 }
 

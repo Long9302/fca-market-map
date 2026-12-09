@@ -356,9 +356,6 @@ h1, h2 { margin: 0; font-weight: 500; }
 .col-region { width: 9rem; }
 .col-district { width: 9rem; }
 .col-phone { width: 8.5rem; }
-.col-website { width: 10rem; }
-.col-services { width: 14rem; }
-.col-headcount { width: 7.5rem; }
 .sort-button {
   display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none;
   font: inherit; color: inherit; cursor: pointer;

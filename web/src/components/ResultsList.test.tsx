@@ -7,6 +7,7 @@ import { titleCase } from '../text'
 import { ColumnsMenu } from './ColumnsMenu'
 import {
   COLUMNS_KEY,
+  OPTIONAL_COLUMNS,
   DENSITY_KEY,
   columnsParam,
   effectiveColumns,
@@ -37,9 +38,6 @@ function result(over: Partial<SearchResult> = {}): SearchResult {
     region: 'South West',
     district: 'Wiltshire',
     phone: '01234 567890',
-    website: 'www.1fsltd.co.uk',
-    services: ['INVESTMENT', 'RETIREMENT_PLANNING'],
-    employee_count_estimate: '11-50',
     ...over,
   }
 }
@@ -152,35 +150,56 @@ describe('title case towns', () => {
 })
 
 describe('optional columns', () => {
+  const ALL = OPTIONAL_COLUMNS.map((c) => c.id)
+
   it('appear between Type and Status in menu order', () => {
-    draw([result()], { columns: ['frn', 'network', 'postcode', 'region', 'district', 'phone', 'website', 'services', 'headcount'] })
-    expect(headers()).toEqual([
-      'Name', 'Town', 'Type', 'FRN', 'Network', 'Postcode', 'Region', 'District', 'Phone', 'Website', 'Services', 'Headcount (est.)', 'Status',
-    ])
+    draw([result()], { columns: ALL })
+    expect(headers()).toEqual(['Name', 'Town', 'Type', 'FRN', 'Network', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
+  })
+
+  it('919991 (11.2 Financial Planning Ltd): every optional column has a value', () => {
+    // Values as /api/search returns them for this firm (make check asserts
+    // the same against the real data).
+    draw(
+      [
+        result({
+          frn: '919991',
+          name: '11.2 Financial Planning Ltd',
+          town: 'Bristol',
+          postcode: 'BS32 4UB',
+          network_name: 'Sense Network',
+          network_frn: '465124',
+          region: 'South West',
+          district: 'South Gloucestershire',
+          phone: '+44 1454 000000',
+        }),
+      ],
+      { columns: ALL },
+    )
     const tds = [...rows()[0].querySelectorAll('td')].map((td) => td.textContent)
-    expect(tds.slice(3, 12)).toEqual([
-      '467720', 'Example Network Ltd', 'SN9 5AA', 'South West', 'Wiltshire', '01234 567890',
-      '1fsltd.co.uk (opens in a new tab)', 'Investment · Retirement planning', '11-50',
-    ])
+    expect(tds.slice(3, 9)).toEqual(['919991', 'Sense Network', 'BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
+    expect(tds).not.toContain('—')
   })
 
-  it('headcount says it is a seed estimate, not client-facing', () => {
-    draw([result()], { columns: ['headcount'] })
-    expect(screen.getByText('11-50')).toHaveAttribute('title', 'Seed estimate (third-party), not a client-facing count')
-  })
-
-  it('website links only http(s) or plain domains', () => {
-    draw([result({ website: 'javascript:alert(1)' })], { columns: ['website'] })
-    expect(rows()[0].querySelector('a[href^="javascript"]')).toBeNull()
-  })
+  it.each(OPTIONAL_COLUMNS.map((c) => [c.id, c.field] as const))(
+    'column %s shows API field %s (and "—" when it is null)',
+    (id, field) => {
+      const r = result()
+      expect(r).toHaveProperty(field)
+      const { unmount } = draw([r], { columns: [id] })
+      expect(rows()[0].querySelectorAll('td')[3].textContent).toBe(String(r[field]))
+      unmount()
+      if (field === 'frn') return // every firm has one
+      draw([result({ [field]: null, ...(field === 'network_name' ? { network_frn: null } : {}) })], { columns: [id] })
+      expect(rows()[0].querySelectorAll('td')[3]).toHaveTextContent(/^—$/)
+    },
+  )
 
   it('missing values show "—" (also from a server without these fields)', () => {
-    const old = result({ region: null })
-    delete (old as Partial<SearchResult>).services
-    draw([old], { columns: ['region', 'services'] })
-    const tds = rows()[0].querySelectorAll('td')
-    expect(tds[3]).toHaveTextContent(/^—$/)
-    expect(tds[4]).toHaveTextContent(/^—$/)
+    const old = result()
+    delete (old as Partial<SearchResult>).region
+    draw([old], { columns: ['region'] })
+    expect(rows()[0].querySelectorAll('td')[3]).toHaveTextContent(/^—$/)
   })
 })
 
@@ -226,7 +245,7 @@ describe('Columns menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
     const dialog = screen.getByRole('dialog', { name: 'Table columns and density' })
     expect(within(dialog).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
-      'FRN (own column)', 'Network', 'Postcode', 'Region', 'District', 'Phone', 'Website', 'Services', 'Headcount (estimate, seed)',
+      'FRN (own column)', 'Network', 'Postcode', 'Region', 'District', 'Phone',
     ])
     expect(within(dialog).getByRole('button', { name: 'Reset to default' })).toBeDisabled()
 

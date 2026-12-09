@@ -347,6 +347,24 @@ else
     fetch "/api/search?q=11.2%20Financial" "$TMP/s11.json" >/dev/null
     check "search \"11.2 Financial\": first hit's network" "919991 Sense Network 465124 seed_frn" \
         "$(json "$TMP/s11.json" "' '.join(str(d['results'][0][k]) for k in ['frn', 'network_name', 'network_frn', 'network_link_source'])")"
+    # Every optional column has a value for 919991, from the same search hit.
+    check "search 919991: region, district, phone, postcode, network" \
+        "South West|South Gloucestershire|+44|BS32 4UB|Sense Network" \
+        "$(json "$TMP/s11.json" "(lambda r: '|'.join([r['region'], r['district'], r['phone'][:3], r['postcode'], r['network_name']]))(d['results'][0])")"
+    # Each Columns menu option names the API field it shows (columns.ts);
+    # the search hit must carry every one, with a value for 919991.
+    fields="$(sed -n "s/.*field: '\([a-z_]*\)'.*/\1/p" web/src/components/columns.ts | paste -sd, -)"
+    check "Columns menu fields all in the search hit for 919991 (${fields})" "ok" \
+        "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 6 and all(r.get(f) not in (None, '') for f in fs) else 'missing: ' + ','.join(f for f in fs if r.get(f) in (None, '')))(d['results'][0], '${fields}'.split(','))")"
+    # A 50-row page stays small and fast, with and without a query or sort.
+    for u in "/api/search?active_only=false" "/api/search?q=financial" \
+        "/api/search?q=financial&sort=network" "/api/search?active_only=false&sort=-town" \
+        "/api/search?q=london&page=3"; do
+        sz=$(curl -s -o "$TMP/sz.json" -w '%{size_download} %{time_total}' "$B$u")
+        check "search page size and time: $u (50 rows, < 30 KB, < 1 s)" "yes" \
+            "$(json "$TMP/sz.json" "'yes' if len(d['results']) == min(50, d['total'] - 50 * (d['page'] - 1)) and ${sz% *} < 30000 and ${sz#* } < 1 else 'no: ${sz% *} bytes, ${sz#* } s, ' + str(len(d['results'])) + ' rows'")"
+        echo "  ${sz% *} bytes  ${sz#* } s  $u"
+    done
     check "search results with a network = firms linked to one (no query, all firms)" \
         "$(q "SELECT COUNT(DISTINCT member_frn) FROM network_member")" \
         "$(fetch "/api/search?active_only=false&page_size=200" "$TMP/sa.json" >/dev/null; for p in $(seq 1 $(json "$TMP/sa.json" "d['page_count']")); do fetch "/api/search?active_only=false&page_size=200&page=$p" "$TMP/sp.json" >/dev/null; json "$TMP/sp.json" "sum(1 for r in d['results'] if r['network_frn'])"; done | paste -sd+ - | bc)"

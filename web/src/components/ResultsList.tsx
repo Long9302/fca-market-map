@@ -1,10 +1,9 @@
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { SearchResponse, SearchResult } from '../api/types'
 import type { SortKey } from '../filters'
-import { domainOf, linkTarget } from '../firm/urls'
 import { type ResultsContext, withResults } from '../resultsContext'
 import { firmPath, navigate } from '../router'
-import { serviceLabel, titleCase } from '../text'
+import { titleCase } from '../text'
 import { type ColumnId, type Density, OPTIONAL_COLUMNS, tableMinWidth } from './columns'
 import { Link } from './Link'
 import { fullStatus, liveStatus } from './statusShort'
@@ -127,24 +126,6 @@ function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
       return <Clip text={r.district} />
     case 'phone':
       return <Clip text={r.phone} />
-    case 'website': {
-      const target = r.website ? linkTarget(r.website, { bareDomain: true }) : null
-      if (!target) return <Clip text={r.website} />
-      return (
-        <a className="clip" href={target.href} target="_blank" rel="noopener noreferrer" title={target.href} tabIndex={-1}>
-          {domainOf(target.url)}
-          <span className="visually-hidden"> (opens in a new tab)</span>
-        </a>
-      )
-    }
-    case 'services':
-      // `?? []`: a server from before these fields existed sends none.
-      return <Clip text={(r.services ?? []).map(serviceLabel).join(' · ')} />
-    case 'headcount': {
-      const v = r.employee_count_estimate
-      if (v === null || v === '') return <span className="muted">—</span>
-      return <span title="Seed estimate (third-party), not a client-facing count">{v}</span>
-    }
   }
 }
 
