@@ -20,7 +20,9 @@ export interface SearchResult {
   /** The linked network (as on the firm page); null when none is linked. */
   network_name: string | null
   network_frn: string | null
-  network_confirmed: boolean
+  /** How the network link was made: 'seed_frn' (seed gives the FRN) or
+   *  'seed_name_inferred' (matched by name, unconfirmed); null if none. */
+  network_link_source: string | null
   region: string | null
   district: string | null
   phone: string | null

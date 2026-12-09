@@ -128,7 +128,9 @@ pub struct ResultExtra {
     /// The linked network (seed FRN before inferred), as on the firm page.
     network_name: Option<String>,
     network_frn: Option<String>,
-    network_confirmed: bool,
+    /// How the link was made: "seed_frn" (the seed gives the network's FRN)
+    /// or "seed_name_inferred" (matched by name, unconfirmed); null if none.
+    network_link_source: Option<String>,
     region: Option<String>,
     district: Option<String>,
     phone: Option<String>,
@@ -158,14 +160,13 @@ fn fill_extras(conn: &Connection, results: &mut [SearchResult]) -> rusqlite::Res
         .query_map(
             params_from_iter(results.iter().map(|r| r.frn.as_str())),
             |r| {
-                let source: Option<String> = r.get(3)?;
                 let services: Option<String> = r.get(9)?;
                 Ok((
                     r.get::<_, String>(0)?,
                     ResultExtra {
                         network_name: r.get(1)?,
                         network_frn: r.get(2)?,
-                        network_confirmed: source.as_deref() == Some(LINK_SEED_FRN),
+                        network_link_source: r.get(3)?,
                         region: r.get(4)?,
                         district: r.get(5)?,
                         phone: r.get(6)?,

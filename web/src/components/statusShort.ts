@@ -1,22 +1,13 @@
 import type { ActiveState } from '../api/types'
 
-/** A short status for the results table; the full text goes in a tooltip.
- *  "Authorised", "Appointed rep.", "Applied to cancel", "Closed", "Unknown". */
-export function shortStatus(label: string | null, state: ActiveState): string {
+/** Whether a firm is live, for the results table's Status column:
+ *  "Active", "Applied to cancel", "Closed" or "Unknown". The full regulatory
+ *  status goes in a tooltip (the Type column says what kind of firm it is). */
+export function liveStatus(label: string | null, state: ActiveState): string {
   if (state === 'closed') return 'Closed'
-  if (state === 'unknown') return 'Unknown'
-  switch (label) {
-    case 'Authorised':
-      return 'Authorised'
-    case 'Appointed Representative':
-      return 'Appointed rep.'
-    case 'Authorised - applied to cancel':
-      return 'Applied to cancel'
-    case null:
-      return 'Unknown'
-    default:
-      return label
-  }
+  if (state === 'unknown' || label === null) return 'Unknown'
+  if (label === 'Authorised - applied to cancel') return 'Applied to cancel'
+  return 'Active'
 }
 
 /** The full status for the tooltip, as the firm page says it. */

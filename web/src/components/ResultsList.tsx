@@ -7,7 +7,7 @@ import { firmPath, navigate } from '../router'
 import { serviceLabel, titleCase } from '../text'
 import { type ColumnId, type Density, OPTIONAL_COLUMNS, tableMinWidth } from './columns'
 import { Link } from './Link'
-import { fullStatus, shortStatus } from './statusShort'
+import { fullStatus, liveStatus } from './statusShort'
 import type { ListNav } from './SearchBox'
 
 interface Props {
@@ -63,18 +63,68 @@ function SortHeader({ label, k, sort, onSort, className }: {
   )
 }
 
+const INFERRED = 'seed_name_inferred'
+
+/** The firm's network as a link (or plain text without an FRN), with a small
+ *  "inferred" marker when the link was matched by name; null if none. */
+const hasNetwork = (r: SearchResult) => Boolean(r.network_name || r.network_frn)
+
+function NetworkLink({ r }: { r: SearchResult }) {
+  if (!hasNetwork(r)) return null
+  const name = r.network_name ?? `FRN ${r.network_frn}`
+  const inferred = r.network_link_source === INFERRED
+  const tip = `Network: ${name}${inferred ? " (inferred from the seed's network name, unconfirmed)" : ''}`
+  return (
+    <>
+      {r.network_frn ? (
+        <Link href={firmPath(r.network_frn)} tabIndex={-1} className="type-network" title={tip}>
+          {name}
+        </Link>
+      ) : (
+        <span className="type-network" title={tip}>{name}</span>
+      )}
+      {inferred && (
+        <span className="inferred-mark" title="Inferred from the seed's network name, unconfirmed">
+          inferred
+        </span>
+      )}
+    </>
+  )
+}
+
+/** Type column: "Directly authorised", "Network", or "Appointed rep. ·
+ *  <network>" ("network unknown" when none is linked). */
+function TypeCell({ r }: { r: SearchResult }) {
+  if (r.type === 'Appointed Representative') {
+    return (
+      <span className="type-cell">
+        <span className="type-kind" title="Appointed Representative">Appointed rep.</span>
+        <span className="muted" aria-hidden="true"> · </span>
+        {hasNetwork(r) ? <NetworkLink r={r} /> : <span className="muted">network unknown</span>}
+      </span>
+    )
+  }
+  return <Clip text={r.type} />
+}
+
 function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
   switch (id) {
     case 'frn':
       return <span className="mono muted">{r.frn}</span>
+    case 'network':
+      return hasNetwork(r) ? (
+        <span className="type-cell">
+          <NetworkLink r={r} />
+        </span>
+      ) : (
+        <span className="muted">—</span>
+      )
     case 'postcode':
       return <Clip text={r.postcode} />
     case 'region':
       return <Clip text={r.region} />
     case 'district':
       return <Clip text={r.district} />
-    case 'type':
-      return <Clip text={r.type} />
     case 'phone':
       return <Clip text={r.phone} />
     case 'website': {
@@ -150,12 +200,16 @@ export function ResultsList({ data, nav, search, onPageStep, columns = [], densi
           <tr aria-rowindex={1}>
             <SortHeader label="Name" k="name" sort={sort} onSort={onSort} className="col-name" />
             <SortHeader label="Town" k="town" sort={sort} onSort={onSort} className="col-town" />
-            <SortHeader label="Network" k="network" sort={sort} onSort={onSort} className="col-network" />
-            {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
-              <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
-                {c.header}
-              </th>
-            ))}
+            <th scope="col" className="col-type">Type</th>
+            {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) =>
+              c.id === 'network' ? (
+                <SortHeader key={c.id} label="Network" k="network" sort={sort} onSort={onSort} className="col-network" />
+              ) : (
+                <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>
+                  {c.header}
+                </th>
+              ),
+            )}
             <th scope="col" className="col-status">Status</th>
           </tr>
         </thead>
@@ -190,6 +244,7 @@ function ResultRow({ r, index, rowIndex, state, selected, onHover, columns }: {
   const href = firmPath(r.frn)
   const town = r.town?.trim() ? titleCase(r.town.trim()) : null
   const status = fullStatus(r.status, r.active_state)
+  const live = liveStatus(r.status, r.active_state)
   return (
     <tr
       id={`result-${r.frn}`}
@@ -213,22 +268,7 @@ function ResultRow({ r, index, rowIndex, state, selected, onHover, columns }: {
         <Clip text={town} />
       </td>
       <td>
-        {r.network_name || r.network_frn ? (
-          r.network_frn ? (
-            <Link
-              href={firmPath(r.network_frn)}
-              tabIndex={-1}
-              className="clip"
-              title={`${r.network_name ?? `FRN ${r.network_frn}`}${r.network_confirmed ? '' : ' (inferred from name, unconfirmed)'}`}
-            >
-              {r.network_name ?? `FRN ${r.network_frn}`}
-            </Link>
-          ) : (
-            <Clip text={r.network_name} />
-          )
-        ) : (
-          <span className="muted">—</span>
-        )}
+        <TypeCell r={r} />
       </td>
       {OPTIONAL_COLUMNS.filter((c) => columns.includes(c.id)).map((c) => (
         <td key={c.id} className={`col-${c.id}`}>
@@ -238,8 +278,8 @@ function ResultRow({ r, index, rowIndex, state, selected, onHover, columns }: {
       <td>
         <span className="dot-text clip" title={status}>
           <span className={`dot dot-${TONE[r.active_state]}`} aria-hidden="true" />
-          <span>{shortStatus(r.status, r.active_state)}</span>
-          {shortStatus(r.status, r.active_state) !== status && <span className="visually-hidden">: {status}</span>}
+          <span>{live}</span>
+          {live !== status && <span className="visually-hidden">: {status}</span>}
         </span>
       </td>
     </tr>

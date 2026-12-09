@@ -17,7 +17,7 @@ import {
 } from './columns'
 import { ResultsList } from './ResultsList'
 import type { ListNav } from './SearchBox'
-import { shortStatus } from './statusShort'
+import { liveStatus } from './statusShort'
 
 function result(over: Partial<SearchResult> = {}): SearchResult {
   return {
@@ -33,7 +33,7 @@ function result(over: Partial<SearchResult> = {}): SearchResult {
     match: null,
     network_name: 'Example Network Ltd',
     network_frn: '195351',
-    network_confirmed: true,
+    network_link_source: 'seed_frn',
     region: 'South West',
     district: 'Wiltshire',
     phone: '01234 567890',
@@ -63,28 +63,38 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.restoreAllMocks())
 
 describe('results table: default columns', () => {
-  it('Name (FRN underneath), Town, Network, Status', () => {
+  it('Name (FRN underneath), Town, Type, Status', () => {
     draw([result()])
-    expect(headers()).toEqual(['Name', 'Town', 'Network', 'Status'])
+    expect(headers()).toEqual(['Name', 'Town', 'Type', 'Status'])
     const [row] = rows()
     const name = row.querySelector('td')!
     expect(within(name).getByRole('link', { name: '1 FS Limited' })).toHaveAttribute('href', '/firm/467720')
     expect(within(name).getByText('467720')).toHaveClass('mono', 'muted', 'small')
   })
 
-  it('network is a link to the network, or "—"', () => {
-    draw([result(), result({ frn: '1', network_name: null, network_frn: null })])
-    const [a, b] = rows()
-    expect(within(a.querySelectorAll('td')[2]).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
-    expect(b.querySelectorAll('td')[2]).toHaveTextContent(/^—$/)
+  const typeCell = (i = 0) => rows()[i].querySelectorAll('td')[2]
+
+  it('Type: "Appointed rep. · <network>" with the network as a link', () => {
+    draw([result()])
+    expect(typeCell()).toHaveTextContent(/^Appointed rep\. · Example Network Ltd$/)
+    expect(within(typeCell()).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
+    expect(within(typeCell()).queryByText('inferred')).toBeNull()
   })
 
-  it('an unconfirmed network says so in its tooltip', () => {
-    draw([result({ network_confirmed: false })])
-    expect(within(rows()[0].querySelectorAll('td')[2]).getByRole('link')).toHaveAttribute(
-      'title',
-      'Example Network Ltd (inferred from name, unconfirmed)',
-    )
+  it('an inferred network link gets a small "inferred" marker', () => {
+    draw([result({ network_link_source: 'seed_name_inferred' })])
+    expect(within(typeCell()).getByText('inferred')).toHaveAttribute('title', "Inferred from the seed's network name, unconfirmed")
+    expect(within(typeCell()).getByRole('link')).toHaveAttribute('title', expect.stringContaining('unconfirmed'))
+  })
+
+  it('an appointed rep. with no linked network says "network unknown"', () => {
+    draw([result({ network_name: null, network_frn: null, network_link_source: null })])
+    expect(typeCell()).toHaveTextContent(/^Appointed rep\. · network unknown$/)
+  })
+
+  it.each(['Directly authorised', 'Network'])('Type: %s', (type) => {
+    draw([result({ type, network_name: null, network_frn: null, network_link_source: null })])
+    expect(typeCell()).toHaveTextContent(new RegExp(`^${type}$`))
   })
 
   it('towns show in title case (display only)', () => {
@@ -103,8 +113,8 @@ describe('results table: default columns', () => {
   })
 
   it.each([
-    ['Authorised', 'active', 'Authorised', 'dot-ok'],
-    ['Appointed Representative', 'active', 'Appointed rep.', 'dot-ok'],
+    ['Authorised', 'active', 'Active', 'dot-ok'],
+    ['Appointed Representative', 'active', 'Active', 'dot-ok'],
     ['Authorised - applied to cancel', 'active', 'Applied to cancel', 'dot-ok'],
     ['No longer authorised', 'closed', 'Closed', 'dot-off'],
     ['Unknown (not in seed)', 'unknown', 'Unknown', 'dot-warn'],
@@ -123,10 +133,10 @@ describe('results table: default columns', () => {
   })
 })
 
-describe('short status labels', () => {
+describe('live status labels', () => {
   it('an "Authorised" label with an unknown status reads Unknown', () => {
-    expect(shortStatus('Authorised', 'unknown')).toBe('Unknown')
-    expect(shortStatus(null, 'active')).toBe('Unknown')
+    expect(liveStatus('Authorised', 'unknown')).toBe('Unknown')
+    expect(liveStatus(null, 'active')).toBe('Unknown')
   })
 })
 
@@ -142,14 +152,14 @@ describe('title case towns', () => {
 })
 
 describe('optional columns', () => {
-  it('appear between Network and Status in menu order', () => {
-    draw([result()], { columns: ['frn', 'postcode', 'region', 'district', 'type', 'phone', 'website', 'services', 'headcount'] })
+  it('appear between Type and Status in menu order', () => {
+    draw([result()], { columns: ['frn', 'network', 'postcode', 'region', 'district', 'phone', 'website', 'services', 'headcount'] })
     expect(headers()).toEqual([
-      'Name', 'Town', 'Network', 'FRN', 'Postcode', 'Region', 'District', 'Type', 'Phone', 'Website', 'Services', 'Headcount (est.)', 'Status',
+      'Name', 'Town', 'Type', 'FRN', 'Network', 'Postcode', 'Region', 'District', 'Phone', 'Website', 'Services', 'Headcount (est.)', 'Status',
     ])
     const tds = [...rows()[0].querySelectorAll('td')].map((td) => td.textContent)
     expect(tds.slice(3, 12)).toEqual([
-      '467720', 'SN9 5AA', 'South West', 'Wiltshire', 'Appointed Representative', '01234 567890',
+      '467720', 'Example Network Ltd', 'SN9 5AA', 'South West', 'Wiltshire', '01234 567890',
       '1fsltd.co.uk (opens in a new tab)', 'Investment · Retirement planning', '11-50',
     ])
   })
@@ -201,8 +211,8 @@ describe('sorting by name, town and network', () => {
     expect(onSort).toHaveBeenLastCalledWith(null)
   })
 
-  it('only name, town and network sort', () => {
-    draw([result()], { onSort: () => {}, columns: ['region'] })
+  it('only name, town and the optional Network column sort', () => {
+    draw([result()], { onSort: () => {}, columns: ['network', 'region'] })
     const sortable = within(screen.getByRole('grid')).getAllByRole('columnheader').filter((h) => h.querySelector('button'))
     expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Town', 'Network'])
   })
@@ -216,7 +226,7 @@ describe('Columns menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
     const dialog = screen.getByRole('dialog', { name: 'Table columns and density' })
     expect(within(dialog).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
-      'FRN (own column)', 'Postcode', 'Region', 'District', 'Type', 'Phone', 'Website', 'Services', 'Headcount (estimate, seed)',
+      'FRN (own column)', 'Network', 'Postcode', 'Region', 'District', 'Phone', 'Website', 'Services', 'Headcount (estimate, seed)',
     ])
     expect(within(dialog).getByRole('button', { name: 'Reset to default' })).toBeDisabled()
 

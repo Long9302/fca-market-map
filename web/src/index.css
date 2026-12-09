@@ -334,18 +334,27 @@ h1, h2 { margin: 0; font-weight: 500; }
 .results .dot-text.clip { display: inline-flex; }
 .results .dot-text.clip > span:last-of-type { overflow: hidden; text-overflow: ellipsis; }
 .result-frn { display: block; line-height: 1.3; }
+/* Type: "Appointed rep. · <network>" on one line; the network name gives way first. */
+.type-cell { display: flex; align-items: baseline; min-width: 0; max-width: 100%; white-space: nowrap; }
+.type-cell > * { flex: none; }
+.type-cell .type-network { flex: 0 1 auto; min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
+.type-cell .muted[aria-hidden] { white-space: pre; }
+.inferred-mark {
+  margin-left: 6px; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 3px;
+  font-size: 10.5px; line-height: 1.4; color: var(--muted); cursor: help;
+}
 .results-compact .result-frn { display: inline; margin-left: 8px; }
 .results-compact .result-name .clip { display: inline-block; max-width: calc(100% - 7em); vertical-align: bottom; }
 /* Column widths (the name takes the rest). */
 .col-name { width: auto; }
 .col-town { width: 10rem; }
+.col-type { width: 17rem; }
 .col-network { width: 13rem; }
-.col-status { width: 11.5rem; }
+.col-status { width: 9.5rem; }
 .col-frn { width: 6.5rem; }
 .col-postcode { width: 6.5rem; }
 .col-region { width: 9rem; }
 .col-district { width: 9rem; }
-.col-type { width: 10.5rem; }
 .col-phone { width: 8.5rem; }
 .col-website { width: 10rem; }
 .col-services { width: 14rem; }

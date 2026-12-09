@@ -343,6 +343,13 @@ else
             "$(q "SELECT district || ' ' || district_code FROM firm WHERE frn = '$frn'")" \
             "$(json "$TMP/fd.json" "f\"{d['district']} {d['district_code']}\"")"
     done
+    # Search results carry the network (the results table's Type column).
+    fetch "/api/search?q=11.2%20Financial" "$TMP/s11.json" >/dev/null
+    check "search \"11.2 Financial\": first hit's network" "919991 Sense Network 465124 seed_frn" \
+        "$(json "$TMP/s11.json" "' '.join(str(d['results'][0][k]) for k in ['frn', 'network_name', 'network_frn', 'network_link_source'])")"
+    check "search results with a network = firms linked to one (no query, all firms)" \
+        "$(q "SELECT COUNT(DISTINCT member_frn) FROM network_member")" \
+        "$(fetch "/api/search?active_only=false&page_size=200" "$TMP/sa.json" >/dev/null; for p in $(seq 1 $(json "$TMP/sa.json" "d['page_count']")); do fetch "/api/search?active_only=false&page_size=200&page=$p" "$TMP/sp.json" >/dev/null; json "$TMP/sp.json" "sum(1 for r in d['results'] if r['network_frn'])"; done | paste -sd+ - | bc)"
     # An AR's network carries its member count (same as the network's page).
     AR_FRN=$(q "SELECT member_frn FROM network_member WHERE network_frn = '$NETWORK_FRN' AND link_source = 'seed_frn' ORDER BY member_frn LIMIT 1")
     fetch "/api/firms/$AR_FRN" "$TMP/fa.json" >/dev/null

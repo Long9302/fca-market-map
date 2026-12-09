@@ -325,7 +325,12 @@ async fn search_results_carry_list_columns() {
     let v = s.json("/api/search?q=bramble").await;
     let hit = &v["results"][0];
     assert_eq!(hit["network_frn"], "900002");
-    assert_eq!(hit["network_confirmed"], true);
+    assert_eq!(hit["network_link_source"], "seed_frn");
+    assert_eq!(hit["network_name"], "Testnet Partners Ltd");
+    // A link inferred from the seed's network name says so.
+    let v = s.json("/api/search?q=900006").await;
+    assert_eq!(v["results"][0]["network_frn"], "900002");
+    assert_eq!(v["results"][0]["network_link_source"], "seed_name_inferred");
     assert_eq!(hit["region"], "North West");
     assert_eq!(hit["district"], "Manchester");
 
@@ -354,8 +359,12 @@ async fn search_results_carry_list_columns() {
             "{frn}"
         );
         assert_eq!(
-            r["network_confirmed"],
-            linked && net["confirmed"] == true,
+            r["network_link_source"],
+            if linked {
+                net["link_source"].clone()
+            } else {
+                Value::Null
+            },
             "{frn}"
         );
         assert_eq!(r["region"], f["region"], "{frn}");
