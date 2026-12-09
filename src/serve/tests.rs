@@ -233,6 +233,11 @@ async fn pages_join_up_without_duplicates_or_gaps() {
         "q=advice",
         "region=London&region=North+West&active_only=false",
         "q=zzzz-no-match",
+        "sort=name&active_only=false",
+        "sort=-town&active_only=false",
+        "sort=network",
+        "q=ltd&sort=-network&active_only=false",
+        "q=advice&sort=town",
     ];
     for case in cases {
         let sep = if case.is_empty() { "" } else { "&" };
@@ -300,13 +305,146 @@ async fn bad_paging_is_400() {
         "page_size=0",
         "page_size=201",
         "page_size=1.5",
+        "sort=postcode",
+        "sort=--name",
+        "sort=",
     ] {
         let resp = s.get(&format!("/api/search?{bad}")).await;
         assert_eq!(resp.status(), 400, "{bad}");
     }
     assert_eq!(s.get("/api/search?page_size=200").await.status(), 200);
-    // Paging belongs to search only.
+    // Paging and sorting belong to search only.
     assert_eq!(s.get("/api/filters?page=2").await.status(), 400);
+    assert_eq!(s.get("/api/map?sort=name").await.status(), 400);
+}
+
+/// Each result carries the list's optional columns, matching the firm page.
+#[tokio::test]
+async fn search_results_carry_list_columns() {
+    let s = Server::start().await;
+    let v = s.json("/api/search?q=bramble").await;
+    let hit = &v["results"][0];
+    assert_eq!(hit["network_frn"], "900002");
+    assert_eq!(hit["network_confirmed"], true);
+    assert_eq!(hit["region"], "North West");
+    assert_eq!(hit["district"], "Manchester");
+
+    let all = s.json("/api/search?active_only=false&page_size=200").await;
+    for r in all["results"].as_array().unwrap() {
+        let frn = r["frn"].as_str().unwrap();
+        let f = s.json(&format!("/api/firms/{frn}")).await;
+        let net = &f["network"];
+        let linked = net.is_object() && !net["frn"].is_null();
+        assert_eq!(
+            r["network_frn"],
+            if linked {
+                net["frn"].clone()
+            } else {
+                Value::Null
+            },
+            "{frn}"
+        );
+        assert_eq!(
+            r["network_name"],
+            if linked {
+                net["name"].clone()
+            } else {
+                Value::Null
+            },
+            "{frn}"
+        );
+        assert_eq!(
+            r["network_confirmed"],
+            linked && net["confirmed"] == true,
+            "{frn}"
+        );
+        assert_eq!(r["region"], f["region"], "{frn}");
+        assert_eq!(r["district"], f["district"], "{frn}");
+        assert_eq!(r["services"], f["services"], "{frn}");
+        let contact = &f["contacts"][0];
+        assert_eq!(
+            r["phone"],
+            if contact.is_null() {
+                Value::Null
+            } else {
+                contact["phone"].clone()
+            },
+            "{frn}"
+        );
+        assert_eq!(
+            r["website"],
+            if contact.is_null() {
+                Value::Null
+            } else {
+                contact["website"].clone()
+            },
+            "{frn}"
+        );
+        let seed = &f["seed_estimates"];
+        let est = if seed.is_null() {
+            Value::Null
+        } else {
+            seed["employee_count_estimate"].clone()
+        };
+        assert_eq!(r["employee_count_estimate"], est, "{frn}");
+    }
+}
+
+/// `sort` orders by name, town or network (missing values last, then name
+/// and FRN), with or without a search query.
+#[tokio::test]
+async fn search_sorts_by_name_town_and_network() {
+    let s = Server::start().await;
+    let key = |v: &Value| -> Option<String> {
+        v.as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_lowercase)
+    };
+    for (param, field) in [
+        ("name", "name"),
+        ("town", "town"),
+        ("network", "network_name"),
+    ] {
+        for base in ["active_only=false", "q=ltd&active_only=false"] {
+            for desc in [false, true] {
+                let sort = if desc {
+                    format!("-{param}")
+                } else {
+                    param.to_string()
+                };
+                let v = s
+                    .json(&format!("/api/search?{base}&sort={sort}&page_size=200"))
+                    .await;
+                let values: Vec<Option<String>> = v["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| key(&r[field]))
+                    .collect();
+                assert!(!values.is_empty(), "{base} {sort}");
+                let present: Vec<&String> = values.iter().flatten().collect();
+                // Missing values come last.
+                assert!(
+                    values.iter().skip(present.len()).all(Option::is_none),
+                    "missing last: {base} {sort}: {values:?}"
+                );
+                let mut sorted = present.clone();
+                sorted.sort();
+                if desc {
+                    sorted.reverse();
+                }
+                assert_eq!(present, sorted, "{base} {sort}");
+                // Same set of firms as unsorted.
+                let unsorted = s.json(&format!("/api/search?{base}&page_size=200")).await;
+                let mut a = frns(&v, "results", "frn");
+                let mut b = frns(&unsorted, "results", "frn");
+                a.sort();
+                b.sort();
+                assert_eq!(a, b, "{base} {sort}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

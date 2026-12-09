@@ -33,7 +33,7 @@ export default function App() {
 
   // Off the list page, the search box and back links use the last list query.
   const listSearchNow = onList ? search : lastListSearch()
-  const { q, filters, page } = fromSearch(listSearchNow)
+  const { q, filters, page, view } = fromSearch(listSearchNow)
   const listTab = onList ? route.tab : 'list'
 
   useEffect(() => {
@@ -52,13 +52,14 @@ export default function App() {
 
   // A new search or filter starts again at page 1. Filters keep the view;
   // searching shows the Search view (the search text only applies there).
+  // The list's view (sort, columns) carries over.
   const go = (nextQ: string, nextFilters: Filters, replace: boolean, path = TAB_PATHS[listTab]) =>
-    navigate(path + listSearch(nextQ, nextFilters), { replace: replace && onList && path === pathname })
+    navigate(path + listSearch(nextQ, nextFilters, 1, view), { replace: replace && onList && path === pathname })
   const path = TAB_PATHS[listTab]
   const onPage = useCallback(
     (p: number, opts: { replace?: boolean } = {}) => {
-      const { q, filters } = fromSearch(window.location.search)
-      navigate(path + listSearch(q, filters, p), opts)
+      const { q, filters, view } = fromSearch(window.location.search)
+      navigate(path + listSearch(q, filters, p, view), opts)
     },
     [path],
   )
@@ -104,6 +105,10 @@ export default function App() {
             page={page}
             onFilters={(f) => go(q, f, false)}
             onPage={onPage}
+            view={view}
+            onView={(next, { firstPage }) =>
+              navigate(TAB_PATHS[listTab] + listSearch(q, filters, firstPage ? 1 : page, next), { replace: !firstPage })
+            }
             nav={nav}
           />
         )}

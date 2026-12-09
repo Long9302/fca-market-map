@@ -17,6 +17,17 @@ export interface SearchResult {
   active_state: ActiveState
   /** Why it matched; null when browsing by filters only. */
   match: 'frn' | 'name' | 'postcode' | 'town' | 'word' | 'text' | null
+  /** The linked network (as on the firm page); null when none is linked. */
+  network_name: string | null
+  network_frn: string | null
+  network_confirmed: boolean
+  region: string | null
+  district: string | null
+  phone: string | null
+  website: string | null
+  services: string[]
+  /** Third-party seed estimate; never a client-facing count. */
+  employee_count_estimate: string | number | null
 }
 
 export interface SearchResponse {

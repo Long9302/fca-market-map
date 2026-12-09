@@ -1,12 +1,23 @@
-import { type RefObject, Suspense, lazy, useEffect, useRef } from 'react'
+import { type RefObject, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { useSearch } from '../api/hooks'
 import { AppliedFilters } from '../components/AppliedFilters'
+import { ColumnsMenu } from '../components/ColumnsMenu'
+import {
+  type ColumnId,
+  type Density,
+  columnsParam,
+  effectiveColumns,
+  parseColumns,
+  saveColumns,
+  saveDensity,
+  storedDensity,
+} from '../components/columns'
 import { Pager } from '../components/Pager'
 import { FilterPanel } from '../components/FilterPanel'
 import { ResultsList } from '../components/ResultsList'
 import type { ListNav } from '../components/SearchBox'
 import { OverviewTab } from '../overview/OverviewTab'
-import { type Filters, activeFilterCount, listSearch, toParams } from '../filters'
+import { type Filters, type ListView, activeFilterCount, listSearch, toParams } from '../filters'
 import type { Tab } from '../router'
 
 interface Props {
@@ -17,13 +28,18 @@ interface Props {
   page: number
   onFilters: (f: Filters) => void
   onPage: (page: number, opts?: { replace?: boolean }) => void
+  /** Sort and columns, from the URL. */
+  view: ListView
+  /** Change the view: a new sort starts at page 1 (a history entry); a
+   *  column change keeps the page and replaces the URL. */
+  onView: (view: ListView, opts: { firstPage: boolean }) => void
   nav: RefObject<ListNav | null>
 }
 
 // The map (maplibre) loads only when its tab is first opened.
 const MapTab = lazy(() => import('../map/MapTab'))
 
-export function ListPage({ tab, q, filters, page, onFilters, onPage, nav }: Props) {
+export function ListPage({ tab, q, filters, page, onFilters, onPage, view, onView, nav }: Props) {
   return (
     <div className="workspace">
       <FilterPanel q={q} filters={filters} onChange={onFilters} />
@@ -35,7 +51,9 @@ export function ListPage({ tab, q, filters, page, onFilters, onPage, nav }: Prop
             The search “{q}” applies to Search only; the {tab} uses the filters.
           </p>
         )}
-        {tab === 'list' && <ListTab q={q} filters={filters} page={page} onFilters={onFilters} onPage={onPage} nav={nav} />}
+        {tab === 'list' && (
+          <ListTab q={q} filters={filters} page={page} onFilters={onFilters} onPage={onPage} view={view} onView={onView} nav={nav} />
+        )}
         {tab === 'map' && (
           <Suspense fallback={<p className="state">Loading map…</p>}>
             <MapTab filters={filters} />
@@ -47,8 +65,27 @@ export function ListPage({ tab, q, filters, page, onFilters, onPage, nav }: Prop
   )
 }
 
-function ListTab({ q, filters, page, onFilters, onPage, nav }: Omit<Props, 'tab'>) {
-  const search = useSearch(q, filters, page)
+function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omit<Props, 'tab'>) {
+  const search = useSearch(q, filters, page, true, view.sort)
+  const columns = effectiveColumns(view.cols)
+  const [density, setDensity] = useState<Density>(storedDensity)
+
+  // Remembered columns not yet in the URL: put them there, so the address
+  // always shows (and shares) the columns on screen.
+  const urlCols = parseColumns(view.cols)
+  const wantParam = columnsParam(columns)
+  useEffect(() => {
+    if (urlCols === null && wantParam !== null) onView({ ...view, cols: wantParam }, { firstPage: false })
+  }, [urlCols, wantParam, view, onView])
+
+  const setColumns = (cols: ColumnId[]) => {
+    saveColumns(cols)
+    onView({ ...view, cols: columnsParam(cols) }, { firstPage: false })
+  }
+  const changeDensity = (d: Density) => {
+    saveDensity(d)
+    setDensity(d)
+  }
   const filtered = activeFilterCount(filters) > 0
   const top = useRef<HTMLElement>(null)
   const pageCount = search.data?.page_count ?? 0
@@ -80,7 +117,10 @@ function ListTab({ q, filters, page, onFilters, onPage, nav }: Omit<Props, 'tab'
           <strong>{total.toLocaleString('en-GB')}</strong> {total === 1 ? 'firm' : 'firms'}
           {q ? <> matching “{q}”</> : filtered ? ' matching the filters' : ''}
         </p>
-        {total > 0 && pager}
+        <div className="list-tools">
+          {total > 0 && pager}
+          <ColumnsMenu columns={columns} density={density} onColumns={setColumns} onDensity={changeDensity} />
+        </div>
       </div>
       {!q && total > 0 && (
         <p className="muted small hint">
@@ -111,8 +151,12 @@ function ListTab({ q, filters, page, onFilters, onPage, nav }: Omit<Props, 'tab'
             key={`${toParams(q, filters)}#${search.data.page}`}
             data={search.data}
             nav={nav}
-            search={listSearch(q, filters)}
+            search={listSearch(q, filters, 1, view)}
             onPageStep={(d) => goTo(page + d)}
+            columns={columns}
+            density={density}
+            sort={view.sort}
+            onSort={(sort) => onView({ ...view, sort }, { firstPage: true })}
           />
           {pageCount > 1 && <div className="list-foot">{pager}</div>}
         </>

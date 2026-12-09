@@ -12,10 +12,12 @@ export function useFilterOptions(q: string, filters: Filters) {
   })
 }
 
-/** One page of results (PAGE_SIZE per page). */
-export function useSearch(q: string, filters: Filters, page = 1, enabled = true) {
+/** One page of results (PAGE_SIZE per page), optionally sorted ("name",
+ *  "-town", ...; default: ranked, or active first then name). */
+export function useSearch(q: string, filters: Filters, page = 1, enabled = true, sort: string | null = null) {
   const params = toParams(q, filters)
   if (page > 1) params.set('page', String(page))
+  if (sort) params.set('sort', sort)
   return useQuery({
     enabled,
     queryKey: ['search', params.toString()],

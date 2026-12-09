@@ -37,9 +37,24 @@ function parseBool(v: string | null): boolean | null {
 /** Results per page in the list (the API default). */
 export const PAGE_SIZE = 50
 
-/** Reads `q`, the filters and the list page from a query string; unknown
- *  keys are ignored. */
-export function fromSearch(search: string): { q: string; filters: Filters; page: number } {
+/** How the results list is shown, kept in its URL so a shared link shows
+ *  the same view: `sort` (e.g. "name", "-town") and the optional columns
+ *  (`cols`, comma-separated ids; null = not in the URL). Not filters: only
+ *  /api/search gets `sort`; nothing else gets either. */
+export interface ListView {
+  sort: string | null
+  cols: string | null
+}
+export const NO_VIEW: ListView = { sort: null, cols: null }
+export const SORT_KEYS = ['name', 'town', 'network'] as const
+export type SortKey = (typeof SORT_KEYS)[number]
+
+const validSort = (v: string | null) =>
+  v && (SORT_KEYS as readonly string[]).includes(v.replace(/^-/, '')) ? v : null
+
+/** Reads `q`, the filters, the list page and view from a query string;
+ *  unknown keys are ignored. */
+export function fromSearch(search: string): { q: string; filters: Filters; page: number; view: ListView } {
   const p = new URLSearchParams(search)
   const list = (key: ListKey) =>
     p
@@ -50,6 +65,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
   return {
     q: p.get('q')?.trim() ?? '',
     page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
+    view: { sort: validSort(p.get('sort')), cols: p.get('cols') },
     filters: {
       network: list('network').filter((v) => /^\d+$/.test(v)),
       region: list('region'),
@@ -73,10 +89,13 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   return p
 }
 
-/** The list's query string: filters, plus `page` when not the first. */
-export function listSearch(q: string, f: Filters, page = 1): string {
+/** The list's query string: filters, plus `page` when not the first, then
+ *  the view (sort, columns) when set. */
+export function listSearch(q: string, f: Filters, page = 1, view: ListView = NO_VIEW): string {
   const p = toParams(q, f)
   if (page > 1) p.set('page', String(page))
+  if (view.sort) p.set('sort', view.sort)
+  if (view.cols !== null) p.set('cols', view.cols)
   return p.size ? `?${p}` : ''
 }
 

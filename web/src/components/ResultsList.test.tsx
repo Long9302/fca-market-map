@@ -1,0 +1,295 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { createRef } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SearchResponse, SearchResult } from '../api/types'
+import { NO_VIEW, fromSearch, listSearch } from '../filters'
+import { titleCase } from '../text'
+import { ColumnsMenu } from './ColumnsMenu'
+import {
+  COLUMNS_KEY,
+  DENSITY_KEY,
+  columnsParam,
+  effectiveColumns,
+  parseColumns,
+  saveColumns,
+  saveDensity,
+  storedDensity,
+} from './columns'
+import { ResultsList } from './ResultsList'
+import type { ListNav } from './SearchBox'
+import { shortStatus } from './statusShort'
+
+function result(over: Partial<SearchResult> = {}): SearchResult {
+  return {
+    frn: '467720',
+    name: '1 FS Limited',
+    town: 'pewsey wharf swindon',
+    postcode: 'SN9 5AA',
+    type: 'Appointed Representative',
+    status: 'Appointed Representative',
+    is_active: true,
+    active: true,
+    active_state: 'active',
+    match: null,
+    network_name: 'Example Network Ltd',
+    network_frn: '195351',
+    network_confirmed: true,
+    region: 'South West',
+    district: 'Wiltshire',
+    phone: '01234 567890',
+    website: 'www.1fsltd.co.uk',
+    services: ['INVESTMENT', 'RETIREMENT_PLANNING'],
+    employee_count_estimate: '11-50',
+    ...over,
+  }
+}
+
+const page = (results: SearchResult[]): SearchResponse => ({
+  query: null,
+  total: results.length,
+  page: 1,
+  page_size: 50,
+  page_count: 1,
+  results,
+})
+
+const draw = (results: SearchResult[], props: Partial<Parameters<typeof ResultsList>[0]> = {}) =>
+  render(<ResultsList data={page(results)} nav={createRef<ListNav>()} search="" onPageStep={() => {}} {...props} />)
+
+const headers = () => within(screen.getByRole('grid')).getAllByRole('columnheader').map((h) => h.textContent?.replace(/[▲▼]/g, ''))
+const rows = () => within(screen.getByRole('grid')).getAllByRole('row').slice(1)
+
+beforeEach(() => localStorage.clear())
+afterEach(() => vi.restoreAllMocks())
+
+describe('results table: default columns', () => {
+  it('Name (FRN underneath), Town, Network, Status', () => {
+    draw([result()])
+    expect(headers()).toEqual(['Name', 'Town', 'Network', 'Status'])
+    const [row] = rows()
+    const name = row.querySelector('td')!
+    expect(within(name).getByRole('link', { name: '1 FS Limited' })).toHaveAttribute('href', '/firm/467720')
+    expect(within(name).getByText('467720')).toHaveClass('mono', 'muted', 'small')
+  })
+
+  it('network is a link to the network, or "—"', () => {
+    draw([result(), result({ frn: '1', network_name: null, network_frn: null })])
+    const [a, b] = rows()
+    expect(within(a.querySelectorAll('td')[2]).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
+    expect(b.querySelectorAll('td')[2]).toHaveTextContent(/^—$/)
+  })
+
+  it('an unconfirmed network says so in its tooltip', () => {
+    draw([result({ network_confirmed: false })])
+    expect(within(rows()[0].querySelectorAll('td')[2]).getByRole('link')).toHaveAttribute(
+      'title',
+      'Example Network Ltd (inferred from name, unconfirmed)',
+    )
+  })
+
+  it('towns show in title case (display only)', () => {
+    draw([result()])
+    const town = rows()[0].querySelectorAll('td')[1]
+    expect(town).toHaveTextContent(/^Pewsey Wharf Swindon$/)
+    expect(town.querySelector('[title]')).toHaveAttribute('title', 'Pewsey Wharf Swindon')
+  })
+
+  it('long names and towns are one line, cut with an ellipsis, with the full text in a tooltip', () => {
+    const long = 'A Very Long Firm Name Financial Planning And Wealth Management Limited'
+    draw([result({ name: long })])
+    const link = within(rows()[0]).getByRole('link', { name: long })
+    expect(link).toHaveClass('clip')
+    expect(link).toHaveAttribute('title', long)
+  })
+
+  it.each([
+    ['Authorised', 'active', 'Authorised', 'dot-ok'],
+    ['Appointed Representative', 'active', 'Appointed rep.', 'dot-ok'],
+    ['Authorised - applied to cancel', 'active', 'Applied to cancel', 'dot-ok'],
+    ['No longer authorised', 'closed', 'Closed', 'dot-off'],
+    ['Unknown (not in seed)', 'unknown', 'Unknown', 'dot-warn'],
+  ] as const)('status %s → dot + "%s", full text in a tooltip', (status, state, short, tone) => {
+    draw([result({ status, active_state: state })])
+    const td = rows()[0].querySelectorAll('td')[3]
+    const tip = td.querySelector('[title]')!
+    expect(tip.querySelector(`.dot.${tone}`)).not.toBeNull()
+    expect(tip.querySelector('span:not(.dot):not(.visually-hidden)')).toHaveTextContent(new RegExp(`^${short.replace('.', '\\.')}$`))
+    expect(tip).toHaveAttribute('title', status)
+  })
+
+  it('a row opens the firm', () => {
+    draw([result()])
+    expect(rows()[0]).toHaveAttribute('id', 'result-467720')
+  })
+})
+
+describe('short status labels', () => {
+  it('an "Authorised" label with an unknown status reads Unknown', () => {
+    expect(shortStatus('Authorised', 'unknown')).toBe('Unknown')
+    expect(shortStatus(null, 'active')).toBe('Unknown')
+  })
+})
+
+describe('title case towns', () => {
+  it.each([
+    ['pewsey wharf swindon', 'Pewsey Wharf Swindon'],
+    ['STOKE-ON-TRENT', 'Stoke-on-Trent'],
+    ['newcastle upon tyne', 'Newcastle upon Tyne'],
+    ["bishop's stortford", "Bishop's Stortford"],
+    ['McLean Town', 'McLean Town'],
+    ['the wirral', 'The Wirral'],
+  ])('%s → %s', (raw, shown) => expect(titleCase(raw)).toBe(shown))
+})
+
+describe('optional columns', () => {
+  it('appear between Network and Status in menu order', () => {
+    draw([result()], { columns: ['frn', 'postcode', 'region', 'district', 'type', 'phone', 'website', 'services', 'headcount'] })
+    expect(headers()).toEqual([
+      'Name', 'Town', 'Network', 'FRN', 'Postcode', 'Region', 'District', 'Type', 'Phone', 'Website', 'Services', 'Headcount (est.)', 'Status',
+    ])
+    const tds = [...rows()[0].querySelectorAll('td')].map((td) => td.textContent)
+    expect(tds.slice(3, 12)).toEqual([
+      '467720', 'SN9 5AA', 'South West', 'Wiltshire', 'Appointed Representative', '01234 567890',
+      '1fsltd.co.uk (opens in a new tab)', 'Investment · Retirement planning', '11-50',
+    ])
+  })
+
+  it('headcount says it is a seed estimate, not client-facing', () => {
+    draw([result()], { columns: ['headcount'] })
+    expect(screen.getByText('11-50')).toHaveAttribute('title', 'Seed estimate (third-party), not a client-facing count')
+  })
+
+  it('website links only http(s) or plain domains', () => {
+    draw([result({ website: 'javascript:alert(1)' })], { columns: ['website'] })
+    expect(rows()[0].querySelector('a[href^="javascript"]')).toBeNull()
+  })
+
+  it('missing values show "—" (also from a server without these fields)', () => {
+    const old = result({ region: null })
+    delete (old as Partial<SearchResult>).services
+    draw([old], { columns: ['region', 'services'] })
+    const tds = rows()[0].querySelectorAll('td')
+    expect(tds[3]).toHaveTextContent(/^—$/)
+    expect(tds[4]).toHaveTextContent(/^—$/)
+  })
+})
+
+describe('density', () => {
+  it('sets a class on the table', () => {
+    draw([result()], { density: 'compact' })
+    expect(screen.getByRole('grid')).toHaveClass('results-compact')
+  })
+})
+
+describe('sorting by name, town and network', () => {
+  it('cycles ascending → descending → default, with aria-sort', () => {
+    const onSort = vi.fn()
+    const { rerender } = draw([result()], { onSort, sort: null })
+    const name = () => screen.getByRole('columnheader', { name: /Name/ })
+    expect(name()).toHaveAttribute('aria-sort', 'none')
+    fireEvent.click(within(name()).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('name')
+
+    rerender(<ResultsList data={page([result()])} nav={createRef<ListNav>()} search="" onPageStep={() => {}} onSort={onSort} sort="name" />)
+    expect(name()).toHaveAttribute('aria-sort', 'ascending')
+    fireEvent.click(within(name()).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith('-name')
+
+    rerender(<ResultsList data={page([result()])} nav={createRef<ListNav>()} search="" onPageStep={() => {}} onSort={onSort} sort="-name" />)
+    expect(name()).toHaveAttribute('aria-sort', 'descending')
+    fireEvent.click(within(name()).getByRole('button'))
+    expect(onSort).toHaveBeenLastCalledWith(null)
+  })
+
+  it('only name, town and network sort', () => {
+    draw([result()], { onSort: () => {}, columns: ['region'] })
+    const sortable = within(screen.getByRole('grid')).getAllByRole('columnheader').filter((h) => h.querySelector('button'))
+    expect(sortable.map((h) => h.textContent)).toEqual(['Name', 'Town', 'Network'])
+  })
+})
+
+describe('Columns menu', () => {
+  it('adds columns, changes density and resets', () => {
+    const onColumns = vi.fn()
+    const onDensity = vi.fn()
+    const { rerender } = render(<ColumnsMenu columns={[]} density="comfortable" onColumns={onColumns} onDensity={onDensity} />)
+    fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Table columns and density' })
+    expect(within(dialog).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
+      'FRN (own column)', 'Postcode', 'Region', 'District', 'Type', 'Phone', 'Website', 'Services', 'Headcount (estimate, seed)',
+    ])
+    expect(within(dialog).getByRole('button', { name: 'Reset to default' })).toBeDisabled()
+
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Region' }))
+    expect(onColumns).toHaveBeenLastCalledWith(['region'])
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Compact' }))
+    expect(onDensity).toHaveBeenLastCalledWith('compact')
+
+    rerender(<ColumnsMenu columns={['region', 'frn']} density="compact" onColumns={onColumns} onDensity={onDensity} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Postcode' }))
+    expect(onColumns).toHaveBeenLastCalledWith(['frn', 'postcode', 'region'])
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
+    expect(onColumns).toHaveBeenLastCalledWith([])
+    expect(onDensity).toHaveBeenLastCalledWith('comfortable')
+  })
+
+  it('Escape closes it', () => {
+    render(<ColumnsMenu columns={[]} density="comfortable" onColumns={() => {}} onDensity={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
+    act(() => {
+      fireEvent.keyDown(document, { key: 'Escape' })
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('remembering columns and density', () => {
+  it('saves and reads back the choice', () => {
+    saveColumns(['region', 'frn'])
+    expect(localStorage.getItem(COLUMNS_KEY)).toBe('region,frn')
+    expect(effectiveColumns(null)).toEqual(['frn', 'region'])
+    saveDensity('compact')
+    expect(storedDensity()).toBe('compact')
+    saveColumns([])
+    saveDensity('comfortable')
+    expect(localStorage.getItem(COLUMNS_KEY)).toBeNull()
+    expect(localStorage.getItem(DENSITY_KEY)).toBeNull()
+  })
+
+  it('the URL wins over the remembered choice (a shared link shows its view)', () => {
+    saveColumns(['phone'])
+    expect(effectiveColumns('region,district')).toEqual(['region', 'district'])
+    expect(effectiveColumns('')).toEqual([])
+  })
+
+  it('ignores unknown ids and broken storage', () => {
+    expect(parseColumns('bogus,region,region')).toEqual(['region'])
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    expect(() => saveColumns(['frn'])).not.toThrow()
+    expect(effectiveColumns(null)).toEqual([])
+    expect(storedDensity()).toBe('comfortable')
+  })
+})
+
+describe('view in the URL', () => {
+  it('sort and columns round-trip through the list URL; filters unaffected', () => {
+    const view = { sort: '-town', cols: columnsParam(['frn', 'region']) }
+    const url = listSearch('', fromSearch('?region=London').filters, 2, view)
+    expect(url).toBe('?region=London&page=2&sort=-town&cols=frn%2Cregion')
+    const back = fromSearch(url)
+    expect(back.view).toEqual(view)
+    expect(back.filters.region).toEqual(['London'])
+    expect(back.page).toBe(2)
+  })
+
+  it('default view adds nothing; bad sort values are dropped', () => {
+    expect(listSearch('', fromSearch('').filters, 1, NO_VIEW)).toBe('')
+    expect(fromSearch('?sort=postcode').view.sort).toBeNull()
+    expect(columnsParam([])).toBeNull()
+  })
+})

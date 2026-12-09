@@ -15,11 +15,11 @@ function frnAt(data: SearchResponse | undefined, index: number): string | undefi
  *  from (fetching neighbouring pages as needed), and "Back to results" to the
  *  page holding this firm. */
 export function ResultsNav({ ctx, frn }: { ctx: ResultsContext; frn: string }) {
-  const { q, filters } = fromSearch(ctx.search)
+  const { q, filters, view } = fromSearch(ctx.search)
   const { index } = ctx
-  const here = useSearch(q, filters, pageOf(index))
-  const prev = useSearch(q, filters, pageOf(Math.max(0, index - 1)), index > 0)
-  const next = useSearch(q, filters, pageOf(index + 1))
+  const here = useSearch(q, filters, pageOf(index), true, view.sort)
+  const prev = useSearch(q, filters, pageOf(Math.max(0, index - 1)), index > 0, view.sort)
+  const next = useSearch(q, filters, pageOf(index + 1), true, view.sort)
 
   const total = here.data?.total ?? ctx.total
   // The results may have changed since (a rebuild): only step if this firm
@@ -27,7 +27,7 @@ export function ResultsNav({ ctx, frn }: { ctx: ResultsContext; frn: string }) {
   const inPlace = !here.data || frnAt(here.data, index) === frn
   const prevFrn = index > 0 ? frnAt(prev.data, index - 1) : undefined
   const nextFrn = index + 1 < total ? frnAt(next.data, index + 1) : undefined
-  const back = '/' + listSearch(q, filters, pageOf(index))
+  const back = '/' + listSearch(q, filters, pageOf(index), view)
   const step = (to: string | undefined, i: number, text: string, rel: 'prev' | 'next') =>
     to && inPlace ? (
       <Link href={firmPath(to)} state={withResults({ ...ctx, index: i, total })} rel={rel} className="step">

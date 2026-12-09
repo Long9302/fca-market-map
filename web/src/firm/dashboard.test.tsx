@@ -1,9 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
-import { createRef } from 'react'
 import { describe, expect, it } from 'vitest'
-import type { Contact, Firm, SearchResponse } from '../api/types'
-import { ResultsList } from '../components/ResultsList'
-import type { ListNav } from '../components/SearchBox'
+import type { Contact, Firm } from '../api/types'
 import { StatusDot } from '../components/StatusDot'
 import { serviceLabel } from '../text'
 import { FirmDetails } from './FirmDetails'
@@ -251,32 +248,5 @@ describe('data issues', () => {
     render(<IssuesSection issues={[]} />)
     expect(screen.getByText('No data issues for this firm')).toHaveClass('muted')
     expect(screen.queryByRole('heading')).toBeNull()
-  })
-})
-
-describe('results table', () => {
-  const data: SearchResponse = {
-    query: null,
-    total: 2,
-    page: 1,
-    page_size: 50,
-    page_count: 1,
-    results: [
-      { frn: '467720', name: '1 FS Limited', town: 'Leeds', postcode: 'LS1 1AA', type: 'Appointed Representative', status: 'Appointed Representative', is_active: true, active: true, active_state: 'active', match: null },
-      { frn: '100001', name: 'Closed Co', town: null, postcode: null, type: 'Directly authorised', status: null, is_active: false, active: false, active_state: 'closed', match: null },
-    ],
-  }
-
-  it('has a header row and one row per firm with a status dot and text', () => {
-    render(<ResultsList data={data} nav={createRef<ListNav>()} search="" onPageStep={() => {}} />)
-    const table = screen.getByRole('grid', { name: 'Search results' })
-    const headers = within(table).getAllByRole('columnheader').map((h) => h.textContent)
-    expect(headers).toEqual(['Name', 'FRN', 'Town', 'Postcode', 'Type', 'Status'])
-    const rows = within(table).getAllByRole('row').slice(1)
-    expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveTextContent('1 FS Limited467720LeedsLS1 1AAAppointed RepresentativeAppointed Representative')
-    expect(within(rows[0]).getByRole('link', { name: '1 FS Limited' })).toHaveAttribute('href', '/firm/467720')
-    expect(rows[1].querySelector('.dot-off')).not.toBeNull()
-    expect(rows[1]).toHaveTextContent('Closed')
   })
 })

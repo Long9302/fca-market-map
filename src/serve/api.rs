@@ -1,7 +1,7 @@
 //! API handlers. Every list endpoint applies [`Filters`] through the same SQL
 //! condition, so the same filters select the same firms everywhere.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -117,6 +117,125 @@ pub struct SearchResult {
     /// Why it matched; null when browsing by filters with no query.
     #[serde(rename = "match")]
     match_kind: Option<&'static str>,
+    #[serde(flatten)]
+    extra: ResultExtra,
+}
+
+/// The rest of a result row, for the list's optional columns: filled for the
+/// page only, by [`fill_extras`].
+#[derive(Debug, Default, Serialize)]
+pub struct ResultExtra {
+    /// The linked network (seed FRN before inferred), as on the firm page.
+    network_name: Option<String>,
+    network_frn: Option<String>,
+    network_confirmed: bool,
+    region: Option<String>,
+    district: Option<String>,
+    phone: Option<String>,
+    website: Option<String>,
+    services: Vec<String>,
+    /// Third-party seed estimate; never a client-facing count.
+    employee_count_estimate: Value,
+}
+
+/// Fills [`ResultExtra`] for one page of results (one query).
+fn fill_extras(conn: &Connection, results: &mut [SearchResult]) -> rusqlite::Result<()> {
+    if results.is_empty() {
+        return Ok(());
+    }
+    let marks = vec!["?"; results.len()].join(",");
+    let sql = format!(
+        "SELECT f.frn, n.name, m.network_frn, m.link_source, f.region, f.district,
+                c.phone, c.website, e.employee_count_estimate,
+                (SELECT group_concat(service, '|') FROM
+                    (SELECT service FROM firm_service s WHERE s.frn = f.frn ORDER BY service))
+         FROM firm f {links} {CONTACT_JOIN} LEFT JOIN seed_extra e ON e.frn = f.frn
+         WHERE f.frn IN ({marks})",
+        links = link_join()
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut by_frn: HashMap<String, ResultExtra> = stmt
+        .query_map(
+            params_from_iter(results.iter().map(|r| r.frn.as_str())),
+            |r| {
+                let source: Option<String> = r.get(3)?;
+                let services: Option<String> = r.get(9)?;
+                Ok((
+                    r.get::<_, String>(0)?,
+                    ResultExtra {
+                        network_name: r.get(1)?,
+                        network_frn: r.get(2)?,
+                        network_confirmed: source.as_deref() == Some(LINK_SEED_FRN),
+                        region: r.get(4)?,
+                        district: r.get(5)?,
+                        phone: r.get(6)?,
+                        website: r.get(7)?,
+                        services: services
+                            .map(|s| s.split('|').map(str::to_string).collect())
+                            .unwrap_or_default(),
+                        employee_count_estimate: json_value(r.get(8)?),
+                    },
+                ))
+            },
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    for res in results.iter_mut() {
+        if let Some(extra) = by_frn.remove(&res.frn) {
+            res.extra = extra;
+        }
+    }
+    Ok(())
+}
+
+/// Columns the list can be sorted by (`sort=name`, `sort=-town`, ...).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SortKey {
+    Name,
+    Town,
+    Network,
+}
+
+impl SortKey {
+    fn parse(value: &str) -> Result<(SortKey, bool), String> {
+        let (desc, key) = match value.strip_prefix('-') {
+            Some(k) => (true, k),
+            None => (false, value),
+        };
+        let key = match key {
+            "name" => SortKey::Name,
+            "town" => SortKey::Town,
+            "network" => SortKey::Network,
+            _ => {
+                return Err(format!(
+                    "sort must be name, town or network (optionally with a leading -), got {value:?}"
+                ));
+            }
+        };
+        Ok((key, desc))
+    }
+
+    /// SQL for the sort value: blank counts as missing.
+    fn sql(self) -> &'static str {
+        match self {
+            SortKey::Name => "NULLIF(TRIM(f.name), '')",
+            SortKey::Town => "NULLIF(TRIM(c.town), '')",
+            SortKey::Network => "n.name",
+        }
+    }
+}
+
+/// Every firm's linked network name, for sorting search hits by network.
+fn network_names(conn: &Connection) -> rusqlite::Result<HashMap<String, Option<String>>> {
+    let mut stmt = conn.prepare(&format!("SELECT f.frn, n.name FROM firm f {}", link_join()))?;
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+/// Lower-cased, trimmed, None when blank: how sort values compare.
+fn sort_value(v: Option<&str>) -> Option<String> {
+    v.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_lowercase)
 }
 
 fn match_name(kind: MatchKind) -> &'static str {
@@ -138,18 +257,21 @@ fn filtered_frns(conn: &Connection, filters: &Filters) -> rusqlite::Result<HashS
         .collect()
 }
 
-/// Paging for /api/search: 1-based `page` and `page_size`.
+/// Paging for /api/search: 1-based `page` and `page_size`, and an optional
+/// `sort` (key, descending).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Paging {
     pub page: usize,
     pub size: usize,
+    pub sort: Option<(SortKey, bool)>,
 }
 
-/// Take `page` and `page_size` out of the query pairs (the rest are filters).
+/// Take `page`, `page_size` and `sort` out of the query pairs (the rest are filters).
 pub fn split_paging(pairs: &[(String, String)]) -> Result<(Paging, Vec<(String, String)>), String> {
     let mut paging = Paging {
         page: 1,
         size: PAGE_SIZE,
+        sort: None,
     };
     let mut rest = Vec::new();
     for (key, value) in pairs {
@@ -163,6 +285,7 @@ pub fn split_paging(pairs: &[(String, String)]) -> Result<(Paging, Vec<(String, 
         };
         match key.as_str() {
             "page" => paging.page = num()?,
+            "sort" => paging.sort = Some(SortKey::parse(value.trim())?),
             "page_size" => {
                 paging.size = num()?;
                 if paging.size > MAX_PAGE_SIZE {
@@ -192,10 +315,41 @@ pub async fn search(
         let allowed = filtered_frns(conn, &filters)?;
         let (total, results): (usize, Vec<SearchResult>) = match &q {
             Some(q) => {
-                let hits: Vec<_> = search::search(conn, q, usize::MAX)?
+                let mut hits: Vec<_> = search::search(conn, q, usize::MAX)?
                     .into_iter()
                     .filter(|h| allowed.contains(&h.frn))
                     .collect();
+                if let Some((key, desc)) = paging.sort {
+                    // Sorted instead of ranked: missing values last, then
+                    // name and FRN so the order is total.
+                    let networks = match key {
+                        SortKey::Network => network_names(conn)?,
+                        _ => HashMap::new(),
+                    };
+                    let mut keyed: Vec<_> = hits
+                        .into_iter()
+                        .map(|h| {
+                            let v = match key {
+                                SortKey::Name => sort_value(h.name.as_deref()),
+                                SortKey::Town => sort_value(h.town.as_deref()),
+                                SortKey::Network => {
+                                    sort_value(networks.get(&h.frn).and_then(|n| n.as_deref()))
+                                }
+                            };
+                            (v, sort_value(h.name.as_deref()), h)
+                        })
+                        .collect();
+                    keyed.sort_by(|(va, na, a), (vb, nb, b)| {
+                        let by_value = if desc { vb.cmp(va) } else { va.cmp(vb) };
+                        va.is_none()
+                            .cmp(&vb.is_none())
+                            .then(by_value)
+                            .then_with(|| na.is_none().cmp(&nb.is_none()))
+                            .then_with(|| na.cmp(nb))
+                            .then_with(|| a.frn.cmp(&b.frn))
+                    });
+                    hits = keyed.into_iter().map(|(_, _, h)| h).collect();
+                }
                 let total = hits.len();
                 let results = hits
                     .into_iter()
@@ -212,19 +366,32 @@ pub async fn search(
                         firm_type: h.firm_type,
                         status: h.status,
                         is_active: h.is_active,
+                        extra: ResultExtra::default(),
                     })
                     .collect();
                 (total, results)
             }
             None => {
                 let (cond, mut params) = filters.sql();
+                let order = match paging.sort {
+                    None => "COALESCE(f.is_active, 1) DESC, f.name, f.frn".to_string(),
+                    Some((key, desc)) => {
+                        let v = key.sql();
+                        let dir = if desc { "DESC" } else { "ASC" };
+                        format!(
+                            "{v} IS NULL, LOWER({v}) {dir},
+                             NULLIF(TRIM(f.name), '') IS NULL, LOWER(TRIM(f.name)), f.frn"
+                        )
+                    }
+                };
                 let sql = format!(
                     "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active
-                     FROM firm f {CONTACT_JOIN}
+                     FROM firm f {CONTACT_JOIN} {links}
                      WHERE {cond}
-                     ORDER BY COALESCE(f.is_active, 1) DESC, f.name, f.frn
+                     ORDER BY {order}
                      LIMIT ? OFFSET ?",
-                    status = status_label_sql()
+                    status = status_label_sql(),
+                    links = link_join()
                 );
                 params.push(Sql::Integer(paging.size as i64));
                 params.push(Sql::Integer(i64::try_from(offset).unwrap_or(i64::MAX)));
@@ -243,12 +410,15 @@ pub async fn search(
                             active: counts_as_active(is_active),
                             active_state: active_state(is_active),
                             match_kind: None,
+                            extra: ResultExtra::default(),
                         })
                     })?
                     .collect::<rusqlite::Result<_>>()?;
                 (allowed.len(), results)
             }
         };
+        let mut results = results;
+        fill_extras(conn, &mut results)?;
         Ok(Json(json!({
             "query": q,
             "total": total,
