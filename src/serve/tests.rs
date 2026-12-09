@@ -722,6 +722,7 @@ async fn same_filters_same_firms_everywhere() {
 
         let total = overview["total"].as_u64().unwrap() as usize;
         assert_eq!(search["total"], total, "search vs overview: {filters:?}");
+        overview_charts_add_up(&overview, filters);
         assert_eq!(export.len(), total, "export vs overview: {filters:?}");
         let mut export_frns: Vec<String> = export.iter().map(|r| r[0].clone()).collect();
         search_frns.sort();
@@ -995,4 +996,96 @@ async fn areas_count_placed_firms_by_region_and_district() {
 
     let bad = s.get("/api/areas?bogus=1").await;
     assert_eq!(bad.status().as_u16(), 400);
+}
+
+/// The chart aggregates in /api/overview each account for every firm in
+/// the selection, and the two size measures are kept apart.
+fn overview_charts_add_up(o: &Value, filters: &str) {
+    let n = |v: &Value| v.as_i64().unwrap();
+    let sum = |rows: &Value, key: &str| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| n(&r[key]))
+            .sum::<i64>()
+    };
+    let total = n(&o["total"]);
+    // Market structure (by type) and region by type.
+    assert_eq!(sum(&o["by_type"], "count"), total, "by_type: {filters}");
+    assert_eq!(
+        sum(&o["region_by_type"], "total"),
+        total,
+        "region_by_type: {filters}"
+    );
+    for r in o["region_by_type"].as_array().unwrap() {
+        assert!(
+            n(&r["da"]) + n(&r["ar"]) + n(&r["network"]) <= n(&r["total"]),
+            "{filters}"
+        );
+    }
+    // Network concentration: running share ends at most at 100%, in order.
+    let c = &o["network_concentration"];
+    let top = c["top"].as_array().unwrap();
+    assert!(sum(&c["top"], "ars") <= n(&c["linked_ars"]), "{filters}");
+    let shares: Vec<f64> = top
+        .iter()
+        .map(|t| t["cumulative_share"].as_f64().unwrap())
+        .collect();
+    assert!(
+        shares.windows(2).all(|w| w[0] <= w[1]) && shares.iter().all(|&x| x <= 1.0),
+        "{filters}"
+    );
+    // Founded.
+    assert!(n(&o["founded"]["known"]) <= total, "{filters}");
+    assert_eq!(
+        sum(&o["founded"]["by_decade"], "count"),
+        n(&o["founded"]["known"]),
+        "{filters}"
+    );
+    // Size, per measure: bands (with "Unknown") add up to the firm count.
+    let size = &o["size"];
+    assert_eq!(
+        size["client_facing_available"], false,
+        "no FCA counts yet: {filters}"
+    );
+    for m in ["headcount", "client_facing"] {
+        let s = &size[m];
+        assert_eq!(sum(&s["bands"], "count"), total, "{m} bands: {filters}");
+        assert_eq!(
+            sum(&s["by_region"], "firms"),
+            total,
+            "{m} by_region: {filters}"
+        );
+        assert_eq!(sum(&s["by_type"], "firms"), total, "{m} by_type: {filters}");
+        assert_eq!(
+            sum(&s["by_type"], "known"),
+            n(&s["known"]),
+            "{m} known: {filters}"
+        );
+        assert_eq!(
+            sum(&s["bands_by_region"], "total"),
+            total,
+            "{m} bands_by_region: {filters}"
+        );
+        for r in s["bands_by_region"].as_array().unwrap() {
+            let counts: i64 = r["counts"].as_array().unwrap().iter().map(n).sum();
+            assert_eq!(counts, n(&r["total"]), "{m}: {filters}");
+        }
+        let unknown = s["bands"].as_array().unwrap().last().unwrap();
+        assert_eq!(unknown["band"], "Unknown");
+        assert_eq!(
+            n(&unknown["count"]),
+            total - n(&s["known"]),
+            "{m}: {filters}"
+        );
+    }
+    // No client-facing values: every client-facing firm is "Unknown".
+    assert_eq!(n(&size["client_facing"]["known"]), 0, "{filters}");
+    assert!(
+        size["client_facing"]["by_network"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{filters}"
+    );
 }

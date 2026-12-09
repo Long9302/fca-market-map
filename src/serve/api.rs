@@ -686,7 +686,16 @@ pub async fn overview(
 
 fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError> {
     let (cond, params) = filters.sql();
-    let cte = format!("WITH sel AS (SELECT f.* FROM firm f WHERE {cond})");
+    // The selection, with the seed's headcount estimate and year founded
+    // (numbers only: a text estimate such as "11-50" counts as unknown).
+    let cte = format!(
+        "WITH sel AS (SELECT f.*,
+              CASE WHEN typeof(e.employee_count_estimate) IN ('integer', 'real')
+                        AND e.employee_count_estimate >= 0
+                   THEN CAST(e.employee_count_estimate AS INTEGER) END AS headcount,
+              CASE WHEN typeof(e.year_founded) = 'integer' THEN e.year_founded END AS founded
+            FROM firm f LEFT JOIN seed_extra e ON e.frn = f.frn WHERE {cond})"
+    );
     // Two-column (label, count) rows.
     let counts = |sql: &str| -> rusqlite::Result<Vec<(Option<String>, i64)>> {
         let mut stmt = conn.prepare(&format!("{cte} {sql}"))?;
@@ -758,9 +767,75 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
         json!({ "filled": n, "share": share })
     };
 
+    // Rows of any shape, as JSON arrays.
+    let rows = |sql: &str| -> rusqlite::Result<Vec<Vec<Value>>> {
+        let mut stmt = conn.prepare(&format!("{cte} {sql}"))?;
+        let n = stmt.column_count();
+        stmt.query_map(params_from_iter(params.iter()), |r| {
+            (0..n).map(|i| Ok(json_value(r.get(i)?))).collect()
+        })?
+        .collect()
+    };
+    let int = |v: &Value| v.as_i64().unwrap_or(0);
+
+    // Network concentration: appointed representatives per network (top 10)
+    // and each one's running share of all linked ARs in the selection.
+    let linked_ars = int(&rows(
+        "SELECT COUNT(DISTINCT f.frn) FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         WHERE f.type = 'Appointed Representative'",
+    )?[0][0]);
+    let mut running = 0;
+    let concentration: Vec<Value> = rows(
+        "SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn)
+         FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         LEFT JOIN firm n ON n.frn = m.network_frn
+         WHERE f.type = 'Appointed Representative'
+         GROUP BY m.network_frn ORDER BY 3 DESC, n.name, m.network_frn LIMIT 10",
+    )?
+    .into_iter()
+    .map(|r| {
+        running += int(&r[2]);
+        json!({
+            "network_frn": r[0], "name": r[1], "ars": r[2],
+            "cumulative_share": share(running, linked_ars),
+        })
+    })
+    .collect();
+
+    // Region by type, largest (DA + AR) first; firms with no region last.
+    let region_by_type: Vec<Value> = rows(&format!(
+        "SELECT region,
+                SUM(type = '{DA}'), SUM(type = '{AR}'), SUM(type = 'Network'), COUNT(*)
+         FROM sel GROUP BY region
+         ORDER BY region IS NULL, SUM(type IN ('{DA}', '{AR}')) DESC, COUNT(*) DESC, region"
+    ))?
+    .into_iter()
+    .map(|r| json!({ "region": r[0], "da": r[1], "ar": r[2], "network": r[3], "total": r[4] }))
+    .collect();
+
+    // Year founded by decade, with how many firms have one.
+    let founded_known = int(&rows("SELECT COUNT(founded) FROM sel")?[0][0]);
+    let by_decade: Vec<Value> = rows(
+        "SELECT founded / 10 * 10, COUNT(*) FROM sel WHERE founded IS NOT NULL GROUP BY 1 ORDER BY 1",
+    )?
+    .into_iter()
+    .map(|r| json!({ "decade": r[0], "count": r[1] }))
+    .collect();
+
+    let client_facing_known = int(&rows("SELECT COUNT(client_facing_count) FROM sel")?[0][0]);
+
     Ok(json!({
         "total": total,
         "by_type": labelled("type", by_type),
+        "network_concentration": { "linked_ars": linked_ars, "top": concentration },
+        "region_by_type": region_by_type,
+        "founded": { "known": founded_known, "by_decade": by_decade },
+        "size": {
+            "bands": SIZE_BANDS.iter().map(|b| b.0).collect::<Vec<_>>(),
+            "client_facing_available": client_facing_known > 0,
+            "headcount": size_measure(&rows, "headcount")?,
+            "client_facing": size_measure(&rows, "client_facing_count")?,
+        },
         "by_status": labelled("status", by_status),
         "by_active": by_active,
         "top_networks": top_networks,
@@ -772,6 +847,131 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
             "website": fill(website),
             "postcode": fill(postcode),
         },
+    }))
+}
+
+const DA: &str = "Directly authorised";
+const AR: &str = "Appointed Representative";
+
+/// Size bands (label, low, high), inclusive; a firm with no value is in
+/// "Unknown", so the bands always add up to the firm count.
+const SIZE_BANDS: [(&str, i64, i64); 7] = [
+    ("0", 0, 0),
+    ("1", 1, 1),
+    ("2–5", 2, 5),
+    ("6–10", 6, 10),
+    ("11–50", 11, 50),
+    ("50+", 51, i64::MAX),
+    ("Unknown", -1, -1),
+];
+
+fn share(n: i64, of: i64) -> f64 {
+    if of == 0 {
+        0.0
+    } else {
+        (n as f64 / of as f64 * 1000.0).round() / 1000.0
+    }
+}
+
+/// SQL giving a firm's size band label from `col` (NULL or negative → "Unknown").
+fn band_sql(col: &str) -> String {
+    let arms: String = SIZE_BANDS
+        .iter()
+        .filter(|b| b.1 >= 0)
+        .map(|(label, lo, hi)| format!(" WHEN {col} BETWEEN {lo} AND {hi} THEN '{label}'"))
+        .collect();
+    format!("CASE{arms} ELSE 'Unknown' END")
+}
+
+/// The size aggregates for one measure: `headcount` (seed estimate) or
+/// `client_facing_count` (FCA Register). The two are never combined.
+/// `known` counts firms with a value; sums and averages use those firms only.
+fn size_measure(
+    rows: &dyn Fn(&str) -> rusqlite::Result<Vec<Vec<Value>>>,
+    col: &str,
+) -> rusqlite::Result<Value> {
+    let int = |v: &Value| v.as_i64().unwrap_or(0);
+    let band = band_sql(col);
+    let known = int(&rows(&format!("SELECT COUNT({col}) FROM sel"))?[0][0]);
+    let band_counts: std::collections::HashMap<String, i64> =
+        rows(&format!("SELECT {band}, COUNT(*) FROM sel GROUP BY 1"))?
+            .into_iter()
+            .map(|r| (r[0].as_str().unwrap_or_default().to_string(), int(&r[1])))
+            .collect();
+    let bands: Vec<Value> = SIZE_BANDS
+        .iter()
+        .map(|b| json!({ "band": b.0, "count": band_counts.get(b.0).copied().unwrap_or(0) }))
+        .collect();
+    let by_region: Vec<Value> = rows(&format!(
+        "SELECT region, COUNT(*), COUNT({col}), COALESCE(SUM({col}), 0)
+         FROM sel GROUP BY region ORDER BY region IS NULL, 4 DESC, 2 DESC, region"
+    ))?
+    .into_iter()
+    .map(|r| json!({ "region": r[0], "firms": r[1], "known": r[2], "sum": r[3] }))
+    .collect();
+    let by_network: Vec<Value> = rows(&format!(
+        "SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn), COUNT(f.{col}), COALESCE(SUM(f.{col}), 0)
+         FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         LEFT JOIN firm n ON n.frn = m.network_frn
+         GROUP BY m.network_frn HAVING COUNT(f.{col}) > 0
+         ORDER BY 5 DESC, n.name, m.network_frn LIMIT 10"
+    ))?
+    .into_iter()
+    .map(|r| json!({ "network_frn": r[0], "name": r[1], "firms": r[2], "known": r[3], "sum": r[4] }))
+    .collect();
+    let by_type: Vec<Value> = rows(&format!(
+        "SELECT type, COUNT(*), COUNT({col}), COALESCE(SUM({col}), 0)
+         FROM sel GROUP BY type ORDER BY 2 DESC, type"
+    ))?
+    .into_iter()
+    .map(|r| {
+        let (known, sum) = (int(&r[2]), int(&r[3]));
+        let average = if known == 0 {
+            Value::Null
+        } else {
+            json!((sum as f64 / known as f64 * 10.0).round() / 10.0)
+        };
+        json!({ "type": r[0], "firms": r[1], "known": r[2], "sum": r[3], "average": average })
+    })
+    .collect();
+    // Bands per region: counts in SIZE_BANDS order.
+    let mut per_region: Vec<(Value, Vec<i64>, i64)> = Vec::new();
+    for r in rows(&format!(
+        "SELECT region, {band}, COUNT(*) FROM sel GROUP BY 1, 2"
+    ))? {
+        let i = SIZE_BANDS
+            .iter()
+            .position(|b| Some(b.0) == r[1].as_str())
+            .unwrap_or(SIZE_BANDS.len() - 1);
+        let row = match per_region.iter_mut().find(|p| p.0 == r[0]) {
+            Some(row) => row,
+            None => {
+                per_region.push((r[0].clone(), vec![0; SIZE_BANDS.len()], 0));
+                per_region.last_mut().expect("just pushed")
+            }
+        };
+        row.1[i] += int(&r[2]);
+        row.2 += int(&r[2]);
+    }
+    per_region.sort_by(|a, b| {
+        a.0.is_null()
+            .cmp(&b.0.is_null())
+            .then(b.2.cmp(&a.2))
+            .then_with(|| a.0.as_str().cmp(&b.0.as_str()))
+    });
+    let bands_by_region: Vec<Value> = per_region
+        .into_iter()
+        .map(
+            |(region, counts, total)| json!({ "region": region, "counts": counts, "total": total }),
+        )
+        .collect();
+    Ok(json!({
+        "known": known,
+        "bands": bands,
+        "by_region": by_region,
+        "by_network": by_network,
+        "by_type": by_type,
+        "bands_by_region": bands_by_region,
     }))
 }
 

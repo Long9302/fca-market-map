@@ -28,6 +28,17 @@
   --focus-ring: rgba(127, 168, 255, 0.25);
   --overlay: var(--overlay);
   --shadow: rgba(0, 0, 0, 0.5);
+  /* Chart series (dark steps; validated against the panel surface). */
+  --series-da: #338ced;
+  --series-ar: #e76624;
+  --series-network: #00a888;
+  --band-0: #0f4a96;
+  --band-1: #1757ac;
+  --band-2: #2370cd;
+  --band-3: #338ced;
+  --band-4: #6aabf1;
+  --band-5: #b6d5f8;
+  --band-unknown: #5a5f67;
   --map-bg: #0e0e0e;
   --cluster-text: #ffffff;
   --cluster-fill: rgba(220, 221, 224, 0.18);
@@ -73,6 +84,16 @@
   --focus-ring: rgba(31, 95, 196, 0.22);
   --overlay: rgba(255, 255, 255, 0.95);
   --shadow: rgba(16, 24, 40, 0.16);
+  --series-da: #257de0;
+  --series-ar: #d0611e;
+  --series-network: #00b894;
+  --band-0: #b6d5f8;
+  --band-1: #84b9f3;
+  --band-2: #519ced;
+  --band-3: #257de0;
+  --band-4: #1b64be;
+  --band-5: #0f4a96;
+  --band-unknown: #b4b9c0;
   --map-bg: #f2f3f0;
   --cluster-text: #1d2026;
   --cluster-fill: rgba(255, 255, 255, 0.78);
@@ -479,6 +500,67 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .bar-track { height: 10px; }
 .bar-fill { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 2px 2px 0; }
 .bar-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.overview-section {
+  margin: 16px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
+}
+.chart { margin: 0; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 12px; margin-bottom: 8px; }
+.chart-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chart-head .panel-title { margin: 0; }
+.chart-subtitle { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.bars .chart-head { margin-bottom: 8px; }
+/* Legend: swatch + label (+ counts), so colour is never the only cue. */
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 0 0 8px; padding: 0; font-size: 12px; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; display: inline-block; }
+.legend-text { color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend-line { display: inline-block; width: 14px; height: 2px; background: var(--text); vertical-align: middle; }
+/* Stacked bars: segments with a 2px surface gap, rounded ends. */
+.stack { display: flex; gap: 2px; height: 100%; min-width: 2px; }
+.stack-seg { display: block; min-width: 2px; height: 100%; }
+.stack-seg:first-child { border-radius: 2px 0 0 2px; }
+.stack-seg:last-child { border-radius: 0 2px 2px 0; }
+.stack-seg:only-child { border-radius: 2px; }
+.stack-tall { height: 22px; margin: 4px 0 10px; }
+.stack-tall .stack-seg:first-child { border-radius: 4px 0 0 4px; }
+.stack-tall .stack-seg:last-child { border-radius: 0 4px 4px 0; }
+.chart .legend:last-child { margin-bottom: 0; }
+/* Pareto: count bars (left axis) and cumulative share line (right axis). */
+.pareto-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; margin-bottom: 4px; }
+.pareto-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.pareto { display: block; width: 100%; height: auto; overflow: visible; }
+.pareto .grid { stroke: var(--border); stroke-width: 1; }
+.pareto .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pareto-fill { fill: var(--accent); }
+.pareto-bar.clickable { cursor: pointer; }
+.pareto-bar.clickable:hover rect { fill: var(--hover-tint); }
+.pareto-bar.selected .pareto-fill { stroke: var(--text); stroke-width: 1.5; }
+.pareto-line { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
+.pareto-dot { fill: var(--text); stroke: var(--panel); stroke-width: 2; }
+.pareto-key { list-style: none; margin: 8px 0 0; padding: 0; columns: 2 14rem; column-gap: 12px; font-size: 12px; }
+.pareto-key li { break-inside: avoid; }
+.pareto-row {
+  display: grid; grid-template-columns: 1.4em minmax(0, 1fr) max-content; gap: 6px; align-items: baseline;
+  width: 100%; padding: 2px 6px; border: 0; border-radius: 2px; background: none; font: inherit; color: inherit; text-align: left;
+}
+.pareto-rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Columns (firm age). */
+.columns { display: flex; align-items: stretch; gap: 4px; list-style: none; margin: 0; padding: 0; height: 170px; }
+.column { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.column-value { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.column-track { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.column-fill { display: block; width: min(28px, 70%); min-height: 2px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.column-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* Measure switch (size charts). */
+.measure-switch { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; font-size: 11.5px; }
+.seg { display: inline-flex; align-items: center; gap: 0; padding: 3px 8px; cursor: pointer; color: var(--muted); }
+.seg + .seg { border-left: 1px solid var(--border-strong); }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg:hover { background: var(--raised); color: var(--text); }
+.seg-on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.seg-disabled, .seg-disabled:hover { cursor: not-allowed; background: none; color: var(--muted); opacity: 0.7; }
+.seg-note { font-style: italic; }
+.seg:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
 .note { color: var(--muted); font-size: 12px; margin: 10px 0 0; display: flex; gap: 8px; align-items: baseline; }
 .note::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); transform: translateY(-1px); }
 

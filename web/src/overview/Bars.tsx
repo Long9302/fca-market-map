@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react'
+import { ChartHead } from './ChartHead'
+
 export interface Bar {
   key: string
   label: string
@@ -11,7 +14,13 @@ export interface Bar {
 
 interface Props {
   title: string
+  /** A line under the title (what is measured, caveats). */
+  subtitle?: ReactNode
+  /** Controls beside the title (e.g. the measure switch). */
+  controls?: ReactNode
   bars: Bar[]
+  /** Shown instead of the bars when there are none. */
+  empty?: string
   /** Bar length is value / max; defaults to the largest value. */
   max?: number
   /** For screen readers: what clicking a bar does. */
@@ -21,13 +30,13 @@ interface Props {
 /** A horizontal bar chart in plain HTML: one series, so one colour and no
  *  legend; every bar is direct-labelled with its value, which also makes it
  *  its own table view. */
-export function Bars({ title, bars, max, actionHint }: Props) {
+export function Bars({ title, subtitle, controls, bars, empty, max, actionHint }: Props) {
   const top = max ?? Math.max(1, ...bars.map((b) => b.value))
   return (
     <figure className="panel bars">
-      <figcaption className="panel-title">{title}</figcaption>
+      <ChartHead title={title} subtitle={subtitle} controls={controls} />
       {bars.length === 0 ? (
-        <p className="muted small">None for these filters.</p>
+        <p className="muted small">{empty ?? 'None for these filters.'}</p>
       ) : (
         <ul className="bars-list">
           {bars.map((b) => {

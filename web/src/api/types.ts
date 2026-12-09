@@ -199,4 +199,35 @@ export interface OverviewResponse {
   by_region: { region: string | null; count: number }[]
   placement: { placed: number; not_placed: number }
   contact_fill: { phone: Fill; email: Fill; website: Fill; postcode: Fill }
+  /** Appointed representatives per network (top 10) and the running share
+   *  of all linked ARs in the selection (0–1). */
+  network_concentration: {
+    linked_ars: number
+    top: { network_frn: string; name: string | null; ars: number; cumulative_share: number }[]
+  }
+  /** Firms per region by type, largest (DA + AR) first; no region last. */
+  region_by_type: { region: string | null; da: number; ar: number; network: number; total: number }[]
+  /** Year founded (seed) by decade; `known` firms have one. */
+  founded: { known: number; by_decade: { decade: number; count: number }[] }
+  size: {
+    /** Band labels, in order; the last is "Unknown" (no value). */
+    bands: string[]
+    /** False until any firm has an FCA client-facing count. */
+    client_facing_available: boolean
+    /** Seed estimate: never a client-facing count. */
+    headcount: SizeMeasure
+    client_facing: SizeMeasure
+  }
+}
+
+/** Size aggregates for one measure. `known` = firms with a value; sums and
+ *  averages cover those firms only. */
+export interface SizeMeasure {
+  known: number
+  bands: { band: string; count: number }[]
+  by_region: { region: string | null; firms: number; known: number; sum: number }[]
+  by_network: { network_frn: string; name: string | null; firms: number; known: number; sum: number }[]
+  by_type: { type: string | null; firms: number; known: number; sum: number; average: number | null }[]
+  /** Firm counts per band (in `size.bands` order) per region. */
+  bands_by_region: { region: string | null; counts: number[]; total: number }[]
 }

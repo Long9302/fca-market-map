@@ -76,9 +76,379 @@ expression: "s.json(\"/api/overview\").await"
       "share": 0.231
     }
   },
+  "founded": {
+    "by_decade": [
+      {
+        "count": 1,
+        "decade": 1990
+      },
+      {
+        "count": 1,
+        "decade": 2000
+      },
+      {
+        "count": 1,
+        "decade": 2010
+      }
+    ],
+    "known": 3
+  },
+  "network_concentration": {
+    "linked_ars": 5,
+    "top": [
+      {
+        "ars": 2,
+        "cumulative_share": 0.4,
+        "name": "Testnet Partners Ltd",
+        "network_frn": "900002"
+      },
+      {
+        "ars": 1,
+        "cumulative_share": 0.6,
+        "name": "Dupenet (999001)",
+        "network_frn": "999001"
+      },
+      {
+        "ars": 1,
+        "cumulative_share": 0.8,
+        "name": "Dupenet (999002)",
+        "network_frn": "999002"
+      },
+      {
+        "ars": 1,
+        "cumulative_share": 1.0,
+        "name": "Phantom Network Ltd",
+        "network_frn": "999999"
+      }
+    ]
+  },
   "placement": {
     "not_placed": 8,
     "placed": 5
+  },
+  "region_by_type": [
+    {
+      "ar": 1,
+      "da": 1,
+      "network": 0,
+      "region": "London",
+      "total": 2
+    },
+    {
+      "ar": 2,
+      "da": 0,
+      "network": 0,
+      "region": "North West",
+      "total": 2
+    },
+    {
+      "ar": 0,
+      "da": 0,
+      "network": 1,
+      "region": "West Midlands",
+      "total": 1
+    },
+    {
+      "ar": 5,
+      "da": 0,
+      "network": 3,
+      "region": null,
+      "total": 8
+    }
+  ],
+  "size": {
+    "bands": [
+      "0",
+      "1",
+      "2–5",
+      "6–10",
+      "11–50",
+      "50+",
+      "Unknown"
+    ],
+    "client_facing": {
+      "bands": [
+        {
+          "band": "0",
+          "count": 0
+        },
+        {
+          "band": "1",
+          "count": 0
+        },
+        {
+          "band": "2–5",
+          "count": 0
+        },
+        {
+          "band": "6–10",
+          "count": 0
+        },
+        {
+          "band": "11–50",
+          "count": 0
+        },
+        {
+          "band": "50+",
+          "count": 0
+        },
+        {
+          "band": "Unknown",
+          "count": 13
+        }
+      ],
+      "bands_by_region": [
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            2
+          ],
+          "region": "London",
+          "total": 2
+        },
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            2
+          ],
+          "region": "North West",
+          "total": 2
+        },
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "region": "West Midlands",
+          "total": 1
+        },
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            8
+          ],
+          "region": null,
+          "total": 8
+        }
+      ],
+      "by_network": [],
+      "by_region": [
+        {
+          "firms": 2,
+          "known": 0,
+          "region": "London",
+          "sum": 0
+        },
+        {
+          "firms": 2,
+          "known": 0,
+          "region": "North West",
+          "sum": 0
+        },
+        {
+          "firms": 1,
+          "known": 0,
+          "region": "West Midlands",
+          "sum": 0
+        },
+        {
+          "firms": 8,
+          "known": 0,
+          "region": null,
+          "sum": 0
+        }
+      ],
+      "by_type": [
+        {
+          "average": null,
+          "firms": 8,
+          "known": 0,
+          "sum": 0,
+          "type": "Appointed Representative"
+        },
+        {
+          "average": null,
+          "firms": 4,
+          "known": 0,
+          "sum": 0,
+          "type": "Network"
+        },
+        {
+          "average": null,
+          "firms": 1,
+          "known": 0,
+          "sum": 0,
+          "type": "Directly authorised"
+        }
+      ],
+      "known": 0
+    },
+    "client_facing_available": false,
+    "headcount": {
+      "bands": [
+        {
+          "band": "0",
+          "count": 0
+        },
+        {
+          "band": "1",
+          "count": 0
+        },
+        {
+          "band": "2–5",
+          "count": 1
+        },
+        {
+          "band": "6–10",
+          "count": 0
+        },
+        {
+          "band": "11–50",
+          "count": 1
+        },
+        {
+          "band": "50+",
+          "count": 0
+        },
+        {
+          "band": "Unknown",
+          "count": 11
+        }
+      ],
+      "bands_by_region": [
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1
+          ],
+          "region": "London",
+          "total": 2
+        },
+        {
+          "counts": [
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1
+          ],
+          "region": "North West",
+          "total": 2
+        },
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "region": "West Midlands",
+          "total": 1
+        },
+        {
+          "counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            8
+          ],
+          "region": null,
+          "total": 8
+        }
+      ],
+      "by_network": [
+        {
+          "firms": 2,
+          "known": 1,
+          "name": "Testnet Partners Ltd",
+          "network_frn": "900002",
+          "sum": 3
+        }
+      ],
+      "by_region": [
+        {
+          "firms": 2,
+          "known": 1,
+          "region": "London",
+          "sum": 25
+        },
+        {
+          "firms": 2,
+          "known": 1,
+          "region": "North West",
+          "sum": 3
+        },
+        {
+          "firms": 1,
+          "known": 0,
+          "region": "West Midlands",
+          "sum": 0
+        },
+        {
+          "firms": 8,
+          "known": 0,
+          "region": null,
+          "sum": 0
+        }
+      ],
+      "by_type": [
+        {
+          "average": 3.0,
+          "firms": 8,
+          "known": 1,
+          "sum": 3,
+          "type": "Appointed Representative"
+        },
+        {
+          "average": null,
+          "firms": 4,
+          "known": 0,
+          "sum": 0,
+          "type": "Network"
+        },
+        {
+          "average": 25.0,
+          "firms": 1,
+          "known": 1,
+          "sum": 25,
+          "type": "Directly authorised"
+        }
+      ],
+      "known": 2
+    }
   },
   "top_networks": [
     {

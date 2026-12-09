@@ -311,6 +311,30 @@ else
     check "overview placed = map (network=$NETWORK_FRN)" "$(json "$TMP/m.json" "len(d['features'])")" \
         "$(json "$TMP/o.json" "d['placement']['placed']")"
 
+    # Overview charts: market structure (firms by type) and size bands
+    # (both measures, "Unknown" included) each add up to the filtered firm
+    # count, i.e. /api/search's total.
+    charts_add_up() {
+        fetch "/api/search?$1" "$TMP/s.json" >/dev/null
+        fetch "/api/overview?$1" "$TMP/o.json" >/dev/null
+        local n
+        n=$(json "$TMP/s.json" "d['total']")
+        check "overview market structure total = filtered firms (${1:-default})" "$n" \
+            "$(json "$TMP/o.json" "sum(t['count'] for t in d['by_type'])")"
+        check "overview size bands total = filtered firms, headcount and client-facing (${1:-default})" "$n $n" \
+            "$(json "$TMP/o.json" "' '.join(str(sum(b['count'] for b in d['size'][m]['bands'])) for m in ['headcount', 'client_facing'])")"
+    }
+    charts_add_up ""
+    charts_add_up "active_only=false"
+    charts_add_up "network=$NETWORK_FRN"
+    charts_add_up "region=Northern%20Ireland&type=Appointed%20Representative"
+    check "overview: headcount known for (default filters) = firms with a numeric seed estimate" \
+        "$(q "SELECT COUNT(*) FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE COALESCE(f.is_active, 1) = 1 AND typeof(e.employee_count_estimate) = 'integer'")" \
+        "$(fetch "/api/overview" "$TMP/o.json" >/dev/null; json "$TMP/o.json" "d['size']['headcount']['known']")"
+    check "overview: client-facing switch stays off while no firm has an FCA client-facing count" \
+        "$(q "SELECT CASE WHEN COUNT(client_facing_count) > 0 THEN 'True' ELSE 'False' END FROM firm WHERE COALESCE(is_active, 1) = 1")" \
+        "$(json "$TMP/o.json" "d['size']['client_facing_available']")"
+
     # /api/areas: region and district totals equal the map's point count.
     areas_vs_map() {
         fetch "/api/map?$1" "$TMP/m.json" >/dev/null
