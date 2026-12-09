@@ -156,7 +156,7 @@ describe('measure switch', () => {
     for (const title of [
       'Size bands (headcount, seed estimate)',
       'Pure vs mixed advice firms',
-      'Headcount by region (seed estimate)',
+      'Firms by region',
       'Headcount by network (top 10, seed estimate)',
     ]) {
       const head = chart(title).querySelector('figcaption')!
@@ -177,7 +177,7 @@ describe('measure switch', () => {
     // Switch in the "Where" header: every section follows.
     const where = screen.getAllByRole('radiogroup', { name: 'Measure' })[2]
     fireEvent.click(within(where).getByRole('radio', { name: 'Headcount (seed estimate)' }))
-    await screen.findByText('Headcount by region (seed estimate)')
+    await screen.findByText('Firms by region')
     expect(requested().at(-1)).toContain('measure=headcount')
     expect(screen.getByRole('columnheader', { name: 'Staff (seed estimate)' })).toBeInTheDocument()
     expect(screen.queryByText('Advisers by region')).toBeNull()
@@ -255,7 +255,7 @@ describe('clicking a bar applies its filter', () => {
     await screen.findByText('Size bands (headcount, seed estimate)')
     fireEvent.click(within(chart('Size bands (headcount, seed estimate)')).getByRole('button', { name: /^50\+ staff/ }))
     expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, headcount: ['50+'] })
-    expect(chart('Headcount by region (seed estimate)').querySelector('.bar-value')).toHaveTextContent('≈ 1,230 staff · 60 firms')
+    expect(chart('Firms by region').querySelector('.bar-value')).toHaveTextContent('60 firms · ~1,234 staff, seed estimate')
   })
 })
 
@@ -265,5 +265,48 @@ describe('format helpers', () => {
     expect(approx(1235)).toBe('≈ 1,240')
     expect(approx(3)).toBe('< 10')
     expect(approx(0)).toBe('≈ 0')
+  })
+})
+
+describe('region chart', () => {
+  const widths = (fig: HTMLElement) => [...fig.querySelectorAll<HTMLElement>('.bar-fill')].map((b) => b.style.width)
+  const data = (m: 'advisers' | 'headcount') =>
+    overview(m, {
+      firm_size: firmSize(m, {
+        // Sorted by staff, as the API sends it: Wales has more staff, fewer firms.
+        by_region: [
+          { region: 'Wales', firms: 10, known: 10, sum: m === 'headcount' ? 500 : 40 },
+          { region: 'London', firms: 40, known: 40, sum: m === 'headcount' ? 200 : 80 },
+          { region: null, firms: 50, known: 5, sum: 3 },
+        ],
+      }),
+    })
+
+  it('headcount: bars are firm counts, largest first; staff is a secondary seed-estimate label', async () => {
+    draw({ data })
+    await screen.findByText('Firms by region')
+    const fig = chart('Firms by region')
+    expect([...fig.querySelectorAll('.bar')].map((b) => b.textContent)).toEqual([
+      'London40 firms · ~200 staff, seed estimate',
+      'Wales10 firms · ~500 staff, seed estimate',
+      'No region (not placed)50 firms · ~3 staff, seed estimate',
+    ])
+    // Length by firms: London 40 of 50, Wales 10 of 50.
+    expect(widths(fig)).toEqual(['80%', '20%', '100%'])
+    expect(fig.querySelector('.bar-note')).toHaveTextContent('~200 staff, seed estimate')
+    expect(within(fig).getByRole('button', { name: /^London: 40 firms · ~200 staff, seed estimate/ })).toBeInTheDocument()
+  })
+
+  it('advisers: bars are adviser counts, no staff estimate', async () => {
+    draw({ advisers: 12, data })
+    await screen.findByText('Advisers by region')
+    const fig = chart('Advisers by region')
+    expect([...fig.querySelectorAll('.bar')].map((b) => b.textContent)).toEqual([
+      'London80 advisers · 40 firms',
+      'Wales40 advisers · 10 firms',
+      'No region (not placed)3 advisers · 50 firms',
+    ])
+    expect(widths(fig)).toEqual(['100%', '50%', '3.75%'])
+    expect(fig).not.toHaveTextContent(/staff|seed estimate/)
   })
 })

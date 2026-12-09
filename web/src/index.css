@@ -507,6 +507,7 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .bar-track { height: 10px; }
 .bar-fill { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 0 2px 2px 0; }
 .bar-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.bar-note { font-size: 11px; opacity: 0.85; }
 .overview-section {
   margin: 16px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
 }

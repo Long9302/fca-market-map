@@ -7,6 +7,8 @@ export interface Bar {
   value: number
   /** Shown instead of the value, e.g. "62%". */
   valueText?: string
+  /** A secondary label after the value, e.g. "~2,535 staff, seed estimate". */
+  note?: string
   /** Set to make the bar a button (applies a filter). */
   onSelect?: () => void
   selected?: boolean
@@ -41,14 +43,18 @@ export function Bars({ title, subtitle, controls, bars, empty, max, actionHint }
         <ul className="bars-list">
           {bars.map((b) => {
             const pct = `${Math.max(0, Math.min(100, (b.value / top) * 100))}%`
-            const shown = b.valueText ?? b.value.toLocaleString('en-GB')
+            const value = b.valueText ?? b.value.toLocaleString('en-GB')
+            const shown = b.note ? `${value} · ${b.note}` : value
             const body = (
               <>
                 <span className="bar-label">{b.label}</span>
                 <span className="bar-track" aria-hidden="true">
                   <span className="bar-fill" style={{ width: pct }} />
                 </span>
-                <span className="bar-value">{shown}</span>
+                <span className="bar-value">
+                  {value}
+                  {b.note && <span className="bar-note"> · {b.note}</span>}
+                </span>
               </>
             )
             return (

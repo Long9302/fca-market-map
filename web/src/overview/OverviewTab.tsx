@@ -277,22 +277,33 @@ function PureVsMixed({ size, measure, filters, onFilters }: ChartProps) {
 }
 
 function ByRegion({ size, measure, filters, onFilters }: ChartProps) {
+  // Bar length: advisers when that measure is on, otherwise firms. The seed's
+  // staff estimate is only a secondary label, never the bar.
+  const advisers = measure === 'advisers'
   return (
     <Bars
-      title={measure === 'advisers' ? 'Advisers by region' : 'Headcount by region (seed estimate)'}
-      subtitle={`${caveat(measure)} · sum per region${measure === 'headcount' ? ', rounded to the nearest 10' : ''}`}
+      title={advisers ? 'Advisers by region' : 'Firms by region'}
+      subtitle={
+        advisers
+          ? `${caveat(measure)} · bar: advisers per region`
+          : 'Bar: firms per region · staff: seed estimate, may include non-advisers'
+      }
       actionHint="Show only this region"
-      bars={(size.by_region ?? []).map((r) => {
-        const region = r.region
-        return {
-          key: region ?? '(none)',
-          label: region ?? 'No region (not placed)',
-          value: r.sum,
-          valueText: `${total(measure, r.sum)} · ${plural(r.firms, 'firm')}`,
-          selected: region !== null && filters.region.length === 1 && filters.region[0] === region,
-          onSelect: region === null ? undefined : () => onFilters({ ...filters, region: [region] }),
-        }
-      })}
+      bars={[...(size.by_region ?? [])]
+        // Longest bar first; firms with no region last.
+        .sort((a, b) => Number(a.region === null) - Number(b.region === null) || (advisers ? b.sum - a.sum : b.firms - a.firms))
+        .map((r) => {
+          const region = r.region
+          return {
+            key: region ?? '(none)',
+            label: region ?? 'No region (not placed)',
+            value: advisers ? r.sum : r.firms,
+            valueText: advisers ? `${plural(r.sum, 'adviser')} · ${plural(r.firms, 'firm')}` : plural(r.firms, 'firm'),
+            note: advisers ? undefined : `~${fmt(r.sum)} staff, seed estimate`,
+            selected: region !== null && filters.region.length === 1 && filters.region[0] === region,
+            onSelect: region === null ? undefined : () => onFilters({ ...filters, region: [region] }),
+          }
+        })}
     />
   )
 }
