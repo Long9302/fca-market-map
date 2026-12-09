@@ -15,10 +15,13 @@ setup:
 	cd web && $(NPM) install
 	@test -f .env || cp .env.example .env
 	./scripts/fetch_boundaries.sh
+	./scripts/fetch_places.sh
 
-# ONS region and district boundaries for the map (downloaded once; not committed).
+# Map data, downloaded once and not committed: ONS region and district
+# boundaries, and Natural Earth UK places for the offline fallback.
 boundaries:
 	./scripts/fetch_boundaries.sh $(ARGS)
+	./scripts/fetch_places.sh $(ARGS)
 
 collect:
 	$(CARGO) run --release -- collect --frns $(or $(FRNS),data/frns.txt) $(ARGS)

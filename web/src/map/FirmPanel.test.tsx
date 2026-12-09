@@ -73,6 +73,28 @@ describe('cluster panel', () => {
     expect(first.querySelector('.dot-ok')).not.toBeNull()
   })
 
+  it('3 firms: 3 rows and no "more" line', () => {
+    renderPanel([firm(3), firm(1), firm(2)])
+    expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.queryByText(/more$/)).toBeNull()
+  })
+
+  it('rows on screen are sorted by name', () => {
+    renderPanel([firm(1, { name: 'Zeta Advice' }), firm(2, { name: 'alpha Wealth' }), firm(3, { name: 'Beta Planning' })])
+    const names = within(screen.getByRole('list'))
+      .getAllByRole('link')
+      .map((a) => a.textContent)
+    expect(names).toEqual(['alpha Wealth', 'Beta Planning', 'Zeta Advice'])
+  })
+
+  it('25 firms: the 20 rows shown are the first 20 by name', () => {
+    renderPanel(FIRMS)
+    const names = within(screen.getByRole('list'))
+      .getAllByRole('link')
+      .map((a) => a.textContent)
+    expect(names).toEqual(Array.from({ length: 20 }, (_, i) => `Firm ${String(i + 1).padStart(2, '0')} Ltd`))
+  })
+
   it('20 or fewer: no "more" line', () => {
     renderPanel(FIRMS.slice(0, 20))
     expect(screen.queryByText(/more$/)).toBeNull()

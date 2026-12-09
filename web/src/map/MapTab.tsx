@@ -17,6 +17,7 @@ import type { Filters } from '../filters'
 import { firmPath, navigate } from '../router'
 import {
   AREA_FILL_LAYERS,
+  firstBaseLabelLayer,
   BOUNDARY_FILES,
   ONS_ATTRIBUTION,
   districtFill,
@@ -26,9 +27,12 @@ import {
   regionLabel,
   regionLine,
 } from './boundaries'
+import { baseLabelReadability } from './baseLabels'
+import { FallbackPlaces } from './FallbackPlaces'
 import { FirmPanel } from './FirmPanel'
 import { MapLegend } from './MapLegend'
 import { useHoverPanel } from './useHoverPanel'
+import { PLACES_ATTRIBUTION, PLACES_FILE } from './places'
 import { useBaseMap } from './useBaseMap'
 import { maplibregl } from './worker'
 import { fmt } from '../text'
@@ -94,6 +98,10 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const areas = useAreas(filters)
   const panel = useHoverPanel<PanelContent>()
   const base = useBaseMap()
+  // The base map's first label layer: our boundary layers go below it, so its
+  // place names draw on top. Firm points stay above everything.
+  const [baseLabels, setBaseLabels] = useState<string | null>(null)
+  const below = !base.fallback && baseLabels ? baseLabels : 'firm-points'
 
   const features = data.data?.features
   const index = useMemo(() => {
@@ -235,6 +243,11 @@ export default function MapTab({ filters }: { filters: Filters }) {
             interactiveLayerIds={['firm-points', ...AREA_FILL_LAYERS]}
             onLoad={() => {
               base.onStyleLoaded()
+              const map = mapRef.current?.getMap()
+              if (map && !base.fallback) {
+                baseLabelReadability(map)
+                setBaseLabels(firstBaseLabelLayer(map.getStyle().layers ?? []))
+              }
               updateView()
             }}
             onError={base.onError}
@@ -251,25 +264,37 @@ export default function MapTab({ filters }: { filters: Filters }) {
             <Source id="firms" type="geojson" data={points}>
               <Layer {...pointLayer(sized)} />
             </Source>
-            {/* Boundaries: above the base map, below the firm points. */}
+            {/* Boundaries and area names: above the base map's land and roads,
+                below its place labels (which also win label collisions), and
+                below the firm points. */}
             <Source id="regions" type="geojson" data={BOUNDARY_FILES.regions} promoteId="code" attribution={ONS_ATTRIBUTION}>
-              <Layer {...regionFill} beforeId="firm-points" />
-              <Layer {...regionLine} beforeId="firm-points" />
+              <Layer {...regionFill} beforeId={below} />
+              <Layer {...regionLine} beforeId={below} />
             </Source>
             <Source id="districts" type="geojson" data={BOUNDARY_FILES.districts} promoteId="code" attribution={ONS_ATTRIBUTION}>
-              <Layer {...districtFill} beforeId="firm-points" />
-              <Layer {...districtLine} beforeId="firm-points" />
+              <Layer {...districtFill} beforeId={below} />
+              <Layer {...districtLine} beforeId={below} />
             </Source>
             {/* Labels need the base map's glyphs: none in the offline fallback. */}
             {!base.fallback && (
               <>
                 <Source id="region-labels" type="geojson" data={BOUNDARY_FILES.regionLabels}>
-                  <Layer {...regionLabel} beforeId="firm-points" />
+                  <Layer {...regionLabel} beforeId={below} />
                 </Source>
                 <Source id="district-labels" type="geojson" data={BOUNDARY_FILES.districtLabels}>
-                  <Layer {...districtLabel} beforeId="firm-points" />
+                  <Layer {...districtLabel} beforeId={below} />
                 </Source>
               </>
+            )}
+            {/* Offline fallback: our own city and town names (Natural Earth). */}
+            {base.fallback && (
+              <Source id="places" type="geojson" data={PLACES_FILE} attribution={PLACES_ATTRIBUTION}>
+                {/* Invisible: puts the source's credit in the attribution. */}
+                <Layer id="places-credit" type="circle" paint={{ 'circle-opacity': 0, 'circle-radius': 0 }} beforeId="firm-points" />
+              </Source>
+            )}
+            {base.fallback && view && (
+              <FallbackPlaces zoom={view.zoom} viewKey={view.bbox.join(',') + view.zoom} />
             )}
             {clusters.map((c) => {
               const [longitude, latitude] = c.geometry.coordinates
@@ -277,7 +302,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
               const size = Math.min(56, 26 + Math.sqrt(props.point_count) * 1.6)
               const content: PanelContent = { kind: 'cluster', id: props.cluster_id, count: props.point_count, longitude, latitude }
               return (
-                <Marker key={`c${props.cluster_id}`} longitude={longitude} latitude={latitude}>
+                <Marker key={`c${props.cluster_id}`} longitude={longitude} latitude={latitude} style={{ zIndex: 2 }}>
                   <button
                     type="button"
                     className={panel.content?.kind === 'cluster' && panel.content.id === props.cluster_id ? 'cluster cluster-active' : 'cluster'}

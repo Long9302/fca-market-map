@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ErrorEvent, MapSourceDataEvent, MapStyleDataEvent } from 'react-map-gl/maplibre'
+import { OWN_SOURCE_IDS } from './boundaries'
 import { BASE_STYLE, FALLBACK_STYLE, STYLE_TIMEOUT_MS, TILE_FAILURES } from './style'
 
 /** Our own sources, whose errors say nothing about the base map. */
-const OWN_SOURCES = new Set(['firms', 'uk-outline'])
+const OWN_SOURCES = new Set(OWN_SOURCE_IDS)
 
 /** The CARTO base map, falling back to the bundled UK outline when its style
  *  fails or times out, or when its tiles keep failing before any loads. */

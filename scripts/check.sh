@@ -322,6 +322,13 @@ else
     areas_vs_map ""
     areas_vs_map "active_only=false"
     areas_vs_map "network=$NETWORK_FRN"
+    areas_vs_map "region=Scotland"
+    check "areas districts (default filters) = placed active firms in the database" \
+        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND COALESCE(is_active, 1) = 1")" \
+        "$(fetch "/api/areas" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
+    check "areas districts (region=Scotland, all firms) = Scotland placed firms in the database" \
+        "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region = 'Scotland'")" \
+        "$(fetch "/api/areas?region=Scotland&active_only=false" "$TMP/a.json" >/dev/null; json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
 
     fetch "/api/firms/$NETWORK_FRN" "$TMP/f1.json" >/dev/null
     check "/api/firms/$NETWORK_FRN members" "$EXP_NETWORK_MEMBERS" "$(json "$TMP/f1.json" "d['members']['count']")"
@@ -401,6 +408,75 @@ PY
     SERVER_PID=""
     check "server stopped" "free" \
         "$(lsof -nP -iTCP:"$SERVE_PORT" -sTCP:LISTEN >/dev/null 2>&1 && echo "in use" || echo free)"
+fi
+
+# ---------- 7b. map boundaries ----------
+section "7b. Map boundaries and fallback places (web/public)"
+BOUNDS=web/public/boundaries
+# geo FILE EXPR: evaluate EXPR over the parsed GeoJSON (d) and its features (fs).
+geo() {
+    python3 - "$1" "$2" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except (OSError, ValueError) as e:
+    print(f"unreadable: {type(e).__name__}")
+    sys.exit()
+fs = d.get("features") if isinstance(d, dict) else None
+if not (isinstance(d, dict) and d.get("type") == "FeatureCollection" and isinstance(fs, list)):
+    print("not a FeatureCollection")
+    sys.exit()
+print(eval(sys.argv[2]))
+PY
+}
+# Every feature: a (Multi)Polygon or Point with coordinates, and non-empty code and name.
+VALID='sum(1 for f in fs if not (f.get("type") == "Feature" and (f.get("geometry") or {}).get("type") in KINDS and (f["geometry"].get("coordinates")) and (f.get("properties") or {}).get("code") and f["properties"].get("name")))'
+valid() { geo "$1" "$(echo "$VALID" | sed "s/KINDS/$2/")"; }
+kb() { [ -f "$1" ] && echo $(( $(wc -c <"$1") / 1024 )) || echo missing; }
+if [ ! -f "$BOUNDS/regions.geojson" ] || [ ! -f "$BOUNDS/districts.geojson" ]; then
+    fail "boundary files present (run: make boundaries)"
+else
+    pass "boundary files present"
+    POLY="('Polygon', 'MultiPolygon')"
+    check "regions.geojson: invalid features" "0" "$(valid "$BOUNDS/regions.geojson" "$POLY")"
+    check "regions.geojson: features" "12" "$(geo "$BOUNDS/regions.geojson" 'len(fs)')"
+    check "regions.geojson: 9 English regions + Scotland, Wales, Northern Ireland" \
+        "East Midlands|East of England|London|North East|North West|Northern Ireland|Scotland|South East|South West|Wales|West Midlands|Yorkshire and The Humber" \
+        "$(geo "$BOUNDS/regions.geojson" '"|".join(sorted(f["properties"]["name"] for f in fs))')"
+    check "regions.geojson size < 300 KB" "yes" "$(k=$(kb "$BOUNDS/regions.geojson"); [ "$k" -lt 300 ] && echo yes || echo "no ($k KB)")"
+    check "districts.geojson: invalid features" "0" "$(valid "$BOUNDS/districts.geojson" "$POLY")"
+    check "districts.geojson: 350-375 features, codes unique" "yes" \
+        "$(geo "$BOUNDS/districts.geojson" '"yes" if 350 <= len(fs) <= 375 and len({f["properties"]["code"] for f in fs}) == len(fs) else f"no ({len(fs)})"')"
+    check "districts.geojson size < 2 MB" "yes" "$(k=$(kb "$BOUNDS/districts.geojson"); [ "$k" -lt 2048 ] && echo yes || echo "no ($k KB)")"
+    for f in regions districts; do
+        check "$f-labels.geojson: one valid point per area" "0 $(geo "$BOUNDS/$f.geojson" 'len(fs)')" \
+            "$(valid "$BOUNDS/$f-labels.geojson" "('Point',)") $(geo "$BOUNDS/$f-labels.geojson" 'len(fs)')"
+    done
+    # Hover counts look areas up by region name and district code: they must
+    # match the database exactly.
+    q "SELECT DISTINCT region FROM firm WHERE region IS NOT NULL" >"$TMP/db_regions"
+    q "SELECT DISTINCT district_code FROM firm WHERE district_code IS NOT NULL" >"$TMP/db_districts"
+    check "region names: boundary file = database (exact)" "same" \
+        "$(geo "$BOUNDS/regions.geojson" '(lambda a, b: "same" if a == b else "file only: " + ", ".join(sorted(a - b)) + "; db only: " + ", ".join(sorted(b - a)))({f["properties"]["name"] for f in fs}, {l.strip() for l in open("'"$TMP/db_regions"'") if l.strip()})')"
+    check "database district codes missing from districts.geojson" "0" \
+        "$(geo "$BOUNDS/districts.geojson" 'len({l.strip() for l in open("'"$TMP/db_districts"'") if l.strip()} - {f["properties"]["code"] for f in fs})')"
+fi
+
+# Fallback place names (Natural Earth), used when the CARTO base map fails.
+PLACES=web/public/places/places.geojson
+if [ ! -f "$PLACES" ]; then
+    fail "places.geojson present (run: make boundaries)"
+else
+    pass "places.geojson present"
+    check "places.geojson: invalid features (Point, name, kind city/town, pop)" "0" \
+        "$(geo "$PLACES" 'sum(1 for f in fs if not (f.get("type") == "Feature" and (f.get("geometry") or {}).get("type") == "Point" and len(f["geometry"].get("coordinates") or []) == 2 and (f.get("properties") or {}).get("name") and f["properties"].get("kind") in ("city", "town") and isinstance(f["properties"].get("pop"), int)))')"
+    check "places.geojson: all inside the UK and Ireland box" "0" \
+        "$(geo "$PLACES" 'sum(1 for f in fs if not (-11 < f["geometry"]["coordinates"][0] < 2.5 and 49.5 < f["geometry"]["coordinates"][1] < 61.5))')"
+    check "places.geojson: cities and towns" "yes" \
+        "$(geo "$PLACES" '(lambda c, t: "yes" if c >= 20 and t >= 10 else f"no ({c} cities, {t} towns)")(sum(f["properties"]["kind"] == "city" for f in fs), sum(f["properties"]["kind"] == "town" for f in fs))')"
+    check "places.geojson: has London, Birmingham, Manchester, Glasgow, Edinburgh, Cardiff, Belfast (as cities)" "none missing" \
+        "$(geo "$PLACES" '(lambda m: "missing: " + ", ".join(m) if m else "none missing")([n for n in ["London", "Birmingham", "Manchester", "Glasgow", "Edinburgh", "Cardiff", "Belfast"] if not any(f["properties"]["name"] == n and f["properties"]["kind"] == "city" for f in fs)])')"
+    check "places.geojson size < 100 KB" "yes" "$(k=$(kb "$PLACES"); [ "$k" -lt 100 ] && echo yes || echo "no ($k KB)")"
 fi
 
 # ---------- 8. git ----------

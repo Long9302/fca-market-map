@@ -422,3 +422,20 @@ h1, h2 { margin: 0; font-weight: 500; }
   .map-body { grid-template-columns: 1fr; }
   .firm-panel { height: auto; min-height: 0; max-height: 420px; border-left: 0; border-top: 1px solid var(--border); }
 }
+
+/* Offline fallback place names (Natural Earth), styled like the base map's:
+   light text on a dark halo. They never take the pointer from firm dots. */
+.place-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #d3dce6;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 0 2px #111217, 0 0 3px #111217, 0 0 4px #111217;
+}
+.place-city { font-size: 13px; font-weight: 500; color: #e9eef5; }
+.place-town { color: #c9ccd1; }
+.place-dot { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.8; }
+.place-town .place-dot { width: 3px; height: 3px; }

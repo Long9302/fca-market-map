@@ -7,3 +7,4 @@ target/
 .DS_Store
 __pycache__/
 web/public/boundaries/
+web/public/places/

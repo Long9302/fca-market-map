@@ -23,6 +23,10 @@ const FADE = 0.5
 const LO = AREA_ZOOM - FADE
 const HI = AREA_ZOOM + FADE
 
+/** District names fade out again here, where the base map's towns and
+ *  villages take over. */
+const DISTRICT_LABEL_MAX = 11
+
 /** CARTO Dark Matter's own font stack, so labels use glyphs it serves. */
 const FONT = ['Montserrat Medium', 'Open Sans Regular', 'Noto Sans Regular', 'Noto Sans CJK JP Regular']
 
@@ -86,6 +90,7 @@ export const districtLabel: LayerProps = {
   type: 'symbol',
   source: 'district-labels',
   minzoom: LO,
+  maxzoom: DISTRICT_LABEL_MAX,
   layout: {
     'text-field': ['get', 'name'],
     'text-font': FONT,
@@ -93,7 +98,24 @@ export const districtLabel: LayerProps = {
     'text-max-width': 8,
     'text-padding': 4,
   } as SymbolLayerSpecification['layout'],
-  paint: { 'text-color': LABEL, 'text-halo-color': HALO, 'text-halo-width': 1.5, 'text-opacity': fadeIn(0.9) as unknown as number },
+  paint: {
+    'text-color': LABEL,
+    'text-halo-color': HALO,
+    'text-halo-width': 1.5,
+    'text-opacity': ['interpolate', ['linear'], ['zoom'], LO, 0, HI, 0.9, DISTRICT_LABEL_MAX - 1, 0.9, DISTRICT_LABEL_MAX, 0] as unknown as number,
+  },
 }
 
 export const AREA_FILL_LAYERS = ['region-fill', 'district-fill']
+
+/** Our sources: their errors say nothing about whether the base map works. */
+export const OWN_SOURCE_IDS = ['firms', 'uk-outline', 'regions', 'districts', 'region-labels', 'district-labels', 'places']
+
+/** Our layers sit below the base map's first label layer, so its place
+ *  names draw above our lines and fills, and (as MapLibre places labels from
+ *  the top of the stack down) win when they collide with our area names.
+ *  Null when the style has no labels (the offline fallback). */
+export function firstBaseLabelLayer(layers: { id: string; type: string; source?: string }[]): string | null {
+  const own = new Set(OWN_SOURCE_IDS)
+  return layers.find((l) => l.type === 'symbol' && !(l.source && own.has(l.source)))?.id ?? null
+}
