@@ -16,10 +16,12 @@ interface Props {
   onZoom?: () => void
   onPointerEnter: () => void
   onPointerLeave: () => void
+  /** History state for a firm link, made when it is clicked. */
+  firmState?: () => unknown
 }
 
 /** Right-hand panel listing the firms in a cluster (or one hovered firm). */
-export function FirmPanel({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPointerLeave }: Props) {
+export function FirmPanel({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPointerLeave, firmState }: Props) {
   if (title === null) {
     return (
       <aside className="firm-panel firm-panel-empty" aria-label="Firms at a point">
@@ -30,10 +32,10 @@ export function FirmPanel({ title, firms, pinned, onClose, onZoom, onPointerEnte
       </aside>
     )
   }
-  return <PanelBody {...{ title, firms, pinned, onClose, onZoom, onPointerEnter, onPointerLeave }} />
+  return <PanelBody {...{ title, firms, pinned, onClose, onZoom, onPointerEnter, onPointerLeave, firmState }} />
 }
 
-function PanelBody({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPointerLeave }: Props & { title: string }) {
+function PanelBody({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPointerLeave, firmState }: Props & { title: string }) {
   const { rows, more } = panelRows(firms)
   const closeRef = useRef<HTMLButtonElement>(null)
   // When pinned from the keyboard, move focus into the panel.
@@ -61,7 +63,7 @@ function PanelBody({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPo
       <ul className="firm-panel-list">
         {rows.map((f) => (
           <li key={f.frn}>
-            <Link href={firmPath(f.frn)} className="firm-panel-name">
+            <Link href={firmPath(f.frn)} state={firmState} className="firm-panel-name">
               {f.name ?? `FRN ${f.frn}`}
             </Link>
             <span className="firm-panel-meta">

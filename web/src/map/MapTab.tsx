@@ -1,6 +1,6 @@
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Feature, FeatureCollection, Point } from 'geojson'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Map, {
   type LayerProps,
   type MapLayerMouseEvent,
@@ -14,7 +14,9 @@ import Supercluster, { type ClusterProperties } from 'supercluster'
 import { useAreas, useFilteredTotal, useMapData } from '../api/hooks'
 import type { MapFirmProps } from '../api/types'
 import type { Filters } from '../filters'
-import { firmPath, navigate } from '../router'
+import { TAB_PATHS, firmPath, navigate, useLocation } from '../router'
+import { withMapBack } from '../resultsContext'
+import { type MapPosition, type MapView, initialView, saveView, withMapView } from './mapPosition'
 import {
   AREA_FILL_LAYERS,
   firstBaseLabelLayer,
@@ -43,6 +45,9 @@ import {
 
 /** Point properties for the layer: the API's plus a precomputed radius. */
 type PointProps = MapFirmProps & { radius: number }
+
+/** Delay before a pan or zoom is written to the URL. */
+export const URL_DELAY_MS = 300
 
 interface View {
   bbox: [number, number, number, number]
@@ -83,7 +88,11 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const total = useFilteredTotal(filters)
   const mapRef = useRef<MapRef>(null)
   const [view, setView] = useState<View | null>(null)
-  const [sized, setSized] = useState(false)
+  // Open where the URL (or, failing that, this session) left the map;
+  // with neither, show the whole UK.
+  const [opening] = useState(() => initialView(window.location.search))
+  const [sized, setSized] = useState(opening?.sized ?? false)
+  const { search } = useLocation()
   const [overPoint, setOverPoint] = useState(false)
   const [area, setArea] = useState<AreaHover | null>(null)
   const areas = useAreas(filters)
@@ -123,11 +132,56 @@ export default function MapTab({ filters }: { filters: Filters }) {
     return { clusters, points: { type: 'FeatureCollection', features: singles } as FeatureCollection<Point, PointProps> }
   }, [index, view])
 
+  // The map's position, written to the URL with history.replaceState a
+  // moment after panning or zooming stops (and right away before opening a
+  // firm, so Back returns here), and to sessionStorage for the sidebar link.
+  const position = useRef<MapPosition | null>(null)
+  const sizedRef = useRef(sized)
+  const urlTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const writeView = useCallback(() => {
+    clearTimeout(urlTimer.current)
+    const p = position.current
+    if (!p) return
+    const v: MapView = { position: p, sized: sizedRef.current }
+    saveView(v)
+    // A late timer after leaving the map must not touch another page's URL.
+    if (window.location.pathname !== TAB_PATHS.map) return
+    const next = TAB_PATHS.map + withMapView(window.location.search, v)
+    if (next !== window.location.pathname + window.location.search) {
+      navigate(next, { replace: true, state: window.history.state })
+    }
+  }, [])
+  const scheduleWrite = useCallback(() => {
+    clearTimeout(urlTimer.current)
+    urlTimer.current = setTimeout(writeView, URL_DELAY_MS)
+  }, [writeView])
+  // Toggling the mode, or a filter change (whose new URL has no position).
+  useEffect(() => {
+    sizedRef.current = sized
+    scheduleWrite()
+  }, [sized, search, scheduleWrite])
+  useEffect(
+    () => () => {
+      // Leaving the map with a write pending: keep it for the sidebar link.
+      clearTimeout(urlTimer.current)
+      if (position.current) saveView({ position: position.current, sized: sizedRef.current })
+    },
+    [],
+  )
+  /** History state for a firm opened from the map: its URL is the way back. */
+  const firmState = useCallback(() => {
+    writeView()
+    return withMapBack(window.location.pathname + window.location.search)
+  }, [writeView])
+
   const updateView = () => {
     const map = mapRef.current
     if (!map) return
     const b = map.getBounds()
+    const c = map.getCenter()
+    position.current = { latitude: c.lat, longitude: c.lng, zoom: map.getZoom() }
     setView({ bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom() })
+    scheduleWrite()
   }
 
   const zoomInto = (clusterId: number, longitude: number, latitude: number) => {
@@ -183,7 +237,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const onClick = (e: MapLayerMouseEvent) => {
     const point = e.features?.find((f) => f.layer.id === 'firm-points')
     const frn = (point?.properties as MapFirmProps | undefined)?.frn
-    if (frn) navigate(firmPath(frn))
+    if (frn) navigate(firmPath(frn), { state: firmState() })
   }
 
   // New data (filters changed): cluster ids no longer mean the same firms.
@@ -237,7 +291,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
             // Our maplibre instance, with its worker URL set (see worker.ts).
             mapLib={maplibregl}
             ref={mapRef}
-            initialViewState={UK_VIEW}
+            initialViewState={opening?.position ?? UK_VIEW}
             maxBounds={UK_BOUNDS}
             mapStyle={base.mapStyle}
             interactiveLayerIds={['firm-points', ...AREA_FILL_LAYERS]}
@@ -357,6 +411,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
           onClose={panel.close}
           onPointerEnter={panel.hold}
           onPointerLeave={panel.leave}
+          firmState={firmState}
           onZoom={zoomTarget ? () => {
             panel.close()
             zoomInto(zoomTarget.id, zoomTarget.longitude, zoomTarget.latitude)

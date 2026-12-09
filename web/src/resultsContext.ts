@@ -22,3 +22,13 @@ export function currentResults(): ResultsContext | null {
   if (!Number.isInteger(index) || index < 0) return null
   return { search, index, total }
 }
+
+/** A firm opened from the map: the map's URL (filters and position) is the
+ *  way back. */
+export const withMapBack = (href: string) => ({ mapBack: href })
+
+/** The map URL to go back to from the current history entry, if any. */
+export function currentMapBack(): string | null {
+  const m = (window.history.state as { mapBack?: unknown } | null)?.mapBack
+  return typeof m === 'string' && /^\/map(\?|$)/.test(m) ? m : null
+}

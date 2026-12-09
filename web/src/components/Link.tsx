@@ -3,7 +3,8 @@ import { navigate } from '../router'
 
 type Props = AnchorHTMLAttributes<HTMLAnchorElement> & {
   href: string
-  /** History state for the new entry (see navigate). */
+  /** History state for the new entry (see navigate), or a function making
+   *  it at click time. */
   state?: unknown
 }
 
@@ -13,7 +14,7 @@ export function Link({ href, state, onClick, ...rest }: Props) {
     onClick?.(e)
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
-    navigate(href, { state })
+    navigate(href, { state: typeof state === 'function' ? (state as () => unknown)() : state })
   }
   return <a href={href} onClick={handle} {...rest} />
 }

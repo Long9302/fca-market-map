@@ -8,6 +8,7 @@ import { type Crumb, TopBar } from './components/TopBar'
 import { fromSearch, listSearch, type Filters } from './filters'
 import { registerSearchUrl } from './firm/register'
 import { lastListSearch, rememberListSearch } from './lastList'
+import { stripMapView } from './map/mapPosition'
 import { FirmPage } from './pages/FirmPage'
 import { ListPage } from './pages/ListPage'
 import { NotFound } from './pages/NotFound'
@@ -32,12 +33,13 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(initiallyCollapsed)
 
   // Off the list page, the search box and back links use the last list query.
-  const listSearchNow = onList ? search : lastListSearch()
+  // The map's position stays with the map (its URL and sessionStorage).
+  const listSearchNow = onList ? stripMapView(search) : lastListSearch()
   const { q, filters, page, view } = fromSearch(listSearchNow)
   const listTab = onList ? route.tab : 'list'
 
   useEffect(() => {
-    if (onList) rememberListSearch(search)
+    if (onList) rememberListSearch(stripMapView(search))
   }, [onList, search])
 
   const toggleSidebar = () =>
