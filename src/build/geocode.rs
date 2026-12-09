@@ -781,8 +781,22 @@ fn apply(
 ) -> Result<GeoSummary> {
     // Terminated postcodes have no region of their own: use the nearest live
     // postcode's region instead.
+    // District (admin_district and its code) comes from the cached response
+    // the same way: the postcode's own, or the nearest live postcode's.
+    let district = |path: &str| {
+        format!(
+            "CASE c.status
+                 WHEN 'terminated' THEN (
+                     SELECT NULLIF(TRIM(json_extract(n.response_json, '{path}')), '')
+                     FROM raw.nearest_postcode_cache n
+                     WHERE n.latitude = c.latitude AND n.longitude = c.longitude)
+                 ELSE NULLIF(TRIM(json_extract(c.response_json, '{path}')), '')
+             END"
+        )
+    };
     let sql = format!(
-        "UPDATE firm SET (latitude, longitude, region, has_location, location_source) = (
+        "UPDATE firm SET (latitude, longitude, region, district, district_code,
+                          has_location, location_source) = (
              SELECT c.latitude, c.longitude,
                     CASE c.status
                         WHEN 'terminated' THEN (
@@ -790,6 +804,8 @@ fn apply(
                             WHERE n.latitude = c.latitude AND n.longitude = c.longitude)
                         ELSE {own_region}
                     END,
+                    {district_name},
+                    {district_code},
                     1,
                     CASE c.status WHEN 'terminated' THEN ?1 ELSE ?2 END
              FROM raw.postcode_cache c WHERE c.postcode = firm.postcode)
@@ -799,6 +815,8 @@ fn apply(
                          AND c.latitude IS NOT NULL AND c.longitude IS NOT NULL)",
         nearest_region = region_sql("n"),
         own_region = region_sql("c"),
+        district_name = district("$.admin_district"),
+        district_code = district("$.codes.admin_district"),
     );
     conn.execute(&sql, params![LOCATION_TERMINATED, LOCATION_POSTCODE])?;
 

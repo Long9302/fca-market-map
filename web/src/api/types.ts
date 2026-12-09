@@ -125,6 +125,8 @@ export interface Firm {
   latitude: number | null
   longitude: number | null
   region: string | null
+  district: string | null
+  district_code: string | null
   has_location: boolean
   location_source: string | null
   fca_url: string | null
@@ -152,9 +154,20 @@ export interface MapFirmProps {
   /** Third-party seed estimate (a number or a band like "11-50"); never a
    *  client-facing count. */
   employee_count_estimate: string | number | null
+  region: string | null
+  /** ONS local authority district code, e.g. "E09000033". */
+  district_code: string | null
 }
 
 export type MapResponse = FeatureCollection<Point, MapFirmProps>
+
+// ---------- /api/areas ----------
+
+/** Placed firms passing the filters, by region and by district. */
+export interface AreasResponse {
+  regions: { name: string; count: number }[]
+  districts: { code: string; name: string | null; count: number }[]
+}
 
 // ---------- /api/overview ----------
 

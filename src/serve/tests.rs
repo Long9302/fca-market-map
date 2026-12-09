@@ -17,13 +17,34 @@ const SAMPLE: &str = concat!(
 );
 
 /// Stand-in for geocoding (the fixture has no postcode cache): place five
-/// firms.
-const PLACED: [(&str, f64, f64, &str); 5] = [
-    ("900001", 51.5, -0.12, "London"),
-    ("900002", 52.48, -1.9, "West Midlands"),
-    ("900003", 53.48, -2.24, "North West"),
-    ("900006", 51.52, -0.1, "London"),
-    ("900008", 53.4, -2.98, "North West"),
+/// firms, two of them in the same district.
+const PLACED: [(&str, f64, f64, &str, &str, &str); 5] = [
+    ("900001", 51.5, -0.12, "London", "Westminster", "E09000033"),
+    (
+        "900002",
+        52.48,
+        -1.9,
+        "West Midlands",
+        "Birmingham",
+        "E08000025",
+    ),
+    (
+        "900003",
+        53.48,
+        -2.24,
+        "North West",
+        "Manchester",
+        "E08000003",
+    ),
+    ("900006", 51.52, -0.1, "London", "Westminster", "E09000033"),
+    (
+        "900008",
+        53.4,
+        -2.98,
+        "North West",
+        "Liverpool",
+        "E08000012",
+    ),
 ];
 
 struct TempDir(PathBuf);
@@ -58,11 +79,12 @@ fn build_db(path: &Path, skip: &[&str]) {
         .collect();
     let mut conn = Connection::open(path).unwrap();
     load(&mut conn, firms).unwrap();
-    for (frn, lat, lon, region) in PLACED {
+    for (frn, lat, lon, region, district, code) in PLACED {
         conn.execute(
-            "UPDATE firm SET latitude = ?2, longitude = ?3, region = ?4, has_location = 1,
-                             location_source = 'test' WHERE frn = ?1",
-            rusqlite::params![frn, lat, lon, region],
+            "UPDATE firm SET latitude = ?2, longitude = ?3, region = ?4, district = ?5,
+                             district_code = ?6, has_location = 1, location_source = 'test'
+             WHERE frn = ?1",
+            rusqlite::params![frn, lat, lon, region, district, code],
         )
         .unwrap();
     }
@@ -382,6 +404,8 @@ async fn map_is_geojson_of_placed_firms() {
     assert_eq!(p["active_state"], "active");
     assert_eq!(p["network_frn"], "900002");
     assert_eq!(p["employee_count_estimate"], 3);
+    assert_eq!(p["region"], "North West");
+    assert_eq!(p["district_code"], "E08000003");
     // Only the listed keys: nothing that reads as a client-facing count.
     let mut keys: Vec<_> = p.as_object().unwrap().keys().cloned().collect();
     keys.sort();
@@ -390,11 +414,13 @@ async fn map_is_geojson_of_placed_firms() {
         [
             "active",
             "active_state",
+            "district_code",
             "employee_count_estimate",
             "frn",
             "is_active",
             "name",
             "network_frn",
+            "region",
             "town",
             "type"
         ]
@@ -731,4 +757,55 @@ async fn facet_counts_match_search_totals() {
     // ...and a facet's own selection doesn't narrow its own counts.
     assert_eq!(london["counts"]["region"], all["counts"]["region"]);
     assert_eq!(s.get("/api/filters?bogus=1").await.status().as_u16(), 400);
+}
+
+#[tokio::test]
+async fn areas_count_placed_firms_by_region_and_district() {
+    let s = Server::start().await;
+    let v = s.json("/api/areas?active_only=false").await;
+    assert_eq!(
+        v["regions"],
+        serde_json::json!([
+            { "name": "London", "count": 2 },
+            { "name": "North West", "count": 2 },
+            { "name": "West Midlands", "count": 1 },
+        ])
+    );
+    assert_eq!(
+        v["districts"][0],
+        serde_json::json!({ "code": "E09000033", "name": "Westminster", "count": 2 })
+    );
+    assert_eq!(v["districts"].as_array().unwrap().len(), 4);
+
+    // The shared filters apply.
+    let london = s.json("/api/areas?active_only=false&region=London").await;
+    assert_eq!(
+        london["regions"],
+        serde_json::json!([{ "name": "London", "count": 2 }])
+    );
+    assert_eq!(london["districts"].as_array().unwrap().len(), 1);
+
+    // Region and district totals match the map's point count for any filter.
+    for q in [
+        "",
+        "active_only=false",
+        "type=Appointed+Representative",
+        "region=North+West",
+    ] {
+        let map = s.json(&format!("/api/map?{q}")).await;
+        let points = map["features"].as_array().unwrap().len() as i64;
+        let areas = s.json(&format!("/api/areas?{q}")).await;
+        let sum = |k: &str| -> i64 {
+            areas[k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["count"].as_i64().unwrap())
+                .sum()
+        };
+        assert_eq!((sum("regions"), sum("districts")), (points, points), "{q}");
+    }
+
+    let bad = s.get("/api/areas?bogus=1").await;
+    assert_eq!(bad.status().as_u16(), 400);
 }

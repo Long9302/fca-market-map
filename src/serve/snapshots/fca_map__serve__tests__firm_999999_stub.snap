@@ -10,6 +10,8 @@ expression: "s.json(\"/api/firms/999999\").await"
   "companies_house_number": null,
   "contacts": [],
   "data_issues": [],
+  "district": null,
+  "district_code": null,
   "fca_url": null,
   "frn": "999999",
   "has_location": false,

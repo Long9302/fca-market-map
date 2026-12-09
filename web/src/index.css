@@ -315,11 +315,41 @@ h1, h2 { margin: 0; font-weight: 500; }
 .map-legend ul { list-style: none; margin: 0; padding: 0; }
 .map-legend li { display: flex; align-items: center; gap: 8px; padding: 1px 0; }
 .map-legend p { margin: 6px 0 0; }
-.map-fallback {
-  position: absolute; top: 10px; left: 10px; margin: 0; max-width: 60%;
-  background: rgba(24, 27, 31, 0.94); color: var(--text); border: 1px solid var(--warn);
-  border-radius: var(--radius); padding: 4px 10px; font-size: 12px;
+.map-notes {
+  position: absolute; top: 10px; left: 10px; max-width: min(60%, 420px);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none;
 }
+.map-fallback, .map-area {
+  margin: 0; background: rgba(24, 27, 31, 0.94); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 4px 10px; font-size: 12px;
+}
+.map-fallback { border-color: var(--warn); }
+.map-area strong { font-weight: 500; }
+.cluster-active { border-color: var(--accent); background: rgba(255, 143, 63, 0.28); }
+
+/* side panel listing a cluster's firms */
+.map-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+.firm-panel {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  height: calc(100vh - var(--chrome-h) - 120px); min-height: 420px;
+  border-left: 1px solid var(--border); font-size: 12.5px;
+}
+.firm-panel-empty { padding: 12px; }
+.firm-panel-empty p { margin: 0; }
+.firm-panel-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 8px 6px 12px; border-bottom: 1px solid var(--border);
+}
+.firm-panel-head .panel-title { margin: 0; }
+.firm-panel-hint { margin: 0; padding: 6px 12px 0; }
+.firm-panel-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 0 1 auto; min-height: 0; }
+.firm-panel-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; padding: 5px 12px; }
+.firm-panel-list li + li { border-top: 1px solid var(--border); }
+.firm-panel-name { font-weight: 500; overflow-wrap: anywhere; }
+.firm-panel-meta { grid-column: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.firm-panel-list .small { grid-column: 2; grid-row: 1 / span 2; align-self: center; white-space: nowrap; }
+.firm-panel-more { margin: 0; padding: 4px 12px; }
+.firm-panel-foot { padding: 8px 12px; border-top: 1px solid var(--border); margin-top: auto; }
 .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--bg); }
 .firm-popup .maplibregl-popup-content {
   background: var(--panel); color: var(--text); border: 1px solid var(--border-strong);
@@ -387,4 +417,8 @@ h1, h2 { margin: 0; font-weight: 500; }
   .workspace { grid-template-columns: 1fr; }
   .filters { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
   .chrome { position: static; }
+}
+@media (max-width: 1100px) {
+  .map-body { grid-template-columns: 1fr; }
+  .firm-panel { height: auto; min-height: 0; max-height: 420px; border-left: 0; border-top: 1px solid var(--border); }
 }

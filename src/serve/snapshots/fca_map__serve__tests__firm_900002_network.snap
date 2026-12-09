@@ -21,6 +21,8 @@ expression: "s.json(\"/api/firms/900002\").await"
     }
   ],
   "data_issues": [],
+  "district": "Birmingham",
+  "district_code": "E08000025",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900002",
   "frn": "900002",
   "has_location": true,

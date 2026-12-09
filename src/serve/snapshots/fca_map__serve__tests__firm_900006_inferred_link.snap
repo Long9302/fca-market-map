@@ -21,6 +21,8 @@ expression: "s.json(\"/api/firms/900006\").await"
     }
   ],
   "data_issues": [],
+  "district": "Westminster",
+  "district_code": "E09000033",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900006",
   "frn": "900006",
   "has_location": true,

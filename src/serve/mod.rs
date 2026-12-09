@@ -33,6 +33,7 @@ pub fn router(db: PathBuf, static_dir: Option<&Path>) -> Router {
         .route("/api/search", get(api::search))
         .route("/api/firms/{frn}", get(api::firm))
         .route("/api/map", get(api::map))
+        .route("/api/areas", get(api::areas))
         .route("/api/overview", get(api::overview))
         .route("/api/filters", get(api::filter_options))
         .route("/api/export.csv", get(api::export_csv))

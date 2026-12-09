@@ -19,6 +19,11 @@ CREATE TABLE firm (
     latitude               REAL,
     longitude              REAL,
     region                 TEXT,
+    -- Local authority district from postcodes.io (admin_district) and its
+    -- ONS code (e.g. E09000033); for a terminated postcode, the nearest
+    -- live postcode's.
+    district               TEXT,
+    district_code          TEXT,
     has_location           INTEGER NOT NULL DEFAULT 0,
     location_source        TEXT,
     fca_url                TEXT,

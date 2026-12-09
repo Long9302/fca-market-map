@@ -8,12 +8,17 @@ export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
 NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
-.PHONY: setup collect build dev test check
+.PHONY: setup collect build dev test check boundaries
 
 setup:
 	$(CARGO) fetch
 	cd web && $(NPM) install
 	@test -f .env || cp .env.example .env
+	./scripts/fetch_boundaries.sh
+
+# ONS region and district boundaries for the map (downloaded once; not committed).
+boundaries:
+	./scripts/fetch_boundaries.sh $(ARGS)
 
 collect:
 	$(CARGO) run --release -- collect --frns $(or $(FRNS),data/frns.txt) $(ARGS)

@@ -280,7 +280,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 f.companies_house_number, f.is_network, f.is_directly_authorised,
                 f.is_active, f.client_facing_count, f.client_facing_source, f.postcode,
                 f.latitude, f.longitude, f.region, f.has_location, f.location_source,
-                f.fca_url, f.source, f.last_checked
+                f.fca_url, f.source, f.last_checked, f.district, f.district_code
          FROM firm f WHERE f.frn = ?1",
         status = status_label_sql()
     );
@@ -311,6 +311,8 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         "latitude": r.get::<_, Option<f64>>(13)?,
         "longitude": r.get::<_, Option<f64>>(14)?,
         "region": r.get::<_, Option<String>>(15)?,
+        "district": r.get::<_, Option<String>>(21)?,
+        "district_code": r.get::<_, Option<String>>(22)?,
         "has_location": r.get::<_, bool>(16)?,
         "location_source": r.get::<_, Option<String>>(17)?,
         "fca_url": r.get::<_, Option<String>>(18)?,
@@ -445,7 +447,8 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
         let (cond, params) = filters.sql();
         let sql = format!(
             "SELECT f.frn, f.name, f.type, f.is_active, m.network_frn,
-                    e.employee_count_estimate, f.longitude, f.latitude, c.town
+                    e.employee_count_estimate, f.longitude, f.latitude, c.town,
+                    f.region, f.district_code
              FROM firm f {links} LEFT JOIN seed_extra e ON e.frn = f.frn {CONTACT_JOIN}
              WHERE {cond} AND f.has_location = 1
                AND f.latitude IS NOT NULL AND f.longitude IS NOT NULL
@@ -472,6 +475,8 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
                         "active_state": active_state(is_active),
                         "network_frn": r.get::<_, Option<String>>(4)?,
                         "employee_count_estimate": json_value(r.get(5)?),
+                        "region": r.get::<_, Option<String>>(9)?,
+                        "district_code": r.get::<_, Option<String>>(10)?,
                     },
                 }))
             })?
@@ -481,6 +486,50 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
         ))
     })
     .await
+}
+
+// ---------- /api/areas ----------
+
+/// `GET /api/areas?filters`: placed firms passing the filters, counted by
+/// region and by local authority district (keyed by ONS code), for the map's
+/// boundary layers.
+pub async fn areas(
+    State(st): State<AppState>,
+    Query(pairs): Pairs,
+) -> Result<Json<Value>, ApiError> {
+    let ApiQuery { filters, .. } = parse(&pairs)?;
+    with_db(&st, move |conn| areas_json(conn, &filters).map(Json)).await
+}
+
+pub fn areas_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError> {
+    let (cond, params) = filters.sql();
+    let placed =
+        format!("WITH sel AS (SELECT f.* FROM firm f WHERE {cond} AND f.has_location = 1)");
+    let mut stmt = conn.prepare(&format!(
+        "{placed} SELECT region, COUNT(*) FROM sel WHERE region IS NOT NULL
+         GROUP BY 1 ORDER BY 2 DESC, 1"
+    ))?;
+    let regions: Vec<Value> = stmt
+        .query_map(params_from_iter(params.iter()), |r| {
+            Ok(json!({ "name": r.get::<_, String>(0)?, "count": r.get::<_, i64>(1)? }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    // A code can carry more than one spelling of its name across cached
+    // responses: report the most common.
+    let mut stmt = conn.prepare(&format!(
+        "{placed} SELECT district_code, MAX(district), COUNT(*) FROM sel
+         WHERE district_code IS NOT NULL GROUP BY 1 ORDER BY 3 DESC, 1"
+    ))?;
+    let districts: Vec<Value> = stmt
+        .query_map(params_from_iter(params.iter()), |r| {
+            Ok(json!({
+                "code": r.get::<_, String>(0)?,
+                "name": r.get::<_, Option<String>>(1)?,
+                "count": r.get::<_, i64>(2)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(json!({ "regions": regions, "districts": districts }))
 }
 
 // ---------- /api/overview ----------

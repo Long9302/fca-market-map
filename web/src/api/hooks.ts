@@ -43,6 +43,16 @@ export function useMapData(filters: Filters) {
   })
 }
 
+/** Placed firms by region and district, for the map's area hover (filters only). */
+export function useAreas(filters: Filters) {
+  const params = toParams('', filters)
+  return useQuery({
+    queryKey: ['areas', params.toString()],
+    queryFn: ({ signal }) => api.areas(params, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
 /** Totals for the overview (filters only). */
 export function useOverview(filters: Filters) {
   const params = toParams('', filters)

@@ -21,6 +21,8 @@ expression: "s.json(\"/api/firms/900003\").await"
     }
   ],
   "data_issues": [],
+  "district": "Manchester",
+  "district_code": "E08000003",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900003",
   "frn": "900003",
   "has_location": true,

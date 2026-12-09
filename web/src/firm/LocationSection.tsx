@@ -7,6 +7,7 @@ export function LocationSection({ firm }: { firm: Firm }) {
     <Section title="Location">
       <dl className="facts">
         <Row label="Region">{firm.region ?? '—'}</Row>
+        <Row label="District">{firm.district ?? '—'}</Row>
         <Row label="Postcode">{firm.postcode ?? '—'}</Row>
         <Row label="Map">
           {firm.has_location ? (

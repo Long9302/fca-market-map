@@ -28,7 +28,7 @@ export function MapLegend({ features, sized }: { features: Feature<Point, MapFir
       <p className="muted small">
         {sized
           ? 'Size: seed headcount estimate (third-party, not a client-facing count). Smallest dots: no estimate.'
-          : 'Numbered circles are clusters: click to zoom in.'}
+          : 'Numbered circles are clusters: hover to list their firms, click to keep the list open.'}
       </p>
     </div>
   )

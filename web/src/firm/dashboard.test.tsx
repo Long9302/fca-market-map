@@ -30,6 +30,8 @@ function firm(over: Partial<Firm> = {}): Firm {
     latitude: 51.5,
     longitude: -0.1,
     region: 'London',
+    district: 'Westminster',
+    district_code: 'E09000033',
     has_location: true,
     location_source: 'postcode',
     fca_url: null,

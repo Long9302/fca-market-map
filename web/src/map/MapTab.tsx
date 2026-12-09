@@ -1,6 +1,6 @@
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Feature, FeatureCollection, Point } from 'geojson'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Map, {
   type LayerProps,
   type MapLayerMouseEvent,
@@ -8,17 +8,30 @@ import Map, {
   Layer,
   Marker,
   NavigationControl,
-  Popup,
   Source,
 } from 'react-map-gl/maplibre'
 import Supercluster, { type ClusterProperties } from 'supercluster'
-import { useFilteredTotal, useMapData } from '../api/hooks'
+import { useAreas, useFilteredTotal, useMapData } from '../api/hooks'
 import type { MapFirmProps } from '../api/types'
 import type { Filters } from '../filters'
 import { firmPath, navigate } from '../router'
+import {
+  AREA_FILL_LAYERS,
+  BOUNDARY_FILES,
+  ONS_ATTRIBUTION,
+  districtFill,
+  districtLabel,
+  districtLine,
+  regionFill,
+  regionLabel,
+  regionLine,
+} from './boundaries'
+import { FirmPanel } from './FirmPanel'
 import { MapLegend } from './MapLegend'
+import { useHoverPanel } from './useHoverPanel'
 import { useBaseMap } from './useBaseMap'
 import { maplibregl } from './worker'
+import { fmt } from '../text'
 import {
   DEFAULT_RADIUS,
   OTHER_COLOUR,
@@ -37,11 +50,16 @@ interface View {
   zoom: number
 }
 
-interface Hover {
-  longitude: number
-  latitude: number
+/** What the side panel shows: a cluster's firms, or one firm. */
+type PanelContent =
+  | { kind: 'cluster'; id: number; count: number; longitude: number; latitude: number }
+  | { kind: 'firm'; firm: MapFirmProps }
+
+/** The area under the pointer (region or district), keyed by its code. */
+interface AreaHover {
+  source: 'regions' | 'districts'
+  code: string
   name: string
-  town: string | null
 }
 
 const colourExpr = [
@@ -71,7 +89,10 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const mapRef = useRef<MapRef>(null)
   const [view, setView] = useState<View | null>(null)
   const [sized, setSized] = useState(false)
-  const [hover, setHover] = useState<Hover | null>(null)
+  const [overPoint, setOverPoint] = useState(false)
+  const [area, setArea] = useState<AreaHover | null>(null)
+  const areas = useAreas(filters)
+  const panel = useHoverPanel<PanelContent>()
   const base = useBaseMap()
 
   const features = data.data?.features
@@ -106,21 +127,86 @@ export default function MapTab({ filters }: { filters: Filters }) {
     mapRef.current?.easeTo({ center: [longitude, latitude], zoom, duration: 500 })
   }
 
+  // Highlight the hovered area through feature state (sources use promoteId: code).
+  const areaRef = useRef<AreaHover | null>(null)
+  const setAreaHover = (next: AreaHover | null) => {
+    const prev = areaRef.current
+    if (prev?.code === next?.code && prev?.source === next?.source) return
+    const map = mapRef.current?.getMap()
+    if (map) {
+      if (prev && map.getSource(prev.source)) map.setFeatureState({ source: prev.source, id: prev.code }, { hover: false })
+      if (next && map.getSource(next.source)) map.setFeatureState({ source: next.source, id: next.code }, { hover: true })
+    }
+    areaRef.current = next
+    setArea(next)
+  }
+
   const onMove = (e: MapLayerMouseEvent) => {
-    const f = e.features?.[0]
-    if (!f || f.geometry.type !== 'Point') return setHover(null)
-    const p = f.properties as MapFirmProps
-    const [longitude, latitude] = f.geometry.coordinates
-    setHover({ longitude, latitude, name: p.name ?? `FRN ${p.frn}`, town: p.town })
+    // Pointer over a cluster marker: the marker's own handlers deal with it.
+    if ((e.originalEvent.target as Element | null)?.closest?.('.maplibregl-marker')) {
+      setAreaHover(null)
+      setOverPoint(false)
+      return
+    }
+    const fs = e.features ?? []
+    const point = fs.find((f) => f.layer.id === 'firm-points')
+    const a = fs.find((f) => AREA_FILL_LAYERS.includes(f.layer.id))
+    setAreaHover(
+      a
+        ? {
+            source: a.layer.id === 'region-fill' ? 'regions' : 'districts',
+            code: String(a.properties.code),
+            name: String(a.properties.name),
+          }
+        : null,
+    )
+    setOverPoint(!!point)
+    if (point) {
+      const firm = point.properties as MapFirmProps
+      panel.hover({ kind: 'firm', firm }, `firm:${firm.frn}`)
+    }
+    else panel.leave()
+  }
+  const onLeave = () => {
+    setAreaHover(null)
+    setOverPoint(false)
+    panel.leave()
   }
   const onClick = (e: MapLayerMouseEvent) => {
-    const frn = (e.features?.[0]?.properties as MapFirmProps | undefined)?.frn
+    const point = e.features?.find((f) => f.layer.id === 'firm-points')
+    const frn = (point?.properties as MapFirmProps | undefined)?.frn
     if (frn) navigate(firmPath(frn))
   }
 
+  // New data (filters changed): cluster ids no longer mean the same firms.
+  const { close: closePanel } = panel
+  useEffect(() => closePanel(), [index, closePanel])
+
+  // Firm count for the hovered area under the current filters.
+  const areaCount = useMemo(() => {
+    if (!area || !areas.data) return undefined
+    const list = area.source === 'regions' ? areas.data.regions.map((r) => [r.name, r.count] as const) : areas.data.districts.map((d) => [d.code, d.count] as const)
+    const key = area.source === 'regions' ? area.name : area.code
+    return list.find(([k]) => k === key)?.[1] ?? 0
+  }, [area, areas.data])
+
+  // The panel's firms: a cluster's leaves (all of them; the panel shows 20).
+  const panelView = useMemo(() => {
+    const c = panel.content
+    if (!c) return null
+    if (c.kind === 'firm') return { title: '1 firm here', firms: [c.firm], cluster: null }
+    let firms: MapFirmProps[]
+    try {
+      firms = index.getLeaves(c.id, Infinity).map((f) => f.properties)
+    } catch {
+      return null // cluster no longer exists (data or view changed)
+    }
+    return { title: `${fmt(c.count)} firms here`, firms, cluster: c }
+  }, [panel.content, index])
+
+  const zoomTarget = panelView?.cluster ?? null
   const shown = features?.length
   const notShown = total !== undefined && shown !== undefined ? Math.max(0, total - shown) : undefined
-  const fmt = (n: number) => n.toLocaleString('en-GB')
 
   return (
     <section className="panel map-tab" aria-label="Map of firms">
@@ -137,74 +223,111 @@ export default function MapTab({ filters }: { filters: Filters }) {
         </label>
       </div>
       {data.isError && <p className="state error">Map data failed: {data.error.message}</p>}
-      <div className={data.isPlaceholderData ? 'map-wrap stale' : 'map-wrap'}>
-        <Map
-          // Our maplibre instance, with its worker URL set (see worker.ts).
-          mapLib={maplibregl}
-          ref={mapRef}
-          initialViewState={UK_VIEW}
-          maxBounds={UK_BOUNDS}
-          mapStyle={base.mapStyle}
-          interactiveLayerIds={['firm-points']}
-          onLoad={() => {
-            base.onStyleLoaded()
-            updateView()
-          }}
-          onError={base.onError}
-          onData={base.onData}
-          onMoveEnd={updateView}
-          onMouseMove={onMove}
-          onMouseLeave={() => setHover(null)}
-          onClick={onClick}
-          cursor={hover ? 'pointer' : 'grab'}
-          dragRotate={false}
-          touchPitch={false}
-        >
-          <NavigationControl position="top-right" showCompass={false} />
-          <Source id="firms" type="geojson" data={points}>
-            <Layer {...pointLayer(sized)} />
-          </Source>
-          {clusters.map((c) => {
-            const [longitude, latitude] = c.geometry.coordinates
-            const props = c.properties as ClusterProperties
-            const size = Math.min(56, 26 + Math.sqrt(props.point_count) * 1.6)
-            return (
-              <Marker key={`c${props.cluster_id}`} longitude={longitude} latitude={latitude}>
-                <button
-                  type="button"
-                  className="cluster"
-                  style={{ width: size, height: size }}
-                  aria-label={`${props.point_count} firms here: zoom in`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    zoomInto(props.cluster_id, longitude, latitude)
-                  }}
-                >
-                  {props.point_count_abbreviated}
-                </button>
-              </Marker>
-            )
-          })}
-          {hover && (
-            <Popup
-              longitude={hover.longitude}
-              latitude={hover.latitude}
-              closeButton={false}
-              closeOnClick={false}
-              offset={10}
-              className="firm-popup"
-            >
-              <strong>{hover.name}</strong>
-              {hover.town && <div className="muted">{hover.town}</div>}
-            </Popup>
-          )}
-        </Map>
-        {base.fallback && (
-          <p className="map-fallback" role="status">
-            Base map unavailable (CARTO didn't load): showing a simple UK outline.
-          </p>
-        )}
-        <MapLegend features={features} sized={sized} />
+      <div className="map-body">
+        <div className={data.isPlaceholderData ? 'map-wrap stale' : 'map-wrap'}>
+          <Map
+            // Our maplibre instance, with its worker URL set (see worker.ts).
+            mapLib={maplibregl}
+            ref={mapRef}
+            initialViewState={UK_VIEW}
+            maxBounds={UK_BOUNDS}
+            mapStyle={base.mapStyle}
+            interactiveLayerIds={['firm-points', ...AREA_FILL_LAYERS]}
+            onLoad={() => {
+              base.onStyleLoaded()
+              updateView()
+            }}
+            onError={base.onError}
+            onData={base.onData}
+            onMoveEnd={updateView}
+            onMouseMove={onMove}
+            onMouseLeave={onLeave}
+            onClick={onClick}
+            cursor={overPoint ? 'pointer' : 'grab'}
+            dragRotate={false}
+            touchPitch={false}
+          >
+            <NavigationControl position="top-right" showCompass={false} />
+            <Source id="firms" type="geojson" data={points}>
+              <Layer {...pointLayer(sized)} />
+            </Source>
+            {/* Boundaries: above the base map, below the firm points. */}
+            <Source id="regions" type="geojson" data={BOUNDARY_FILES.regions} promoteId="code" attribution={ONS_ATTRIBUTION}>
+              <Layer {...regionFill} beforeId="firm-points" />
+              <Layer {...regionLine} beforeId="firm-points" />
+            </Source>
+            <Source id="districts" type="geojson" data={BOUNDARY_FILES.districts} promoteId="code" attribution={ONS_ATTRIBUTION}>
+              <Layer {...districtFill} beforeId="firm-points" />
+              <Layer {...districtLine} beforeId="firm-points" />
+            </Source>
+            {/* Labels need the base map's glyphs: none in the offline fallback. */}
+            {!base.fallback && (
+              <>
+                <Source id="region-labels" type="geojson" data={BOUNDARY_FILES.regionLabels}>
+                  <Layer {...regionLabel} beforeId="firm-points" />
+                </Source>
+                <Source id="district-labels" type="geojson" data={BOUNDARY_FILES.districtLabels}>
+                  <Layer {...districtLabel} beforeId="firm-points" />
+                </Source>
+              </>
+            )}
+            {clusters.map((c) => {
+              const [longitude, latitude] = c.geometry.coordinates
+              const props = c.properties as ClusterProperties
+              const size = Math.min(56, 26 + Math.sqrt(props.point_count) * 1.6)
+              const content: PanelContent = { kind: 'cluster', id: props.cluster_id, count: props.point_count, longitude, latitude }
+              return (
+                <Marker key={`c${props.cluster_id}`} longitude={longitude} latitude={latitude}>
+                  <button
+                    type="button"
+                    className={panel.content?.kind === 'cluster' && panel.content.id === props.cluster_id ? 'cluster cluster-active' : 'cluster'}
+                    style={{ width: size, height: size }}
+                    aria-label={`${props.point_count} firms here: list them`}
+                    aria-expanded={panel.pinned && panel.content?.kind === 'cluster' && panel.content.id === props.cluster_id}
+                    onMouseEnter={() => panel.hover(content, `cluster:${props.cluster_id}`)}
+                    onMouseLeave={panel.leave}
+                    onFocus={() => panel.hover(content, `cluster:${props.cluster_id}`)}
+                    onBlur={panel.leave}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      panel.pin(content, `cluster:${props.cluster_id}`)
+                    }}
+                  >
+                    {props.point_count_abbreviated}
+                  </button>
+                </Marker>
+              )
+            })}
+          </Map>
+          <div className="map-notes">
+            {base.fallback && (
+              <p className="map-fallback" role="status">
+                Base map unavailable (CARTO didn't load): showing a simple UK outline.
+              </p>
+            )}
+            {area && (
+              <p className="map-area" aria-live="polite">
+                <strong>{area.name}</strong>{' '}
+                <span className="muted">
+                  · {areaCount === undefined ? '…' : `${fmt(areaCount)} ${areaCount === 1 ? 'firm' : 'firms'} on the map`}
+                </span>
+              </p>
+            )}
+          </div>
+          <MapLegend features={features} sized={sized} />
+        </div>
+        <FirmPanel
+          title={panelView?.title ?? null}
+          firms={panelView?.firms ?? []}
+          pinned={panel.pinned}
+          onClose={panel.close}
+          onPointerEnter={panel.hold}
+          onPointerLeave={panel.leave}
+          onZoom={zoomTarget ? () => {
+            panel.close()
+            zoomInto(zoomTarget.id, zoomTarget.longitude, zoomTarget.latitude)
+          } : undefined}
+        />
       </div>
     </section>
   )

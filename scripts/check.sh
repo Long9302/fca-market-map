@@ -188,6 +188,12 @@ section "3b. Postcodes"
 check "has_location = 1" "$EXP_PLACED" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1")"
 check "has_location = 0" "$EXP_UNPLACED" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 0")"
 check "placed with no region" "0" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND region IS NULL")"
+check "placed with no district (or no district code)" "0" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND (district IS NULL OR district_code IS NULL)")"
+check "unplaced with a district" "0" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 0 AND district IS NOT NULL")"
+check "district codes in ONS form (E/W/S/N + 8 digits)" "0" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE district_code IS NOT NULL AND district_code NOT GLOB '[EWSN][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'")"
 check "coordinates shared by >$MAX_FIRMS_PER_SHARED_COORD firms with different postcodes" "0" \
     "$(q "SELECT COUNT(*) FROM (SELECT 1 FROM firm WHERE has_location = 1 GROUP BY latitude, longitude
           HAVING COUNT(*) > $MAX_FIRMS_PER_SHARED_COORD AND COUNT(DISTINCT postcode) > 1)")"
@@ -226,6 +232,8 @@ fi
 check "postcodes.io requests" "0" \
     "$(sed -nE 's/.*postcodes\.io requests: .* = ([0-9]+).*/\1/p' "$TMP/build2.out")"
 check "placed after rebuild" "$EXP_PLACED" "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1")"
+check "placed with a district after rebuild" "$EXP_PLACED" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE has_location = 1 AND district_code IS NOT NULL")"
 check "no .tmp file left" "0" "$(ls data/*.tmp 2>/dev/null | wc -l | tr -d ' ')"
 
 # ---------- 5. search ----------
@@ -302,6 +310,18 @@ else
     check "network=$NETWORK_FRN: search/overview/export/map" "$EXP_NETWORK" "$(counts "network=$NETWORK_FRN")"
     check "overview placed = map (network=$NETWORK_FRN)" "$(json "$TMP/m.json" "len(d['features'])")" \
         "$(json "$TMP/o.json" "d['placement']['placed']")"
+
+    # /api/areas: region and district totals equal the map's point count.
+    areas_vs_map() {
+        fetch "/api/map?$1" "$TMP/m.json" >/dev/null
+        fetch "/api/areas?$1" "$TMP/a.json" >/dev/null
+        check "areas regions/districts = map points (${1:-default})" \
+            "$(json "$TMP/m.json" "len(d['features'])") $(json "$TMP/m.json" "len(d['features'])")" \
+            "$(json "$TMP/a.json" "sum(r['count'] for r in d['regions'])") $(json "$TMP/a.json" "sum(r['count'] for r in d['districts'])")"
+    }
+    areas_vs_map ""
+    areas_vs_map "active_only=false"
+    areas_vs_map "network=$NETWORK_FRN"
 
     fetch "/api/firms/$NETWORK_FRN" "$TMP/f1.json" >/dev/null
     check "/api/firms/$NETWORK_FRN members" "$EXP_NETWORK_MEMBERS" "$(json "$TMP/f1.json" "d['members']['count']")"

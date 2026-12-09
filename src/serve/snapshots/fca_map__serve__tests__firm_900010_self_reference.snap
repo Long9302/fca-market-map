@@ -26,6 +26,8 @@ expression: "s.json(\"/api/firms/900010\").await"
       "issue": "network_self_reference"
     }
   ],
+  "district": null,
+  "district_code": null,
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900010",
   "frn": "900010",
   "has_location": false,

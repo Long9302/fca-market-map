@@ -1,0 +1,150 @@
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MapFirmProps } from '../api/types'
+import { FirmPanel } from './FirmPanel'
+import { panelRows } from './panelRows'
+import { CLOSE_DELAY_MS, OPEN_DELAY_MS, useHoverPanel } from './useHoverPanel'
+
+function firm(i: number, over: Partial<MapFirmProps> = {}): MapFirmProps {
+  return {
+    frn: String(500000 + i),
+    name: `Firm ${String(i).padStart(2, '0')} Ltd`,
+    town: 'Leeds',
+    type: 'Directly authorised',
+    is_active: true,
+    active: true,
+    active_state: 'active',
+    network_frn: null,
+    employee_count_estimate: null,
+    region: 'Yorkshire and The Humber',
+    district_code: 'E08000035',
+    ...over,
+  }
+}
+
+// 25 firms in reverse name order, so sorting is visible.
+const FIRMS = Array.from({ length: 25 }, (_, i) => firm(25 - i))
+
+const noop = () => {}
+const renderPanel = (firms: MapFirmProps[], extra: Partial<Parameters<typeof FirmPanel>[0]> = {}) =>
+  render(
+    <FirmPanel
+      title={`${firms.length} firms here`}
+      firms={firms}
+      pinned={false}
+      onClose={noop}
+      onZoom={noop}
+      onPointerEnter={noop}
+      onPointerLeave={noop}
+      {...extra}
+    />,
+  )
+
+describe('panelRows', () => {
+  it('sorts by name and keeps the first 20, counting the rest', () => {
+    const { rows, more } = panelRows(FIRMS)
+    expect(rows).toHaveLength(20)
+    expect(more).toBe(5)
+    expect(rows[0].name).toBe('Firm 01 Ltd')
+    expect(rows[19].name).toBe('Firm 20 Ltd')
+  })
+
+  it('puts unnamed firms last and sorts numbers naturally', () => {
+    const { rows } = panelRows([firm(1, { name: null }), firm(2, { name: 'Firm 10' }), firm(3, { name: 'firm 9' })])
+    expect(rows.map((r) => r.name)).toEqual(['firm 9', 'Firm 10', null])
+  })
+})
+
+describe('cluster panel', () => {
+  it('25 firms: 20 rows and "and 5 more"', () => {
+    renderPanel(FIRMS)
+    const list = screen.getByRole('list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(20)
+    expect(screen.getByText('and 5 more')).toBeInTheDocument()
+  })
+
+  it('rows show name (linking to the firm), town, type and status dot + text', () => {
+    renderPanel(FIRMS)
+    const first = within(screen.getByRole('list')).getAllByRole('listitem')[0]
+    const link = within(first).getByRole('link', { name: 'Firm 01 Ltd' })
+    expect(link).toHaveAttribute('href', '/firm/500001')
+    expect(first).toHaveTextContent('Leeds · Directly authorised')
+    expect(first).toHaveTextContent('Active')
+    expect(first.querySelector('.dot-ok')).not.toBeNull()
+  })
+
+  it('20 or fewer: no "more" line', () => {
+    renderPanel(FIRMS.slice(0, 20))
+    expect(screen.queryByText(/more$/)).toBeNull()
+  })
+
+  it('has a Zoom in button; a close button only when pinned', () => {
+    const onZoom = vi.fn()
+    const onClose = vi.fn()
+    const { rerender } = renderPanel(FIRMS, { onZoom, onClose })
+    expect(screen.queryByRole('button', { name: 'Close list' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(onZoom).toHaveBeenCalledOnce()
+    rerender(
+      <FirmPanel title="25 firms here" firms={FIRMS} pinned onClose={onClose} onZoom={onZoom} onPointerEnter={noop} onPointerLeave={noop} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('shows a hint when nothing is hovered', () => {
+    render(<FirmPanel title={null} firms={[]} pinned={false} onClose={noop} onPointerEnter={noop} onPointerLeave={noop} />)
+    expect(screen.getByText(/Hover a numbered cluster/)).toBeInTheDocument()
+  })
+})
+
+describe('hover panel state', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('opens after a pause; repeated hovers do not restart the wait', () => {
+    const { result } = renderHook(() => useHoverPanel<string>())
+    act(() => result.current.hover('a', 'a'))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS - 20))
+    act(() => result.current.hover('a', 'a'))
+    act(() => vi.advanceTimersByTime(20))
+    expect(result.current.content).toBe('a')
+  })
+
+  it('a quick sweep across clusters shows only where the pointer rests', () => {
+    const { result } = renderHook(() => useHoverPanel<string>())
+    for (const k of ['a', 'b', 'c']) {
+      act(() => result.current.hover(k, k))
+      act(() => vi.advanceTimersByTime(OPEN_DELAY_MS / 3))
+    }
+    expect(result.current.content).toBeNull()
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS))
+    expect(result.current.content).toBe('c')
+  })
+
+  it('closes after leaving, unless the pointer moves into the panel', () => {
+    const { result } = renderHook(() => useHoverPanel<string>())
+    act(() => result.current.hover('a', 'a'))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS))
+    act(() => result.current.leave())
+    act(() => result.current.hold())
+    act(() => vi.advanceTimersByTime(CLOSE_DELAY_MS * 2))
+    expect(result.current.content).toBe('a')
+    act(() => result.current.leave())
+    act(() => vi.advanceTimersByTime(CLOSE_DELAY_MS))
+    expect(result.current.content).toBeNull()
+  })
+
+  it('pinned: hovers and leaving are ignored until Escape', () => {
+    const { result } = renderHook(() => useHoverPanel<string>())
+    act(() => result.current.pin('a', 'a'))
+    act(() => result.current.hover('b', 'b'))
+    act(() => result.current.leave())
+    act(() => vi.advanceTimersByTime(1000))
+    expect([result.current.content, result.current.pinned]).toEqual(['a', true])
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect([result.current.content, result.current.pinned]).toEqual([null, false])
+  })
+})

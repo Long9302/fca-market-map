@@ -21,9 +21,17 @@ fn lookup(pc: &str) -> Option<Value> {
         "ZZ99 9ZZ" => (57.0, -2.0, json!("Scotland"), "Scotland"),
         _ => (50.0, -4.0, json!("South West"), "England"),
     };
+    // District: blank for the Isle of Man, as postcodes.io gives none there.
+    let (district, code) = match pc {
+        "ZZ1 1AA" => (json!("Westminster"), json!("E09000033")),
+        "ZZ2 2BB" => (json!("City of Edinburgh"), json!("S12000036")),
+        "ZZ6 6FF" => (Value::Null, Value::Null),
+        _ => (json!("Cornwall"), json!("E06000052")),
+    };
     Some(json!({
         "postcode": pc, "latitude": lat, "longitude": lng,
         "region": region, "country": country,
+        "admin_district": district, "codes": { "admin_district": code },
     }))
 }
 
@@ -80,7 +88,9 @@ async fn postcodes_io_mock() -> MockServer {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": 200,
             "result": [{ "postcode": "ZZ3 9XX", "region": "North West",
-                         "country": "England", "distance": 120.5 }]
+                         "country": "England", "distance": 120.5,
+                         "admin_district": "Cheshire East",
+                         "codes": { "admin_district": "E06000049" } }]
         })))
         .expect(1)
         .mount(&server)
@@ -182,6 +192,29 @@ async fn geocodes_caches_and_never_looks_up_twice() {
     assert_eq!(region("900006"), None); // Isle of Man: no region, no fallback
     // Terminated: region from the nearest live postcode.
     assert_eq!(region("900003").as_deref(), Some("North West"));
+
+    // District name and ONS code from the cached postcodes.io result; the
+    // terminated postcode takes the nearest live postcode's.
+    let district = |frn: &str| -> (Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT district, district_code FROM firm WHERE frn = ?1",
+            [frn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    let some = |a: &str, b: &str| (Some(a.to_string()), Some(b.to_string()));
+    assert_eq!(district("900001"), some("Westminster", "E09000033"));
+    assert_eq!(district("900002"), some("City of Edinburgh", "S12000036"));
+    assert_eq!(district("900008"), some("Cornwall", "E06000052"));
+    assert_eq!(district("900003"), some("Cheshire East", "E06000049"));
+    assert_eq!(district("900006"), (None, None)); // Isle of Man
+    // Unplaced firms have none.
+    let unplaced_with_district: i64 = one(
+        &conn,
+        "SELECT COUNT(*) FROM firm WHERE has_location = 0 AND district IS NOT NULL",
+    );
+    assert_eq!(unplaced_with_district, 0);
 
     let src: String = one(
         &conn,
