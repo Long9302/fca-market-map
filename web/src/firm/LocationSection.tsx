@@ -1,4 +1,5 @@
 import type { Firm } from '../api/types'
+import { Dot } from '../components/StatusDot'
 import { Row, Section } from './Section'
 
 export function LocationSection({ firm }: { firm: Firm }) {
@@ -16,7 +17,7 @@ export function LocationSection({ firm }: { firm: Firm }) {
               </span>
             </span>
           ) : (
-            <span className="badge badge-unknown">Not on map</span>
+            <Dot tone="warn">Not on map</Dot>
           )}
         </Row>
       </dl>

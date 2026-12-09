@@ -22,7 +22,7 @@ export function ContactSection({ contacts, firmName }: { contacts: Contact[]; fi
           <Row label="Email">{c.email && <a href={`mailto:${c.email}`}>{c.email}</a>}</Row>
           <Row label="Website">
             {c.website?.trim() ? (
-              <NamedLink raw={c.website} label={(u) => firmName ?? domainOf(u)} sub={domainOf} bareWww />
+              <NamedLink raw={c.website} label={(u) => firmName ?? domainOf(u)} sub={domainOf} bareDomain />
             ) : (
               <NotAvailable />
             )}

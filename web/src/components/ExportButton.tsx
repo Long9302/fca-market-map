@@ -42,7 +42,7 @@ export function ExportButton({ filters }: { filters: Filters }) {
     <span className="export">
       <button
         type="button"
-        className="export-button"
+        className="btn"
         onClick={download}
         disabled={busy || total === 0}
         title="All firms matching the filters, as CSV. The search text is not applied."

@@ -1,6 +1,8 @@
 import { useOverview } from '../api/hooks'
 import type { OverviewResponse } from '../api/types'
+import { StatTiles } from '../components/StatTiles'
 import type { Filters } from '../filters'
+import { fmt } from '../text'
 import { type Bar, Bars } from './Bars'
 
 interface Props {
@@ -8,13 +10,12 @@ interface Props {
   onFilters: (f: Filters) => void
 }
 
-const fmt = (n: number) => n.toLocaleString('en-GB')
 const pct = (share: number) => `${Math.round(share * 100)}%`
 
 export function OverviewTab({ filters, onFilters }: Props) {
   const overview = useOverview(filters)
-  if (overview.isPending) return <p className="state">Loading overview…</p>
-  if (overview.isError) return <p className="state error">Overview failed: {overview.error.message}</p>
+  if (overview.isPending) return <p className="panel state">Loading overview…</p>
+  if (overview.isError) return <p className="panel state error">Overview failed: {overview.error.message}</p>
   const o = overview.data
 
   return (
@@ -47,7 +48,7 @@ export function OverviewTab({ filters, onFilters }: Props) {
           })}
         />
         <Bars
-          title="Contact details filled in"
+          title="Contact fields filled in"
           max={1}
           bars={(['phone', 'email', 'website', 'postcode'] as const).map((k) => ({
             key: k,
@@ -77,20 +78,10 @@ function Headlines({ o }: { o: OverviewResponse }) {
     { label: 'Closed', value: fmt(o.by_active.closed) },
     { label: 'Networks', value: fmt(networks) },
     {
-      label: 'Placed on map',
+      label: 'On map',
       value: fmt(o.placement.placed),
       note: o.total ? `${pct(o.placement.placed / o.total)} of firms` : undefined,
     },
   ]
-  return (
-    <dl className="tiles">
-      {tiles.map((t) => (
-        <div key={t.label} className="tile">
-          <dt>{t.label}</dt>
-          <dd className="tile-value">{t.value}</dd>
-          {t.note && <dd className="tile-note">{t.note}</dd>}
-        </div>
-      ))}
-    </dl>
-  )
+  return <StatTiles tiles={tiles} label="Headline figures" />
 }

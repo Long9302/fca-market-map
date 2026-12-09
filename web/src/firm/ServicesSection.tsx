@@ -1,3 +1,4 @@
+import { serviceLabel } from '../text'
 import { Section } from './Section'
 
 export function ServicesSection({ services }: { services: string[] }) {
@@ -6,13 +7,7 @@ export function ServicesSection({ services }: { services: string[] }) {
       {services.length === 0 ? (
         <p className="muted">No services listed in the seed.</p>
       ) : (
-        <ul className="chips">
-          {services.map((s) => (
-            <li key={s} className="chip">
-              {s}
-            </li>
-          ))}
-        </ul>
+        <p className="services">{services.map(serviceLabel).join(' · ')}</p>
       )}
     </Section>
   )

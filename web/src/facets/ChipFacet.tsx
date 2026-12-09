@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { serviceLabel } from '../text'
 import { Count } from './Count'
 
 interface Props {
@@ -36,7 +37,7 @@ export function ChipFacet({ title, options, counts, selected, onChange }: Props)
               aria-pressed={on}
               onClick={() => toggle(o)}
             >
-              {o.replaceAll('_', ' ').toLowerCase()}
+              {serviceLabel(o)}
               <Count n={n} />
             </button>
           )

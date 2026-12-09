@@ -24,8 +24,8 @@ interface Props {
 export function Bars({ title, bars, max, actionHint }: Props) {
   const top = max ?? Math.max(1, ...bars.map((b) => b.value))
   return (
-    <figure className="bars">
-      <figcaption className="bars-title">{title}</figcaption>
+    <figure className="panel bars">
+      <figcaption className="panel-title">{title}</figcaption>
       {bars.length === 0 ? (
         <p className="muted small">None for these filters.</p>
       ) : (

@@ -5,11 +5,11 @@ export function NotFound({ what = 'There is no page at this address.', backHref 
   backHref?: string
 }) {
   return (
-    <div className="not-found">
+    <main className="page not-found">
       <p className="not-found-code">404</p>
       <h1>Not found</h1>
       <p className="muted">{what}</p>
       <Link href={backHref}>← Back to search</Link>
-    </div>
+    </main>
   )
 }

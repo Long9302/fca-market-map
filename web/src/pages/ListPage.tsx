@@ -1,12 +1,10 @@
 import { type RefObject, Suspense, lazy, useEffect, useRef } from 'react'
 import { useSearch } from '../api/hooks'
 import { AppliedFilters } from '../components/AppliedFilters'
-import { ExportButton } from '../components/ExportButton'
 import { Pager } from '../components/Pager'
 import { FilterPanel } from '../components/FilterPanel'
 import { ResultsList } from '../components/ResultsList'
 import type { ListNav } from '../components/SearchBox'
-import { Tabs } from '../components/Tabs'
 import { OverviewTab } from '../overview/OverviewTab'
 import { type Filters, activeFilterCount, listSearch, toParams } from '../filters'
 import type { Tab } from '../router'
@@ -17,7 +15,6 @@ interface Props {
   filters: Filters
   /** 1-based list page, from the URL. */
   page: number
-  search: string
   onFilters: (f: Filters) => void
   onPage: (page: number, opts?: { replace?: boolean }) => void
   nav: RefObject<ListNav | null>
@@ -26,19 +23,16 @@ interface Props {
 // The map (maplibre) loads only when its tab is first opened.
 const MapTab = lazy(() => import('../map/MapTab'))
 
-export function ListPage({ tab, q, filters, page, search, onFilters, onPage, nav }: Props) {
+export function ListPage({ tab, q, filters, page, onFilters, onPage, nav }: Props) {
   return (
     <div className="workspace">
       <FilterPanel q={q} filters={filters} onChange={onFilters} />
       <main className="main">
-        <div className="tabs-row">
-          <Tabs current={tab} search={search} />
-          <ExportButton filters={filters} />
-        </div>
+        <h1 className="visually-hidden">{tab === 'list' ? 'Search firms' : tab === 'map' ? 'Map of firms' : 'Overview'}</h1>
         <AppliedFilters q={q} filters={filters} onChange={onFilters} />
         {tab !== 'list' && q && (
           <p className="muted small q-note">
-            The search “{q}” applies to the List only; the {tab} uses the filters.
+            The search “{q}” applies to Search only; the {tab} uses the filters.
           </p>
         )}
         {tab === 'list' && <ListTab q={q} filters={filters} page={page} onFilters={onFilters} onPage={onPage} nav={nav} />}
@@ -53,7 +47,7 @@ export function ListPage({ tab, q, filters, page, search, onFilters, onPage, nav
   )
 }
 
-function ListTab({ q, filters, page, onFilters, onPage, nav }: Omit<Props, 'tab' | 'search'>) {
+function ListTab({ q, filters, page, onFilters, onPage, nav }: Omit<Props, 'tab'>) {
   const search = useSearch(q, filters, page)
   const filtered = activeFilterCount(filters) > 0
   const top = useRef<HTMLElement>(null)
@@ -71,16 +65,17 @@ function ListTab({ q, filters, page, onFilters, onPage, nav }: Omit<Props, 'tab'
     top.current?.scrollIntoView({ block: 'start' })
   }
 
-  if (search.isPending) return <p className="state">Searching…</p>
-  if (search.isError) return <p className="state error">Search failed: {search.error.message}</p>
+  if (search.isPending) return <p className="panel state">Searching…</p>
+  if (search.isError) return <p className="panel state error">Search failed: {search.error.message}</p>
 
   const { total } = search.data
   const pager = (
     <Pager page={search.data.page} pageCount={pageCount} pageSize={search.data.page_size} total={total} onPage={goTo} />
   )
   return (
-    <section ref={top} className={search.isPlaceholderData ? 'list stale' : 'list'} aria-busy={search.isFetching}>
+    <section ref={top} className={search.isPlaceholderData ? 'panel list stale' : 'panel list'} aria-busy={search.isFetching}>
       <div className="list-head">
+        <h2 className="panel-title">Firms</h2>
         <p className="count">
           <strong>{total.toLocaleString('en-GB')}</strong> {total === 1 ? 'firm' : 'firms'}
           {q ? <> matching “{q}”</> : filtered ? ' matching the filters' : ''}

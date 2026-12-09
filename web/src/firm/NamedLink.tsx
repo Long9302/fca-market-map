@@ -2,16 +2,16 @@ import { linkTarget } from './urls'
 
 /**
  * Link text `label` opening `raw` in a new tab, with `sub` in small muted text under it.
- * Only http(s) URLs link (plus bare "www." domains when `bareWww` is set);
+ * Only http(s) URLs link (plus bare domains when `bareDomain` is set);
  * anything else is shown as plain text.
  */
-export function NamedLink({ raw, label, sub, bareWww = false }: {
+export function NamedLink({ raw, label, sub, bareDomain = false }: {
   raw: string
   label: (u: URL) => string
   sub: (u: URL) => string
-  bareWww?: boolean
+  bareDomain?: boolean
 }) {
-  const target = linkTarget(raw, { bareWww })
+  const target = linkTarget(raw, { bareDomain })
   if (!target) return <span className="named-link-plain">{raw}</span>
   const { href, url: u } = target
   return (

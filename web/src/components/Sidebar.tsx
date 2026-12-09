@@ -1,0 +1,94 @@
+import type { ReactNode } from 'react'
+import { TAB_PATHS, type Tab } from '../router'
+import { Link } from './Link'
+
+const ITEMS: { tab: Tab; label: string; icon: ReactNode }[] = [
+  { tab: 'list', label: 'Search', icon: <SearchIcon /> },
+  { tab: 'map', label: 'Map', icon: <MapIcon /> },
+  { tab: 'overview', label: 'Overview', icon: <BarsIcon /> },
+]
+
+interface Props {
+  /** The current view, or null off the list views (firm page, 404). */
+  current: Tab | null
+  /** Query string carried across views, so filters stay applied. */
+  search: string
+  collapsed: boolean
+  onToggle: () => void
+}
+
+/** Left navigation: app title, then Search, Map and Overview. Collapses to icons. */
+export function Sidebar({ current, search, collapsed, onToggle }: Props) {
+  return (
+    <aside className={collapsed ? 'sidebar sidebar-collapsed' : 'sidebar'} aria-label="App">
+      <div className="sidebar-head">
+        {!collapsed && (
+          <Link href={TAB_PATHS.list + search} className="sidebar-title">
+            UK adviser market map
+          </Link>
+        )}
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          aria-controls="sidebar-nav"
+          aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+          title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+        >
+          <span aria-hidden="true">{collapsed ? '»' : '«'}</span>
+        </button>
+      </div>
+      <nav id="sidebar-nav" aria-label="Views">
+        <ul className="sidebar-nav">
+          {ITEMS.map((it) => {
+            const here = it.tab === current
+            return (
+              <li key={it.tab}>
+                <Link
+                  href={TAB_PATHS[it.tab] + search}
+                  className={here ? 'nav-item nav-item-current' : 'nav-item'}
+                  aria-current={here ? 'page' : undefined}
+                  title={collapsed ? it.label : undefined}
+                >
+                  <span className="nav-icon" aria-hidden="true">
+                    {it.icon}
+                  </span>
+                  <span className={collapsed ? 'visually-hidden' : 'nav-label'}>{it.label}</span>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      </nav>
+    </aside>
+  )
+}
+
+const svg = { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5 }
+
+function SearchIcon() {
+  return (
+    <svg {...svg}>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5 14 14" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function MapIcon() {
+  return (
+    <svg {...svg}>
+      <path d="M2 4l4-1.5 4 1.5 4-1.5v9.5L10 13.5 6 12l-4 1.5z" strokeLinejoin="round" />
+      <path d="M6 2.5V12M10 4v9.5" />
+    </svg>
+  )
+}
+
+function BarsIcon() {
+  return (
+    <svg {...svg}>
+      <path d="M2.5 13.5h11M4.5 11V7M8 11V3.5M11.5 11V8.5" strokeLinecap="round" />
+    </svg>
+  )
+}

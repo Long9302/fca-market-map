@@ -6,13 +6,12 @@ import { NotAvailable, Row, Section } from './Section'
 /** Third-party seed estimates: kept apart from FCA data. */
 export function SeedEstimatesSection({ seed, firmName }: { seed: SeedEstimates | null; firmName: string | null }) {
   return (
-    <Section title="Seed estimates (not FCA data)" className="card-seed">
+    <Section title="Seed estimates (not FCA data)" className="panel-seed">
       {seed === null ? (
         <p className="muted">No seed estimates for this firm.</p>
       ) : (
         <>
           <dl className="facts">
-            <Row label="Headcount (estimate)">{seed.employee_count_estimate ?? '—'}</Row>
             <Row label="Year founded">{seed.year_founded ?? '—'}</Row>
             <Row label="LinkedIn">{seed.linkedin?.trim() ? <LinkedIn url={seed.linkedin} firmName={firmName} /> : <NotAvailable />}</Row>
           </dl>

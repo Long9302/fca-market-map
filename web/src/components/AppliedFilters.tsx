@@ -1,6 +1,7 @@
 import { useFilterOptions } from '../api/hooks'
 import { DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, activeFilterCount } from '../filters'
 import { networkLabel, networkOptions } from '../facets/networks'
+import { serviceLabel } from '../text'
 
 interface Props {
   q: string
@@ -31,7 +32,7 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
   const chips: Chip[] = []
   for (const key of LIST_KEYS) {
     for (const v of filters[key]) {
-      const shown = key === 'network' ? networkLabel(nets, v) : key === 'service' ? v.replaceAll('_', ' ').toLowerCase() : v
+      const shown = key === 'network' ? networkLabel(nets, v) : key === 'service' ? serviceLabel(v) : v
       chips.push({
         key: `${key}=${v}`,
         text: `${TITLES[key]}: ${shown}`,

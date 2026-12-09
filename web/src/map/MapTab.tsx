@@ -123,7 +123,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
   const fmt = (n: number) => n.toLocaleString('en-GB')
 
   return (
-    <section className="map-tab" aria-label="Map of firms">
+    <section className="panel map-tab" aria-label="Map of firms">
       <div className="map-bar">
         <span className="count">
           {shown === undefined ? 'Loading firms…' : <><strong>{fmt(shown)}</strong> firms on the map</>}

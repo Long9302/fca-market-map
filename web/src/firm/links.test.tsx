@@ -97,13 +97,19 @@ describe('values that are not links are plain text', () => {
   const bad = [
     'javascript:alert(1)',
     'ftp://example.com',
-    // Bare values link only when they are a plain "www." domain.
-    'example.com',
+    // Bare values link only when they are a plain domain.
     'www.example.com/about',
     'www.example.com?x=1',
     'www.exa mple.com',
     'www.example',
+    'example',
+    'example.c0m',
+    '-example.com',
+    'example.com:8080',
+    'user@example.com',
+    '//example.com',
     'javascript:www.example.com',
+    'javascript:example.com',
   ]
 
   it.each(bad)('website %s', (value) => {
@@ -114,7 +120,7 @@ describe('values that are not links are plain text', () => {
     expect(dd).toHaveTextContent(value)
   })
 
-  it.each([...bad, 'www.example.com', 'www.linkedin.com/company/abvision-inc'])('LinkedIn %s', (value) => {
+  it.each([...bad, 'www.example.com', 'example.com', 'linkedin.com/company/abvision-inc'])('LinkedIn %s', (value) => {
     renderLinkedIn(value)
     const dd = valueOf('LinkedIn')
     expect(dd.querySelector('a')).toBeNull()
@@ -127,10 +133,12 @@ describe('values that are not links are plain text', () => {
   })
 })
 
-describe('bare "www." websites', () => {
+describe('bare-domain websites', () => {
   it.each([
     ['www.example.com', 'https://www.example.com', 'example.com'],
     ['  www.Example.co.uk/ ', 'https://www.Example.co.uk/', 'example.co.uk'],
+    ['example.com', 'https://example.com', 'example.com'],
+    ['brown-and-co.co.uk/', 'https://brown-and-co.co.uk/', 'brown-and-co.co.uk'],
   ])('%j links to https:// + the value', (value, href, domain) => {
     renderWebsite(value)
     const dd = valueOf('Website')
@@ -183,6 +191,21 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
   it('a trailing slash on LinkedIn shows the same muted text', () => {
     renderLinkedIn(`${linkedin}/`, name)
     expect(within(valueOf('LinkedIn')).getByText('linkedin.com/company/1fs-ltd')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['www.1fsltd.co.uk', 'https://www.1fsltd.co.uk'],
+    ['1fsltd.co.uk', 'https://1fsltd.co.uk'],
+  ])('website stored as %j links to %s', (stored, href) => {
+    renderWebsite(stored, name)
+    const dd = valueOf('Website')
+    const link = within(dd).getByRole('link')
+    expect(link.firstChild?.textContent).toBe(name)
+    expect(link).toHaveAttribute('href', href)
+    expect(link).toHaveAttribute('title', href)
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(dd).getByText('1fsltd.co.uk')).toHaveClass('muted', 'small')
   })
 })
 

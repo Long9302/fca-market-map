@@ -6,8 +6,8 @@ export function Section({ title, children, className }: {
   className?: string
 }) {
   return (
-    <section className={className ? `card ${className}` : 'card'}>
-      <h2>{title}</h2>
+    <section className={className ? `panel ${className}` : 'panel'}>
+      <h2 className="panel-title">{title}</h2>
       {children}
     </section>
   )

@@ -1,19 +1,35 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useFirm } from './api/hooks'
 import { Banner } from './components/Banner'
+import { ExportButton } from './components/ExportButton'
 import type { ListNav } from './components/SearchBox'
-import { TopBar } from './components/TopBar'
+import { Sidebar } from './components/Sidebar'
+import { type Crumb, TopBar } from './components/TopBar'
 import { fromSearch, listSearch, type Filters } from './filters'
+import { registerSearchUrl } from './firm/register'
 import { lastListSearch, rememberListSearch } from './lastList'
 import { FirmPage } from './pages/FirmPage'
 import { ListPage } from './pages/ListPage'
 import { NotFound } from './pages/NotFound'
-import { TAB_PATHS, matchRoute, navigate, useLocation } from './router'
+import { TAB_PATHS, type Tab, matchRoute, navigate, useLocation } from './router'
+
+const VIEW_NAMES: Record<Tab, string> = { list: 'Search', map: 'Map', overview: 'Overview' }
+const COLLAPSED_KEY = 'sidebar-collapsed'
+
+function initiallyCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 export default function App() {
   const { pathname, search } = useLocation()
   const route = matchRoute(pathname)
   const nav = useRef<ListNav>(null)
   const onList = route.page === 'list'
+  const [collapsed, setCollapsed] = useState(initiallyCollapsed)
 
   // Off the list page, the search box and back links use the last list query.
   const listSearchNow = onList ? search : lastListSearch()
@@ -24,8 +40,18 @@ export default function App() {
     if (onList) rememberListSearch(search)
   }, [onList, search])
 
-  // A new search or filter starts again at page 1. Filters keep the tab;
-  // searching shows the List (the search text only applies there).
+  const toggleSidebar = () =>
+    setCollapsed((c) => {
+      try {
+        window.localStorage.setItem(COLLAPSED_KEY, c ? '0' : '1')
+      } catch {
+        // Private mode etc.: the choice just isn't remembered.
+      }
+      return !c
+    })
+
+  // A new search or filter starts again at page 1. Filters keep the view;
+  // searching shows the Search view (the search text only applies there).
   const go = (nextQ: string, nextFilters: Filters, replace: boolean, path = TAB_PATHS[listTab]) =>
     navigate(path + listSearch(nextQ, nextFilters), { replace: replace && onList && path === pathname })
   const path = TAB_PATHS[listTab]
@@ -37,30 +63,59 @@ export default function App() {
     [path],
   )
 
+  const firmsHref = TAB_PATHS[listTab] + listSearchNow
+  const crumbs: Crumb[] =
+    route.page === 'list'
+      ? [{ label: 'Firms', href: TAB_PATHS.list + listSearchNow }, { label: VIEW_NAMES[route.tab] }]
+      : route.page === 'firm'
+        ? [{ label: 'Firms', href: firmsHref }, { label: <FirmName frn={route.frn} /> }]
+        : [{ label: 'Firms', href: firmsHref }, { label: 'Not found' }]
+
+  const actions =
+    route.page === 'list' ? (
+      <ExportButton filters={filters} />
+    ) : route.page === 'firm' ? (
+      <a className="btn" href={registerSearchUrl(route.frn)} target="_blank" rel="noopener noreferrer">
+        View on FCA Register <span aria-hidden="true">↗</span>
+        <span className="visually-hidden"> (opens in a new tab)</span>
+      </a>
+    ) : null
+
   return (
-    <div className="app">
-      <Banner />
-      <TopBar
-        q={q}
-        nav={nav}
-        homeHref={'/' + listSearchNow}
-        // Typing replaces the history entry; from a firm page it goes back to the list.
-        onSearch={(next) => go(next, filters, true, TAB_PATHS.list)}
-      />
-      {route.page === 'list' && (
-        <ListPage
-          tab={route.tab}
-          q={q}
-          filters={filters}
-          page={page}
-          search={search}
-          onFilters={(f) => go(q, f, false)}
-          onPage={onPage}
-          nav={nav}
-        />
-      )}
-      {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} />}
-      {route.page === 'not-found' && <NotFound />}
+    <div className={collapsed ? 'shell shell-collapsed' : 'shell'}>
+      <Sidebar current={onList ? route.tab : null} search={listSearchNow} collapsed={collapsed} onToggle={toggleSidebar} />
+      <div className="shell-main">
+        <header className="chrome">
+          <TopBar
+            crumbs={crumbs}
+            q={q}
+            nav={nav}
+            actions={actions}
+            // Typing replaces the history entry; from a firm page it goes back to the list.
+            onSearch={(next) => go(next, filters, true, TAB_PATHS.list)}
+          />
+          <Banner />
+        </header>
+        {route.page === 'list' && (
+          <ListPage
+            tab={route.tab}
+            q={q}
+            filters={filters}
+            page={page}
+            onFilters={(f) => go(q, f, false)}
+            onPage={onPage}
+            nav={nav}
+          />
+        )}
+        {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} />}
+        {route.page === 'not-found' && <NotFound />}
+      </div>
     </div>
   )
+}
+
+/** The firm's name for the breadcrumb (shares the firm page's query). */
+function FirmName({ frn }: { frn: string }) {
+  const firm = useFirm(frn)
+  return <>{firm.data?.name ?? `FRN ${frn}`}</>
 }
