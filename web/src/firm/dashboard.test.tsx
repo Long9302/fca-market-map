@@ -149,7 +149,11 @@ describe('firm page as a single list', () => {
     render(<FirmDetails firm={firm()} />)
     expect(value('Region')).toHaveTextContent('London')
     expect(value('District')).toHaveTextContent('Westminster')
-    expect(value('On map')).toHaveTextContent('Yes 51.5000, -0.1000')
+    expect(value('On map')).toHaveTextContent(/^Yes51\.5000, -0\.1000$/)
+    // Coordinates in their own element: spaced from "Yes" by CSS margin,
+    // small muted monospace, and never split across lines.
+    const coords = within(value('On map')).getByText('51.5000, -0.1000')
+    expect(coords).toHaveClass('sheet-coords', 'muted', 'mono', 'small')
   })
 
   it('not on the map says so with an amber dot', () => {

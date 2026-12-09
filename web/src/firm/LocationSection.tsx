@@ -10,9 +10,9 @@ export function LocationSection({ firm }: { firm: Firm }) {
         <Row label="District"><Known>{firm.district}</Known></Row>
         <Row label="On map">
           {firm.has_location ? (
-            <span>
-              Yes{' '}
-              <span className="muted mono small">
+            <span className="sheet-on-map">
+              <span>Yes</span>
+              <span className="sheet-coords muted mono small">
                 {firm.latitude?.toFixed(4)}, {firm.longitude?.toFixed(4)}
               </span>
             </span>

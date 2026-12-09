@@ -514,6 +514,13 @@ h1, h2 { margin: 0; font-weight: 500; }
 .sheet-row dt { color: var(--muted); }
 .sheet-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .sheet-sub { display: block; margin-top: 2px; }
+/* "Yes" then the coordinates, 0.75rem apart. The coordinates never split;
+   on narrow screens the whole group moves to the next line. Each item has
+   the same left margin and the row pulls back by it, so a wrapped line
+   starts flush with "Yes" instead of indented. */
+.sheet-on-map { display: flex; flex-wrap: wrap; align-items: baseline; margin-left: -0.75rem; }
+.sheet-on-map > * { margin-left: 0.75rem; }
+.sheet-coords { white-space: nowrap; }
 .sheet-note { margin: 8px 0 0; }
 .sheet-line { margin: 0 0 22px; }
 .sheet-issues { list-style: none; margin: 0; padding: 0; }
