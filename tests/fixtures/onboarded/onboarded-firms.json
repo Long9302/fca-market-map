@@ -1,0 +1,8 @@
+[
+  {"frn": " 900002 ", "obsidian_status": "CUSTOMER", "firm_count": 2, "active_adviser_count": 4, "first_signed_up": "2026-03-14"},
+  {"frn": "900003", "obsidian_status": "CUSTOMER", "firm_count": 1, "active_adviser_count": 1, "first_signed_up": "2026-05-02"},
+  {"frn": "900001", "obsidian_status": "SIGNING_UP", "firm_count": 1, "active_adviser_count": 0, "first_signed_up": "2026-10-20"},
+  {"frn": "900006", "obsidian_status": "FORMER", "firm_count": 1, "active_adviser_count": 0, "first_signed_up": "2026-04-09"},
+  {"frn": "9800001", "obsidian_status": "CUSTOMER", "firm_count": 1, "active_adviser_count": 3, "first_signed_up": "2026-07-01"},
+  {"frn": "900001", "obsidian_status": "CUSTOMER", "firm_count": 1, "active_adviser_count": 2, "first_signed_up": "2026-08-15"}
+]

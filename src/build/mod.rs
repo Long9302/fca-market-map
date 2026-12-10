@@ -5,6 +5,7 @@
 
 pub mod demo;
 pub mod geocode;
+pub mod obsidian;
 pub mod people;
 pub mod register;
 mod schema;
@@ -82,6 +83,8 @@ pub struct Summary {
     pub search_indexed: Option<usize>,
     /// Set when FCA Register replies were loaded (`build --fca`).
     pub register: Option<register::RegisterSummary>,
+    /// The onboarded list: joined, or why not (no source, or the fetch failed).
+    pub obsidian: Option<std::result::Result<obsidian::ObsidianSummary, String>>,
 }
 
 impl fmt::Display for Summary {
@@ -158,6 +161,11 @@ impl fmt::Display for Summary {
         }
         if let Some(people) = &self.people {
             write!(f, "\n{people}")?;
+        }
+        match &self.obsidian {
+            Some(Ok(o)) => write!(f, "\n{}", o.to_string().trim_end())?,
+            Some(Err(e)) => write!(f, "\nObsidian status: not loaded: {e}")?,
+            None => write!(f, "\nObsidian status: not loaded: ONBOARDED_SOURCE not set")?,
         }
         if let Some(geo) = &self.geo {
             write!(f, "\n{geo}")?;
@@ -361,6 +369,8 @@ pub struct BuildOptions {
     pub postcodes_base_url: String,
     /// Raw FCA reply store to load on top of the seed.
     pub fca: Option<PathBuf>,
+    /// Where the onboarded (Obsidian customer) list comes from; None: skip.
+    pub onboarded: Option<crate::onboarded::Source>,
 }
 
 /// Read the seed, load and geocode it, and atomically write the database.
@@ -418,6 +428,7 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
     if let Some(r) = summary.register.as_mut() {
         register::finish(&conn, r)?;
     }
+    summary.obsidian = Some(load_onboarded(&conn, opts.onboarded.as_ref()).await?);
     set_demo_flag(&conn, false)?;
     let geocoder = if opts.offline {
         None
@@ -428,6 +439,34 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
     summary.search_indexed = Some(crate::search::build_index(&conn)?);
     conn.close().map_err(|(_, e)| e)?;
     Ok(summary)
+}
+
+/// Fetch the onboarded list once and join it. A failed fetch doesn't fail
+/// the build: the map still builds, and the error is reported and kept in
+/// build_stat.
+async fn load_onboarded(
+    conn: &Connection,
+    source: Option<&crate::onboarded::Source>,
+) -> Result<std::result::Result<obsidian::ObsidianSummary, String>> {
+    let Some(source) = source else {
+        obsidian::record_missing(conn, "none", None)?;
+        return Ok(Err("ONBOARDED_SOURCE not set".into()));
+    };
+    tracing::info!("fetching the onboarded list from {}", source.label());
+    match source.fetch().await {
+        Ok(rows) => Ok(Ok(obsidian::apply(
+            conn,
+            &rows,
+            &source.label(),
+            source.is_mock(),
+        )?)),
+        Err(e) => {
+            let msg = e.to_string();
+            tracing::warn!("{msg}");
+            obsidian::record_missing(conn, &source.label(), Some(&msg))?;
+            Ok(Err(msg))
+        }
+    }
 }
 
 fn tmp_path(out: &Path) -> PathBuf {

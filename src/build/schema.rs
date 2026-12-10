@@ -94,10 +94,31 @@ CREATE TABLE data_issue (
 );
 CREATE INDEX data_issue_frn ON data_issue(frn);
 
--- Counts recorded by the build for the report.
+-- Counts recorded by the build for the report. Mostly integers; the
+-- onboarded list's source, fetch time and error are text.
 CREATE TABLE build_stat (
     key   TEXT PRIMARY KEY,
     value INTEGER NOT NULL
+);
+
+-- Obsidian status from the onboarded list (Metabase "Onboarded firms by
+-- FRN", or its mock), joined on the trimmed FRN: one row per firm, NONE
+-- when the list has no row for it. Empty when no list was loaded
+-- (build_stat onboarded_source says why).
+CREATE TABLE obsidian_status (
+    frn                  TEXT PRIMARY KEY REFERENCES firm(frn),
+    status               TEXT NOT NULL,
+    firm_count           INTEGER NOT NULL,
+    active_adviser_count INTEGER NOT NULL,
+    first_signed_up      TEXT
+);
+-- Onboarded rows whose FRN matches no firm (not IFAs, or not loaded).
+CREATE TABLE obsidian_unmatched (
+    frn                  TEXT PRIMARY KEY,
+    status               TEXT NOT NULL,
+    firm_count           INTEGER NOT NULL,
+    active_adviser_count INTEGER NOT NULL,
+    first_signed_up      TEXT
 );
 
 CREATE TABLE seed_extra (

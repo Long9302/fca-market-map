@@ -3,6 +3,7 @@ mod collect;
 mod fca;
 mod geo;
 mod mock_serve;
+mod onboarded;
 mod search;
 mod serve;
 
@@ -100,6 +101,21 @@ enum Command {
         #[arg(long, default_value_t = mock_serve::DEFAULT_PORT)]
         port: u16,
     },
+    /// Serve the mock Metabase (made-up test data, from `make
+    /// metabase-mock-data`) on 127.0.0.1: POST /api/card/{id}/query/json
+    MockMetabase {
+        /// Generated onboarded list (JSON array)
+        #[arg(long, default_value = onboarded::DEFAULT_MOCK_FILE)]
+        file: PathBuf,
+        #[arg(long, default_value_t = onboarded::mock::DEFAULT_PORT)]
+        port: u16,
+        /// Card ID the mock answers (any other gets 404)
+        #[arg(long, default_value = onboarded::mock::MOCK_CARD_ID)]
+        card_id: String,
+        /// API key the mock accepts (any other gets 401)
+        #[arg(long, default_value = onboarded::mock::MOCK_API_KEY, hide_default_value = true)]
+        api_key: String,
+    },
     /// Serve the read-only JSON API (and web/dist if built) on 127.0.0.1
     Serve {
         /// Database to serve (reopened per request, so rebuilds are picked up)
@@ -171,6 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 offline,
                 postcodes_base_url: build::geocode::POSTCODES_IO.to_string(),
                 fca,
+                onboarded: onboarded::Source::from_env(|k| std::env::var(k).ok())?,
             };
             let summary = build::run(&opts).await?;
             println!("Built {}\n{summary}", opts.out.display());
@@ -211,6 +228,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Serve { db, port, web } => serve::run(db, port, &web).await?,
         Command::MockServe { dir, port } => mock_serve::run(dir, port).await?,
+        Command::MockMetabase {
+            file,
+            port,
+            card_id,
+            api_key,
+        } => {
+            let config = onboarded::mock::Config {
+                card_id,
+                api_key,
+                ..Default::default()
+            };
+            onboarded::mock::run(&file, port, config).await?
+        }
     }
     Ok(())
 }

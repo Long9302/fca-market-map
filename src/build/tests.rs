@@ -496,6 +496,7 @@ fn offline_opts(seed: &Path, dir: &Path) -> BuildOptions {
         offline: true,
         postcodes_base_url: "http://127.0.0.1:9".into(),
         fca: None,
+        onboarded: None,
     }
 }
 
@@ -1639,4 +1640,177 @@ fn register_replies_fill_the_data_model() {
     let firms: i64 = one(&conn, "SELECT COUNT(*) FROM firm");
     assert_eq!(crate::search::build_index(&conn).unwrap() as i64, firms);
     let _ = fs::remove_dir_all(&dir);
+}
+
+const ONBOARDED: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/onboarded/onboarded-firms"
+);
+
+async fn build_with_onboarded(tag: &str, ext: &str) -> (PathBuf, Summary) {
+    let dir = temp_dir(tag);
+    let mut opts = offline_opts(Path::new(SAMPLE), &dir);
+    opts.onboarded = Some(crate::onboarded::Source::File {
+        path: PathBuf::from(format!("{ONBOARDED}.{ext}")),
+    });
+    let summary = run(&opts).await.unwrap();
+    (dir, summary)
+}
+
+fn statuses(conn: &Connection) -> Vec<(String, String, i64, i64, Option<String>)> {
+    conn.prepare(
+        "SELECT frn, status, firm_count, active_adviser_count, first_signed_up
+         FROM obsidian_status ORDER BY frn",
+    )
+    .unwrap()
+    .query_map([], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn onboarded_list_joins_by_trimmed_frn() {
+    let (dir, summary) = build_with_onboarded("onboarded", "json").await;
+    let report = summary.to_string();
+    assert!(
+        report.contains("FRNs matching no firm: 1\n    9800001  CUSTOMER"),
+        "{report}"
+    );
+    let o = summary.obsidian.unwrap().unwrap();
+    assert_eq!(o.rows, 6);
+    assert_eq!(o.matched, 4);
+    assert_eq!(o.duplicate_frns, vec!["900001".to_string()]);
+    assert_eq!(o.unmatched, vec![("9800001".into(), "CUSTOMER".into())]);
+    assert_eq!(o.unexpected_status, 0);
+    // 900002 is a network (" 900002 " in the list): its members 900003
+    // (a customer itself) and 900006 (FORMER).
+    let nets: Vec<(&str, &str)> = o
+        .network_frns
+        .iter()
+        .map(|(f, _, s)| (f.as_str(), s.as_str()))
+        .collect();
+    assert_eq!(nets, [("900002", "CUSTOMER")]);
+    assert_eq!(o.ars_network_customer, 2);
+    assert_eq!(o.ars_network_customer_not_self, 1);
+
+    let conn = Connection::open(dir.join("market.sqlite")).unwrap();
+    let rows = statuses(&conn);
+    // Every firm has a row; firms not in the list are NONE.
+    assert_eq!(
+        rows.len() as i64,
+        one::<i64>(&conn, "SELECT COUNT(*) FROM firm")
+    );
+    let get = |frn: &str| rows.iter().find(|r| r.0 == frn).unwrap().clone();
+    assert_eq!(
+        get("900002"),
+        (
+            "900002".into(),
+            "CUSTOMER".into(),
+            2,
+            4,
+            Some("2026-03-14".into())
+        )
+    );
+    // The first row for a repeated FRN wins.
+    assert_eq!(get("900001").1, "SIGNING_UP");
+    assert_eq!(get("900006").1, "FORMER");
+    assert_eq!(get("900003").1, "CUSTOMER");
+    assert_eq!(get("900009"), ("900009".into(), "NONE".into(), 0, 0, None));
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT COUNT(*) FROM obsidian_status WHERE status = 'NONE'"
+        ),
+        rows.len() as i64 - 4
+    );
+    assert_eq!(
+        one::<String>(&conn, "SELECT frn FROM obsidian_unmatched"),
+        "9800001"
+    );
+    let stat = |k: &str| {
+        conn.query_row("SELECT value FROM build_stat WHERE key = ?1", [k], |r| {
+            r.get::<_, rusqlite::types::Value>(0)
+        })
+        .unwrap()
+    };
+    use rusqlite::types::Value as V;
+    assert!(
+        matches!(stat("onboarded_source"), V::Text(s) if s.starts_with("file (") && s.ends_with("onboarded-firms.json)"))
+    );
+    assert!(
+        matches!(stat("onboarded_fetched_at"), V::Text(s) if s.len() == 20 && s.ends_with('Z'))
+    );
+    assert_eq!(stat("onboarded_is_mock"), V::Integer(0));
+    assert_eq!(stat("onboarded_matched"), V::Integer(4));
+    assert_eq!(stat("onboarded_unmatched"), V::Integer(1));
+    assert_eq!(stat("onboarded_network_frns"), V::Integer(1));
+    assert_eq!(stat("onboarded_ars_network_customer"), V::Integer(2));
+    assert_eq!(
+        stat("onboarded_ars_network_customer_not_self"),
+        V::Integer(1)
+    );
+    drop(conn);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn csv_file_gives_the_same_table_as_json() {
+    let (a, _) = build_with_onboarded("onboarded-json", "json").await;
+    let (b, _) = build_with_onboarded("onboarded-csv", "csv").await;
+    let ca = Connection::open(a.join("market.sqlite")).unwrap();
+    let cb = Connection::open(b.join("market.sqlite")).unwrap();
+    assert_eq!(statuses(&ca), statuses(&cb));
+    drop((ca, cb));
+    fs::remove_dir_all(&a).unwrap();
+    fs::remove_dir_all(&b).unwrap();
+}
+
+#[tokio::test]
+async fn unreadable_onboarded_list_still_builds() {
+    let dir = temp_dir("onboarded-missing");
+    let mut opts = offline_opts(Path::new(SAMPLE), &dir);
+    opts.onboarded = Some(crate::onboarded::Source::File {
+        path: dir.join("nope.json"),
+    });
+    let summary = run(&opts).await.unwrap();
+    let err = summary.obsidian.as_ref().unwrap().as_ref().unwrap_err();
+    assert!(err.starts_with("couldn't load the onboarded list"), "{err}");
+    let conn = Connection::open(&opts.out).unwrap();
+    assert_eq!(one::<i64>(&conn, "SELECT COUNT(*) FROM obsidian_status"), 0);
+    assert!(
+        one::<String>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'onboarded_error'"
+        )
+        .contains("nope.json")
+    );
+    assert!(one::<i64>(&conn, "SELECT COUNT(*) FROM firm") > 0);
+    drop(conn);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn no_onboarded_source_leaves_the_table_empty() {
+    let dir = temp_dir("onboarded-none");
+    let opts = offline_opts(Path::new(SAMPLE), &dir);
+    let summary = run(&opts).await.unwrap();
+    assert!(
+        summary
+            .to_string()
+            .contains("Obsidian status: not loaded: ONBOARDED_SOURCE not set")
+    );
+    let conn = Connection::open(&opts.out).unwrap();
+    assert_eq!(one::<i64>(&conn, "SELECT COUNT(*) FROM obsidian_status"), 0);
+    assert_eq!(
+        one::<String>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'onboarded_source'"
+        ),
+        "none"
+    );
+    drop(conn);
+    fs::remove_dir_all(&dir).unwrap();
 }

@@ -8,7 +8,7 @@ export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
 NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
-.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check collect-mock build-mock dev-mock check-mock
+.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check metabase-mock-data mock-metabase collect-mock build-mock dev-mock check-mock
 
 setup:
 	$(CARGO) fetch
@@ -53,7 +53,19 @@ collect-mock:
 	./scripts/collect_mock.sh $(ARGS)
 
 build-mock:
-	$(CARGO) run -- build --fca data/raw-mock.sqlite --out data/market-mock.sqlite --offline
+	test -f $(MB_LIST) || python3 generator/gen_metabase.py
+	ONBOARDED_SOURCE=mock $(CARGO) run -- build --fca data/raw-mock.sqlite --out data/market-mock.sqlite --offline
+
+# Mock Metabase "Onboarded firms by FRN" (made-up: random seed picks, never
+# a customer list) in data/metabase-mock/out/metabase (never committed).
+# `make mock-metabase` serves it on 127.0.0.1:4020 (key mock-metabase-key,
+# card 1); ONBOARDED_SOURCE=mock builds start their own copy.
+MB_LIST = data/metabase-mock/out/metabase/onboarded-firms.json
+metabase-mock-data:
+	python3 generator/gen_metabase.py $(ARGS)
+
+mock-metabase:
+	$(CARGO) run -- mock-metabase $(ARGS)
 
 # API on :3000 over data/market-mock.sqlite, Vite on :5173.
 dev-mock:

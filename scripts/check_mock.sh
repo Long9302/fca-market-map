@@ -38,6 +38,17 @@ EXP_LEFT_12M=36
 EXP_MEMBERS="195351=800 440703=100 461598=103"
 EXP_PLACED=3298
 PORT=3920
+# Mock onboarded list (gen_metabase.py, fixed seed 20251201): 170 rows,
+# 10 made-up FRNs, 3 networks, members of customer networks.
+MB_DIR=data/metabase-mock/out/metabase
+EXP_OB_ROWS=170
+EXP_OB_BY_STATUS="CUSTOMER=155 FORMER=3 SIGNING_UP=12"
+EXP_OB_MATCHED=160
+EXP_OB_UNMATCHED="9800001 9800002 9800003 9800004 9800005 9800006 9800007 9800008 9800009 9800010"
+EXP_OB_NETWORKS="195351 440703 465124"
+EXP_OB_ARS=959
+EXP_OB_ARS_NOT_SELF=923
+MB_PORT=3923
 
 PASSES=0
 FAILS=0
@@ -202,9 +213,66 @@ else
     wait "$SERVER" 2>/dev/null
 fi
 
-# ---------- 4. git ----------
-section "4. git"
+# ---------- 4. Obsidian status (mock onboarded list) ----------
+section "4. Obsidian status ($MB_DIR, mock Metabase on 127.0.0.1:$MB_PORT)"
+st() { q "SELECT value FROM build_stat WHERE key = '$1'"; }
+check "manifest marks the list as mock" "True" \
+    "$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['mock'])" "$MB_DIR/mock-manifest.json")"
+TMP_MB=$(mktemp -d)
+python3 -I generator/gen_metabase.py --out "$TMP_MB" >/dev/null
+check "generator rerun: byte-for-byte the same list and manifest" "same" \
+    "$(cmp -s "$TMP_MB/onboarded-firms.json" "$MB_DIR/onboarded-firms.json" && cmp -s "$TMP_MB/mock-manifest.json" "$MB_DIR/mock-manifest.json" && echo same || echo different)"
+rm -rf "$TMP_MB"
+check "rows in the list" "$EXP_OB_ROWS" \
+    "$(python3 -I -c "import json,sys; print(len(json.load(open(sys.argv[1]))))" "$MB_DIR/onboarded-firms.json")"
+check "build source" "mock" "$(st onboarded_source | cut -d' ' -f1)"
+check "build marks the status as mock" "1" "$(st onboarded_is_mock)"
+check "fetch date recorded" "yes" "$(st onboarded_fetched_at | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' && echo yes || echo no)"
+check "no fetch error" "" "$(st onboarded_error)"
+check "rows by status (matched + unmatched)" "$EXP_OB_BY_STATUS" \
+    "$(q "SELECT group_concat(status || '=' || n, ' ') FROM (SELECT status, COUNT(*) n FROM (SELECT status FROM obsidian_status WHERE status <> 'NONE' UNION ALL SELECT status FROM obsidian_unmatched) GROUP BY status ORDER BY status)")"
+check "matched to a firm" "$EXP_OB_MATCHED" "$(st onboarded_matched)"
+check "firms with no row = NONE" "$((EXP_FIRMS - EXP_OB_MATCHED))" \
+    "$(q "SELECT COUNT(*) FROM obsidian_status WHERE status = 'NONE'")"
+check "every firm has a status row" "$EXP_FIRMS" "$(q "SELECT COUNT(*) FROM obsidian_status")"
+check "unmatched FRNs (listed)" "$EXP_OB_UNMATCHED" \
+    "$(q "SELECT group_concat(frn, ' ') FROM (SELECT frn FROM obsidian_unmatched ORDER BY frn)")"
+check "unmatched are all CUSTOMER" "10" "$(q "SELECT COUNT(*) FROM obsidian_unmatched WHERE status = 'CUSTOMER'")"
+check "padded FRNs matched after trimming" "2" \
+    "$(python3 -I -c "import json,sys; print(sum(r['frn'] != r['frn'].strip() for r in json.load(open(sys.argv[1]))))" "$MB_DIR/onboarded-firms.json")"
+check "network FRNs that are customers" "$EXP_OB_NETWORKS" \
+    "$(q "SELECT group_concat(frn, ' ') FROM (SELECT o.frn FROM obsidian_status o JOIN firm f ON f.frn = o.frn WHERE f.is_network = 1 AND o.status = 'CUSTOMER' ORDER BY o.frn)")"
+check "ARs whose network is a customer" "$EXP_OB_ARS" "$(st onboarded_ars_network_customer)"
+check "  ...that aren't customers themselves" "$EXP_OB_ARS_NOT_SELF" "$(st onboarded_ars_network_customer_not_self)"
+check "advisers only on CUSTOMER rows" "0" \
+    "$(q "SELECT COUNT(*) FROM obsidian_status WHERE status <> 'CUSTOMER' AND active_adviser_count <> 0")"
+if lsof -nP -iTCP:"$MB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    fail "port $MB_PORT in use; mock Metabase checks skipped"
+else
+    target/debug/fca-map mock-metabase --port "$MB_PORT" >/dev/null 2>&1 &
+    MB=$!
+    trap 'kill "$MB" 2>/dev/null' EXIT
+    U="http://127.0.0.1:$MB_PORT/api/card/1/query/json"
+    for _ in $(seq 100); do curl -s -o /dev/null -X POST "$U" && break; sleep 0.1; done
+    code() { curl -s -o /dev/null -w '%{http_code}' -X POST "$@"; }
+    check "mock Metabase: wrong key 401" "401" "$(code -H 'x-api-key: wrong' "$U")"
+    check "mock Metabase: no key 401 Unauthenticated" "Unauthenticated" "$(curl -s -X POST "$U")"
+    check "mock Metabase: unknown card 404" "404" \
+        "$(code -H 'x-api-key: mock-metabase-key' "http://127.0.0.1:$MB_PORT/api/card/999/query/json")"
+    out=$(curl -s -m 10 -w ' %{time_total}' -X POST -H 'x-api-key: mock-metabase-key' "$U")
+    check "mock Metabase: right key and card, rows" "$EXP_OB_ROWS" \
+        "$(python3 -I -c "import json,sys; print(len(json.loads(sys.argv[1].rsplit(' ', 1)[0])))" "$out")"
+    check "mock Metabase: answered after 1-2 s" "yes" \
+        "$(python3 -I -c "import sys; t=float(sys.argv[1].rsplit(' ', 1)[1]); print('yes' if 1 <= t < 2.5 else t)" "$out")"
+    kill "$MB" 2>/dev/null
+    wait "$MB" 2>/dev/null
+fi
+
+# ---------- 5. git ----------
+section "5. git"
 check "tracked data/ or .sqlite files" "0" "$(git ls-files | grep -Ec '(^data/|\.sqlite)')"
+check "mock onboarded list ignored by git" "ignored" \
+    "$(git check-ignore -q "$MB_DIR/onboarded-firms.json" && echo ignored || echo tracked)"
 check "untracked data/ files offered to git" "0" \
     "$(git status --porcelain --untracked-files=all | grep -Ec '^.. data/')"
 
