@@ -52,6 +52,8 @@ CREATE TABLE firm_contact (
     contact_name  TEXT
 );
 CREATE INDEX firm_contact_frn ON firm_contact(frn);
+-- Nearby firms: a latitude range first, then the exact distance.
+CREATE INDEX firm_location ON firm(latitude, longitude) WHERE has_location = 1;
 
 CREATE TABLE firm_service (
     frn     TEXT NOT NULL REFERENCES firm(frn),

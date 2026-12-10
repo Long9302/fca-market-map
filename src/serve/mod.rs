@@ -6,6 +6,7 @@
 
 mod api;
 pub mod filters;
+mod nearby;
 mod people;
 
 use std::net::SocketAddr;
@@ -44,6 +45,7 @@ pub fn router(db: PathBuf, static_dir: Option<&Path>, movement_enabled: bool) ->
         .route("/api/health", get(|| async { "ok" }))
         .route("/api/search", get(api::search))
         .route("/api/firms/{frn}", get(api::firm))
+        .route("/api/firms/{frn}/nearby", get(nearby::nearby))
         .route("/api/map", get(api::map))
         .route("/api/areas", get(api::areas))
         .route("/api/overview", get(api::overview))

@@ -90,7 +90,7 @@ describe('firm page header', () => {
   it('names the network an appointed representative belongs to, then town and region', () => {
     render(<FirmDetails firm={firm({ contacts: [contact({ town: 'Leeds' })] })} />)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('1 FS Limited')
-    const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
+    const summary = document.querySelector('.sheet-summary') as HTMLElement
     expect(summary).toHaveTextContent('Appointed representative of Example Network Ltd · Leeds, London')
     expect(within(summary).getByRole('link', { name: 'Example Network Ltd' })).toHaveAttribute('href', '/firm/195351')
     expect(summary.querySelector('.dot-ok')).not.toBeNull()
@@ -99,7 +99,7 @@ describe('firm page header', () => {
 
   it('shows the status instead when there is no network', () => {
     render(<FirmDetails firm={firm({ network: null, type: 'Directly authorised', status_label: 'Authorised' })} />)
-    const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
+    const summary = document.querySelector('.sheet-summary') as HTMLElement
     expect(summary).toHaveTextContent(/^Authorised · London$/)
   })
 
@@ -109,7 +109,7 @@ describe('firm page header', () => {
         firm={firm({ active_state: 'unknown', is_active: null, is_network: true, type: 'Network', network: null, status_label: 'Unknown (not in seed)', source: 'gtm_seed_network' })}
       />,
     )
-    const summary = screen.getByRole('heading', { level: 1 }).nextElementSibling as HTMLElement
+    const summary = document.querySelector('.sheet-summary') as HTMLElement
     expect(summary).toHaveTextContent('Unknown (not in seed)')
     expect(summary.querySelector('.dot-warn')).not.toBeNull()
   })
@@ -121,9 +121,10 @@ describe('firm page as a single list', () => {
     expect(container.querySelector('.panel, .panels, .tile, .tiles')).toBeNull()
   })
 
-  it('sections come in order: Sales snapshot, Contact, Location, Business, Seed data', () => {
+  it('sections come in order: Talking points, Sales snapshot, Contact, Location, Business, Seed data', () => {
     render(<FirmDetails firm={firm()} />)
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Talking points',
       'Sales snapshot',
       'Contact',
       'Location',

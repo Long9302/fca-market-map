@@ -86,3 +86,8 @@ export function useFilteredTotal(filters: Filters): number | undefined {
 export function useMeta() {
   return useQuery({ queryKey: ['meta'], queryFn: ({ signal }) => api.meta(signal), staleTime: 60_000 })
 }
+
+/** Firms within 10 miles (and an AR's network members nearby). */
+export function useNearby(frn: string, enabled = true) {
+  return useQuery({ enabled, queryKey: ['nearby', frn], queryFn: ({ signal }) => api.nearby(frn, signal) })
+}

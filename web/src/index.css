@@ -692,3 +692,20 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .reach-no { color: var(--muted); }
 .adviser-list { margin: 0; padding-left: 16px; }
 .adviser-list li + li { margin-top: 2px; }
+
+/* Call brief (firm page) */
+.brief-summary { margin: 2px 0 6px; font-size: 15px; line-height: 1.45; color: var(--text); max-width: 70ch; }
+.brief-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 4px 0 14px; }
+.brief-actions a.btn { text-decoration: none; }
+.copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.copy-status:empty { display: none; }
+.copy-status { color: var(--ok); }
+.copy-manual { display: grid; gap: 4px; flex-basis: 100%; min-width: 280px; }
+.copy-manual textarea { font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; padding: 6px 8px; resize: vertical; }
+.talking-points { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.nearby-group + .nearby-group { margin-top: 10px; }
+.nearby-title { margin: 0 0 4px; font-weight: 600; color: var(--muted); }
+.nearby-list { margin: 0; padding: 0; list-style: none; }
+.nearby-list li { display: flex; align-items: baseline; gap: 4px; padding: 4px 0; border-top: 1px solid var(--border); }
+.nearby-list li:first-child { border-top: 0; }
+.nearby-distance { margin-left: auto; font-variant-numeric: tabular-nums; }

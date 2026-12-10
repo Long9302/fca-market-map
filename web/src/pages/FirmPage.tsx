@@ -29,7 +29,7 @@ export function FirmPage({ frn }: { frn: string }) {
         )}
         {firm.isPending && <p className="state">Loading firm {frn}…</p>}
         {firm.isError && <p className="state error">Could not load firm {frn}: {firm.error.message}</p>}
-        {firm.data && <FirmDetails firm={firm.data} />}
+        {firm.data && <FirmDetails firm={firm.data} nearby />}
       </article>
     </main>
   )

@@ -1,4 +1,14 @@
-import type { AreasResponse, FilterOptions, Firm, MapResponse, Meta, OverviewResponse, SearchResponse, BestProspects } from './types'
+import type {
+  AreasResponse,
+  BestProspects,
+  FilterOptions,
+  Firm,
+  MapResponse,
+  Meta,
+  NearbyResponse,
+  OverviewResponse,
+  SearchResponse,
+} from './types'
 
 /** An HTTP error from the API, with its status and `{ "error": ... }` text. */
 export class ApiError extends Error {
@@ -38,4 +48,6 @@ export const api = {
   meta: (signal?: AbortSignal) => getJson<Meta>('/api/meta', signal),
   firm: (frn: string, signal?: AbortSignal) =>
     getJson<Firm>(`/api/firms/${encodeURIComponent(frn)}`, signal),
+  nearby: (frn: string, signal?: AbortSignal) =>
+    getJson<NearbyResponse>(`/api/firms/${encodeURIComponent(frn)}/nearby`, signal),
 }

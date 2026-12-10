@@ -275,3 +275,24 @@ export interface OverviewResponse {
   /** Firms per region by type, largest (DA + AR) first; no region last. */
   region_by_type: { region: string | null; da: number; ar: number; network: number; total: number }[]
 }
+
+/** A firm near another, from /api/firms/{frn}/nearby. */
+export interface NearbyFirm {
+  frn: string
+  name: string | null
+  town: string | null
+  type: string | null
+  /** Straight-line distance, one decimal place. */
+  distance_miles: number
+}
+
+export interface NearbyResponse {
+  frn: string
+  has_location: boolean
+  radius_miles: number
+  limit: number
+  /** Nearest first, never the firm itself. */
+  nearby: NearbyFirm[]
+  /** For an appointed representative: its network's members nearby. */
+  network: { frn: string; name: string | null; members: NearbyFirm[] } | null
+}

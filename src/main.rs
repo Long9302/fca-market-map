@@ -1,6 +1,7 @@
 mod build;
 mod collect;
 mod fca;
+mod geo;
 mod search;
 mod serve;
 

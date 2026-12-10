@@ -2,6 +2,7 @@ import type { Firm } from '../api/types'
 import { Link } from '../components/Link'
 import { StatusDot } from '../components/StatusDot'
 import { firmPath } from '../router'
+import { summary } from './brief'
 
 const TONE = { active: 'ok', unknown: 'warn' } as const
 
@@ -23,13 +24,16 @@ function StatusLine({ firm }: { firm: Firm }) {
   )
 }
 
-/** Name; status (or network) with town and region; FRN. */
+/** Name; a one-line summary from the facts; status (or network) with town
+ *  and region; FRN. */
 export function FirmHeader({ firm }: { firm: Firm }) {
   const town = firm.contacts.find((c) => c.town?.trim())?.town
   const place = [town, firm.region].filter(Boolean).join(', ')
+  const line = summary(firm)
   return (
     <header className="sheet-header">
       <h1>{firm.name ?? 'Unnamed firm'}</h1>
+      {line && <p className="brief-summary">{line}</p>}
       <p className="sheet-summary">
         <StatusLine firm={firm} />
         {place && <span className="muted"> · {place}</span>}

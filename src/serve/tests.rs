@@ -1983,3 +1983,89 @@ async fn prospects_pages_join_up() {
         assert!(london["count"].as_u64().unwrap() <= count as u64);
     }
 }
+
+// ---------- nearby ----------
+
+/// Firms placed due north of Manchester (900003, an AR of Testnet 900002)
+/// at these distances in miles; `true` = also a Testnet member.
+const AROUND_MANCHESTER: [(&str, f64, bool); 9] = [
+    ("880001", 6.0, false),
+    ("880002", 0.5, false),
+    ("880003", 3.0, true),
+    ("880004", 9.5, false),
+    ("880005", 1.0, true),
+    ("880006", 12.0, false),
+    ("880007", 2.0, false),
+    ("880008", 11.0, true),
+    ("880009", 4.0, false),
+];
+
+fn place_around_manchester(db: &Path) {
+    let conn = Connection::open(db).unwrap();
+    for (frn, miles, member) in AROUND_MANCHESTER {
+        // Due north: latitude only (1 mile ≈ 1/69.05 degrees).
+        let lat =
+            53.48 + (miles * crate::geo::KM_PER_MILE / crate::geo::EARTH_RADIUS_KM).to_degrees();
+        conn.execute(
+            "INSERT INTO firm (frn, name, type, source, latitude, longitude, has_location, region)
+             VALUES (?1, ?2, 'Directly authorised', 'gtm_seed', ?3, -2.24, 1, 'North West')",
+            rusqlite::params![frn, format!("Near {frn}"), lat],
+        )
+        .unwrap();
+        if member {
+            conn.execute(
+                "INSERT INTO network_member (network_frn, member_frn, link_source) VALUES ('900002', ?1, 'seed_frn')",
+                [frn],
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn nearby_firms_nearest_first_within_ten_miles() {
+    let s = Server::start().await;
+    place_around_manchester(&s.db);
+    let v = s.json("/api/firms/900003/nearby").await;
+    assert_eq!(v["has_location"], true);
+    assert_eq!(v["radius_miles"], 10.0);
+    // Nearest five, nearest first; never the firm itself; 12 miles is out.
+    assert_eq!(
+        frns(&v, "nearby", "frn"),
+        ["880002", "880005", "880007", "880003", "880009"]
+    );
+    let miles: Vec<f64> = v["nearby"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["distance_miles"].as_f64().unwrap())
+        .collect();
+    assert_eq!(miles, [0.5, 1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(v["nearby"][0]["name"], "Near 880002");
+    // Testnet members nearby: within 10 miles only (11 is out).
+    assert_eq!(v["network"]["frn"], "900002");
+    assert_eq!(frns(&v["network"], "members", "frn"), ["880005", "880003"]);
+
+    // From one of the new firms: 900003 itself shows up, and the firm
+    // asking never does. A DA has no network block.
+    let v = s.json("/api/firms/880004/nearby").await;
+    let got = frns(&v, "nearby", "frn");
+    assert!(!got.contains(&"880004".to_string()));
+    // 11, 12, 6, 4 and 3 miles north are 1.5, 2.5, 3.5, 5.5 and 6.5 away.
+    assert_eq!(got, ["880008", "880006", "880001", "880009", "880003"]);
+    assert_eq!(v["network"], Value::Null);
+}
+
+#[tokio::test]
+async fn nearby_without_a_location_is_empty() {
+    let s = Server::start().await;
+    // 900004 is in the fixture but not placed.
+    let v = s.json("/api/firms/900004/nearby").await;
+    assert_eq!(v["has_location"], false);
+    assert_eq!(v["nearby"], serde_json::json!([]));
+    assert_eq!(v["network"], Value::Null);
+    assert_eq!(s.get("/api/firms/123456/nearby").await.status(), 404);
+    // Two placed London firms see each other.
+    let v = s.json("/api/firms/900001/nearby").await;
+    assert_eq!(frns(&v, "nearby", "frn"), ["900006"]);
+}

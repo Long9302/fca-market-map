@@ -498,6 +498,46 @@ import csv; rows = list(csv.DictReader(open('$TMP/b.csv'))); print(len(rows), su
     check "search 919991: region, district, phone, postcode, network" \
         "South West|South Gloucestershire|+44|BS32 4UB|Sense Network" \
         "$(json "$TMP/s11.json" "(lambda r: '|'.join([r['region'], r['district'], r['phone'][:3], r['postcode'], r['network_name']]))(d['results'][0])")"
+    # Nearby (call brief): 919991's firms within 10 miles, nearest first,
+    # never itself, match an independent great-circle calculation over the
+    # database; its network block holds only Sense Network members.
+    fetch "/api/firms/919991/nearby" "$TMP/near.json" >/dev/null
+    check "nearby 919991: up to 5, nearest first, within 10 miles, not itself, = database" "ok ok ok ok same" \
+        "$(python3 - "$TMP/near.json" "$DB" <<'PY'
+import json, math, sqlite3, sys
+d = json.load(open(sys.argv[1]))
+con = sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True)
+lat, lon = con.execute("SELECT latitude, longitude FROM firm WHERE frn = '919991'").fetchone()
+def miles(a, b, c, e):
+    p1, p2 = math.radians(a), math.radians(c)
+    h = math.sin(math.radians(c - a) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(e - b) / 2) ** 2
+    return 2 * 6371.0088 * math.asin(math.sqrt(h)) / 1.609344
+rows = [(miles(lat, lon, y, x), n or '', f) for f, n, y, x in con.execute(
+    "SELECT frn, name, latitude, longitude FROM firm WHERE has_location = 1 AND frn <> '919991'")]
+want = [f for m, n, f in sorted(r for r in rows if r[0] <= 10)][:5]
+got = [n['frn'] for n in d['nearby']]
+dist = [n['distance_miles'] for n in d['nearby']]
+print('ok' if len(got) <= 5 else 'too many',
+      'ok' if dist == sorted(dist) else 'unsorted',
+      'ok' if all(x <= 10 for x in dist) else 'too far',
+      'ok' if '919991' not in got else 'itself',
+      'same' if got == want else f'differs {got} vs {want}')
+PY
+)"
+    check "nearby 919991: network block is Sense Network, members all in it" "465124 ok" \
+        "$(python3 - "$TMP/near.json" "$DB" <<'PY'
+import json, sqlite3, sys
+d = json.load(open(sys.argv[1]))
+con = sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True)
+n = d['network']
+members = {r[0] for r in con.execute("SELECT member_frn FROM network_member WHERE network_frn = ?", [n['frn']])}
+print(n['frn'], 'ok' if all(m['frn'] in members and m['frn'] != '919991' for m in n['members']) and len(n['members']) <= 5 else 'bad')
+PY
+)"
+    unplaced="$(q "SELECT frn FROM firm WHERE has_location = 0 ORDER BY frn LIMIT 1")"
+    fetch "/api/firms/$unplaced/nearby" "$TMP/near0.json" >/dev/null
+    check "nearby for a firm without a location ($unplaced): empty" "False 0 None" \
+        "$(json "$TMP/near0.json" "f\"{d['has_location']} {len(d['nearby'])} {d['network']}\"")"
     # Each Columns menu option names the API field it shows (columns.ts);
     # the search hit must carry every one, with a value for 919991 (advisers
     # is null until the FCA Register has adviser counts).
