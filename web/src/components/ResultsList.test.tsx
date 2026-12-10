@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -494,5 +495,15 @@ describe('"location" wording', () => {
     draw([result()], { onSort })
     fireEvent.click(within(screen.getByRole('columnheader', { name: /Location/ })).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith('town')
+  })
+})
+
+describe('Size cell layout', () => {
+  it('wraps instead of cutting the size off (no ellipsis, no nowrap)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(`${process.cwd()}/src/index.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const rule = css.match(/\.results td\.col-advisers\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(rule).toMatch(/white-space:\s*normal/)
+    expect(rule).toMatch(/text-overflow:\s*clip/)
   })
 })

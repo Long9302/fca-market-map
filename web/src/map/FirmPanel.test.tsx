@@ -1,6 +1,8 @@
+/// <reference types="node" />
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapFirmProps } from '../api/types'
+import { readFileSync } from 'node:fs'
 import { FirmPanel } from './FirmPanel'
 import { panelRows } from './panelRows'
 import { CLOSE_DELAY_MS, OPEN_DELAY_MS, useHoverPanel } from './useHoverPanel'
@@ -181,8 +183,43 @@ describe('size on hover', () => {
     expect(screen.getByText('Advisers: awaiting FCA Register')).toHaveClass('muted')
   })
 
-  it('an older server without size shows no size line', () => {
+  it('an older server without size shows status alone, with no separator', () => {
     const { container } = renderPanel([firm(1)])
     expect(container.querySelector('.firm-panel-size')).toBeNull()
+    expect(container.querySelector('.firm-panel-status')?.textContent).toBe('Active')
+  })
+})
+
+describe('row layout (the Glasgow cluster bug: status and size drawn on top of each other)', () => {
+  // Read from disk: Vitest serves CSS imports (even ?raw) as empty strings.
+  const css = readFileSync(`${process.cwd()}/src/index.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
+  it('three stacked lines: name, location · type, then status · size as separate elements', () => {
+    const { container } = renderPanel([firm(1, { town: 'Glasgow', size: '4 advisers (unconfirmed)', size_value: 4 })])
+    const li = container.querySelector('.firm-panel-list li') as HTMLElement
+    const lines = [...li.children]
+    expect(lines.map((el) => el.className)).toEqual(['firm-panel-name', 'firm-panel-meta', 'firm-panel-status'])
+    expect(lines.map((el) => el.textContent)).toEqual(['Firm 01 Ltd', 'Glasgow · Directly authorised', 'Active · 4 advisers (unconfirmed)'])
+    // Status and size are two different elements, one after the other on the same line.
+    const status = lines[2].querySelector('.dot-text') as HTMLElement
+    const size = lines[2].querySelector('.firm-panel-size') as HTMLElement
+    expect(status).toHaveTextContent('Active')
+    expect(size).toHaveTextContent('4 advisers (unconfirmed)')
+    expect(status).not.toContainElement(size)
+    expect(size).not.toContainElement(status)
+    expect(status.compareDocumentPosition(size) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('the CSS stacks the lines in normal flow: no grid cells to share, no absolute positioning, no clipping', () => {
+    const rules = [...css.matchAll(/([^{}]*\.firm-panel[^{}]*)\{([^}]*)\}/g)].map((m) => [m[1].trim(), m[2]])
+    expect(rules.length).toBeGreaterThan(0)
+    for (const [selector, body] of rules) {
+      expect(body, selector).not.toMatch(/grid-(row|column|area)|position:\s*absolute/)
+      if (/firm-panel-(name|meta|status|size)/.test(selector)) {
+        expect(body, selector).not.toMatch(/white-space:\s*nowrap|text-overflow|overflow:\s*hidden/)
+      }
+    }
+    const li = rules.find(([sel]) => sel === '.firm-panel-list li')?.[1] ?? ''
+    expect(li).toMatch(/flex-direction:\s*column/)
   })
 })

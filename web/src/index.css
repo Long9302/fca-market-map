@@ -381,7 +381,9 @@ abbr.type-kind { text-decoration: none; cursor: default; }
 .col-region { width: 9rem; }
 .col-district { width: 9rem; }
 .col-phone { width: 8.5rem; }
-.col-advisers { width: 6rem; text-align: right; font-variant-numeric: tabular-nums; }
+.col-advisers { width: 7.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+/* Size wraps onto its own lines ("Advisers: awaiting FCA Register") rather than being cut. */
+.results td.col-advisers { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 th.col-advisers .sort-button { margin-left: auto; }
 /* Sort by */
 .sort-menu { display: inline-flex; align-items: center; gap: 6px; }
@@ -480,11 +482,14 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .firm-panel-head .panel-title { margin: 0; }
 .firm-panel-hint { margin: 0; padding: 6px 12px 0; }
 .firm-panel-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 0 1 auto; min-height: 0; }
-.firm-panel-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; padding: 5px 12px; }
+/* Three stacked lines: name, location · type, status · size. */
+.firm-panel-list li { display: flex; flex-direction: column; gap: 1px; padding: 5px 12px; min-width: 0; }
 .firm-panel-list li + li { border-top: 1px solid var(--border); }
 .firm-panel-name { font-weight: 500; overflow-wrap: anywhere; }
-.firm-panel-meta { grid-column: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.firm-panel-list .small { grid-column: 2; grid-row: 1 / span 2; align-self: center; white-space: nowrap; }
+.firm-panel-meta { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.firm-panel-status { font-size: 12px; overflow-wrap: anywhere; }
+.firm-panel-status .dot-text { display: inline; }
+.firm-panel-status .dot-text > .dot { display: inline-block; margin-right: 5px; vertical-align: 1px; }
 .firm-panel-more { margin: 0; padding: 4px 12px; }
 .firm-panel-foot { padding: 8px 12px; border-top: 1px solid var(--border); margin-top: auto; }
 .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--swatch-ring); }
@@ -716,7 +721,6 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .size-value .size-secondary { display: block; }
 .sheet-size { margin: 2px 0 0; }
 .sheet-names { margin: 2px 0 0; }
-.firm-panel-size { grid-column: 1; }
 .permission-list { margin: 0; padding-left: 18px; line-height: 1.6; }
 
 /* People (FCA Register): search results, firm and person pages. */

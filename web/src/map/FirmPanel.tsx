@@ -69,9 +69,15 @@ function PanelBody({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPo
             <span className="firm-panel-meta">
               {[f.town, f.type].filter(Boolean).join(' · ') || <span className="muted">—</span>}
             </span>
-            {f.size && <span className={f.size_value == null ? 'firm-panel-size muted small' : 'firm-panel-size small'}>{f.size}</span>}
-            <span className="small">
+            {/* Line 3: status, then size, in the normal flow (they wrap, never overlap). */}
+            <span className="firm-panel-status">
               <StatusDot label={null} state={f.active_state} />
+              {f.size && (
+                <>
+                  <span className="muted" aria-hidden="true">{' · '}</span>
+                  <span className={f.size_value == null ? 'firm-panel-size muted' : 'firm-panel-size'}>{f.size}</span>
+                </>
+              )}
             </span>
           </li>
         ))}
