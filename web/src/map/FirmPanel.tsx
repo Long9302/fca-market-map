@@ -60,7 +60,6 @@ function PanelBody({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPo
         )}
       </div>
       {!pinned && onZoom && <p className="muted small firm-panel-hint">Click the cluster to keep this list open.</p>}
-      {pinned && <p className="muted small firm-panel-hint">Pinned. Esc or × to close.</p>}
       <ul className="firm-panel-list">
         {rows.map((f) => (
           <li key={f.frn}>

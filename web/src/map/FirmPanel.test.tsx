@@ -110,6 +110,9 @@ describe('cluster panel', () => {
     rerender(
       <FirmPanel title="25 firms here" firms={FIRMS} pinned onClose={onClose} onZoom={onZoom} onPointerEnter={noop} onPointerLeave={noop} />,
     )
+    // Pinned: no hint line, just the labelled × (Escape works too, see below).
+    expect(screen.queryByText(/Pinned|Esc or/)).toBeNull()
+    expect(screen.queryByText('Click the cluster to keep this list open.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close list' }))
     expect(onClose).toHaveBeenCalledOnce()
   })
