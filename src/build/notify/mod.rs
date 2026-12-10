@@ -21,7 +21,9 @@
 //!   have.
 //!
 //! From the Obsidian list: signup_stalled (SIGNING_UP for
-//! [`STALLED_DAYS`]+ days since first_signed_up). From the events list
+//! [`STALLED_DAYS`]+ days since first_signed_up) and customer_anniversary
+//! (a customer's yearly anniversary within the check-in window, see
+//! `serve::checkins`). From the events list
 //! (`EVENTS_FILE`): event_nearby, with how many best prospects and
 //! customers are within [`EVENT_MILES`].
 //!
@@ -44,10 +46,11 @@ pub const FIRM_SWITCHED_NETWORK: &str = "firm_switched_network";
 pub const NEW_FIRM: &str = "new_firm";
 pub const NEW_PERMISSION: &str = "new_permission";
 pub const SIGNUP_STALLED: &str = "signup_stalled";
+pub const CUSTOMER_ANNIVERSARY: &str = "customer_anniversary";
 pub const EVENT_NEARBY: &str = "event_nearby";
 
 /// Every type, in the order the page lists them.
-pub const TYPES: [&str; 12] = [
+pub const TYPES: [&str; 13] = [
     ADVISER_LEFT_CUSTOMER,
     ADVISER_JOINED_CUSTOMER,
     TEAM_MOVE,
@@ -59,6 +62,7 @@ pub const TYPES: [&str; 12] = [
     NEW_FIRM,
     NEW_PERMISSION,
     SIGNUP_STALLED,
+    CUSTOMER_ANNIVERSARY,
     EVENT_NEARBY,
 ];
 
@@ -414,6 +418,13 @@ pub fn detect(
         snapshot_changes(conn, &mut names, prev, latest, &source, &mut notes)?;
     }
     signup_stalled(conn, &mut names, today, &mut notes)?;
+    customer_anniversaries(
+        conn,
+        &mut names,
+        today,
+        crate::serve::checkins::window_from_env(),
+        &mut notes,
+    )?;
     let mut s = NotifySummary {
         compared,
         ..Default::default()
@@ -817,16 +828,62 @@ fn snapshot_changes(
     Ok(())
 }
 
+/// "Metabase mock, fetched 10 Dec" (or "Metabase ..."), as the app labels
+/// Obsidian numbers.
+fn account_source(conn: &Connection) -> rusqlite::Result<String> {
+    let name = match stat(conn, "onboarded_source")? {
+        Some(s) if s.starts_with("mock") => "Metabase mock",
+        Some(s) if s.starts_with("file") => "Metabase export",
+        _ => "Metabase",
+    };
+    Ok(match stat(conn, "onboarded_fetched_at")? {
+        Some(at) => format!("{name}, fetched {}", day_month(&at)),
+        None => name.to_string(),
+    })
+}
+
+/// Customers whose yearly anniversary is within `window` days of `today`.
+fn customer_anniversaries(
+    conn: &Connection,
+    names: &mut Names,
+    today: &str,
+    window: i64,
+    notes: &mut Vec<Note>,
+) -> Result<()> {
+    use crate::serve::checkins::{adoption, due_customers};
+    let source = account_source(conn)?;
+    for c in due_customers(conn, "1", &[], today, window)? {
+        let a = &c.anniversary;
+        notes.push(Note {
+            kind: CUSTOMER_ANNIVERSARY,
+            date: a.date.clone(),
+            firm_frn: Some(c.frn.clone()),
+            title: format!(
+                "{}: {} year{} with Obsidian on {}",
+                names.of(&c.frn)?,
+                a.years,
+                if a.years == 1 { "" } else { "s" },
+                day_month(&a.date)
+            ),
+            detail: Some(format!(
+                "Check-in due: {} on Obsidian, a customer for {} months",
+                adoption(c.active_advisers, c.register_advisers),
+                c.months
+            )),
+            source: source.clone(),
+            ..Default::default()
+        });
+    }
+    Ok(())
+}
+
 fn signup_stalled(
     conn: &Connection,
     names: &mut Names,
     today: &str,
     notes: &mut Vec<Note>,
 ) -> Result<()> {
-    let source = match stat(conn, "onboarded_source")? {
-        Some(s) if s.starts_with("mock") => "Metabase mock",
-        _ => "Metabase",
-    };
+    let source = account_source(conn)?;
     let rows: Vec<(String, String, i64)> = conn
         .prepare(
             "SELECT frn, first_signed_up,
@@ -856,7 +913,7 @@ fn signup_stalled(
                 day_month(&since)
             ),
             detail: Some("Stalled sign-up: offer help to finish onboarding".into()),
-            source: source.into(),
+            source: source.clone(),
             ..Default::default()
         });
     }

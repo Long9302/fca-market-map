@@ -8,7 +8,7 @@ import type {
   NearbyResponse,
   OverviewResponse,
   Person,
-  SearchResponse, NotificationsResponse } from './types'
+  SearchResponse, NotificationsResponse, CheckInsResponse } from './types'
 
 /** An HTTP error from the API, with its status and `{ "error": ... }` text. */
 export class ApiError extends Error {
@@ -46,6 +46,8 @@ export const api = {
   overview: (params: URLSearchParams, signal?: AbortSignal) =>
     getJson<OverviewResponse>(`/api/overview?${params}`, signal),
   meta: (signal?: AbortSignal) => getJson<Meta>('/api/meta', signal),
+  checkins: (params: URLSearchParams, signal?: AbortSignal) =>
+    getJson<CheckInsResponse>(`/api/checkins?${params}`, signal),
   notifications: (signal?: AbortSignal) => getJson<NotificationsResponse>('/api/notifications', signal),
   firm: (frn: string, signal?: AbortSignal) =>
     getJson<Firm>(`/api/firms/${encodeURIComponent(frn)}`, signal),

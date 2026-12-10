@@ -2868,7 +2868,7 @@ fn notifications_without_snapshots_say_why() {
     let f = feed(&conn, None).unwrap();
     assert_eq!(f["snapshots"], Value::Null);
     assert_eq!(f["reason"], REASON_NO_SNAPSHOTS);
-    assert_eq!(f["types"].as_array().unwrap().len(), 12);
+    assert_eq!(f["types"].as_array().unwrap().len(), 13);
     conn.execute_batch(
         "INSERT INTO build_stat (key, value) VALUES
            ('notify_previous_snapshot', '2026-11-10'), ('notify_latest_snapshot', '2026-12-10');",
@@ -2896,4 +2896,82 @@ async fn notifications_endpoint_and_event_filter() {
         .unwrap();
     let r: Value = s.get("/api/search?event=1").await.json().await.unwrap();
     assert_eq!(r["total"], 0, "{r}");
+}
+
+// ---- check-ins ----
+
+#[tokio::test]
+async fn checkins_list_due_customers_only() {
+    let s = Server::start().await;
+    let conn = Connection::open(&s.db).unwrap();
+    let frns: Vec<String> = conn
+        .prepare("SELECT frn FROM firm WHERE is_network = 0 ORDER BY frn LIMIT 4")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    // A customer a year in 10 days ago, one 3 days from now, one 60 days
+    // ago (not due), and a former customer at its anniversary (never due).
+    for (frn, status, signed) in [
+        (
+            &frns[0],
+            "CUSTOMER",
+            "date('now', 'localtime', '-1 year', '-10 days')",
+        ),
+        (
+            &frns[1],
+            "CUSTOMER",
+            "date('now', 'localtime', '-1 year', '+3 days')",
+        ),
+        (
+            &frns[2],
+            "CUSTOMER",
+            "date('now', 'localtime', '-1 year', '-60 days')",
+        ),
+        (&frns[3], "FORMER", "date('now', 'localtime', '-1 year')"),
+    ] {
+        conn.execute(
+            &format!(
+                "INSERT OR REPLACE INTO obsidian_status (frn, status, firm_count, active_adviser_count, first_signed_up)
+                 VALUES (?1, ?2, 1, 3, {signed})"
+            ),
+            [frn, status],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "UPDATE firm SET client_facing_count = 12 WHERE frn = ?1",
+        [&frns[0]],
+    )
+    .unwrap();
+    let r: Value = s.get("/api/checkins").await.json().await.unwrap();
+    assert_eq!(r["window_days"], 30);
+    let got: Vec<(String, i64)> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["frn"].as_str().unwrap().to_string(),
+                i["days_until"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [(frns[0].clone(), -10), (frns[1].clone(), 3)],
+        "by anniversary date"
+    );
+    let first = &r["items"][0];
+    assert_eq!(first["adoption"], "3 of 12 advisers");
+    assert_eq!(first["years"], 1);
+    assert_eq!(first["months"], 12);
+    // A wider window takes in the one 60 days ago; a narrower one drops it.
+    let wide: Value = s.get("/api/checkins?window=90").await.json().await.unwrap();
+    assert_eq!(wide["count"], 3);
+    let narrow: Value = s.get("/api/checkins?window=5").await.json().await.unwrap();
+    assert_eq!(narrow["count"], 1);
+    assert_eq!(s.get("/api/checkins?window=0").await.status(), 400);
+    assert_eq!(s.get("/api/checkins?window=x").await.status(), 400);
 }

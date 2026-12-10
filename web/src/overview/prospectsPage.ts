@@ -21,11 +21,11 @@ export function withProspectsPage(search: string, page: number): string {
 
 /** Which prospect list is open (`prospects_tab=winback`); best by default. */
 export const PROSPECTS_TAB_KEY = 'prospects_tab'
-export type ProspectsTab = 'true' | 'winback' | 'expand'
+export type ProspectsTab = 'true' | 'winback' | 'expand' | 'checkins'
 
 export function prospectsTabOf(search: string): ProspectsTab {
   const t = new URLSearchParams(search).get(PROSPECTS_TAB_KEY)
-  return t === 'winback' || t === 'expand' ? t : 'true'
+  return t === 'winback' || t === 'expand' || t === 'checkins' ? t : 'true'
 }
 
 /** The query string with the tab set (left out for best prospects) and the

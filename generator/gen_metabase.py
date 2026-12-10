@@ -20,6 +20,13 @@ are the deliberate ones:
   (all of a customer network's other members);
 - 2 rows whose FRN has spaces around it, to test the trimmed join.
 
+Anniversaries: 25 of the customers matched to a loaded firm signed up in
+2025 (the rest from March 2026), spread around ANNIVERSARY_AS_OF (10 Dec
+2026, the mock register's latest snapshot): 8 reached their first year in
+the 30 days before it, 8 reach it in the 30 days after (all still in 2025),
+9 earlier in 2025. They come from their own random stream, so every other
+field and row is as before.
+
 The same seed and arguments give byte-for-byte the same files.
 """
 
@@ -32,7 +39,7 @@ import os
 import random
 import sys
 
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 DEFAULT_RANDOM_SEED = 20251201
 # Sign-up dates run from here to AS_AT (fixed, so reruns are identical).
 FIRST_DATE = datetime.date(2026, 3, 1)
@@ -46,6 +53,15 @@ NETWORK_ROWS = 3
 NETWORK_MIN_MEMBERS = 20
 MULTI_FIRM_ROWS = 5
 PADDED_FRNS = 2
+# Customers with a first anniversary near ANNIVERSARY_AS_OF: (how many,
+# first and last sign-up date). 1-28 days before it, 1-21 days after (to
+# 31 Dec 2025), and earlier in 2025 (40+ days before it).
+ANNIVERSARY_AS_OF = datetime.date(2026, 12, 10)
+ANNIVERSARY_GROUPS = [
+    ("recent", 8, datetime.date(2025, 11, 12), datetime.date(2025, 12, 9)),
+    ("upcoming", 8, datetime.date(2025, 12, 11), datetime.date(2025, 12, 31)),
+    ("older", 9, datetime.date(2025, 1, 1), datetime.date(2025, 10, 31)),
+]
 
 # Same rules as src/build/mod.rs (in_scope, is_current).
 SCOPE_SERVICES = {"ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"}
@@ -121,6 +137,19 @@ def build(seed, random_seed):
     for frn, _ in rest[COUNTS["SIGNING_UP"]:]:
         row(frn, "FORMER")
 
+    # Customers a year in: their own stream, so nothing else moves.
+    arng = random.Random(f"{random_seed}:anniversaries")
+    matched = sorted(r["frn"] for r in rows if r["obsidian_status"] == "CUSTOMER" and r["frn"] in dict(pool))
+    picked = arng.sample(matched, sum(n for _, n, _, _ in ANNIVERSARY_GROUPS))
+    by_frn = {r["frn"]: r for r in rows}
+    anniversaries = {}
+    at = 0
+    for name, n, first, last in ANNIVERSARY_GROUPS:
+        for frn in sorted(picked[at:at + n]):
+            by_frn[frn]["first_signed_up"] = date_between(arng, first, last)
+        anniversaries[name] = n
+        at += n
+
     rows.sort(key=lambda r: (len(r["frn"]), r["frn"]))
     # A couple of FRNs with spaces around them: the join must trim.
     for i in sorted(rng.sample(range(len(rows)), PADDED_FRNS)):
@@ -147,6 +176,8 @@ def build(seed, random_seed):
         "seed_firms_in_pool": len(pool),
         "ars_whose_network_is_customer": ars_network_customer,
         "ars_whose_network_is_customer_not_themselves": ars_network_customer_not_self,
+        "anniversaries_as_of": ANNIVERSARY_AS_OF.isoformat(),
+        "customers_signed_up_2025": anniversaries,
     }
     return rows, manifest
 

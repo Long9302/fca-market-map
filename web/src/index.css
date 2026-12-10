@@ -821,3 +821,7 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 }
 .notification-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
 .notification-link:hover { color: var(--link); text-decoration-color: currentColor; }
+
+/* ---------- check-ins ---------- */
+.checkin-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; white-space: nowrap; }
+.checkin-table td { vertical-align: middle; }

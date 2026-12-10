@@ -637,6 +637,7 @@ fn every_frn_and_irn_in_a_notification_is_a_working_link() {
         [
             ADVISER_JOINED_CUSTOMER,
             ADVISER_LEFT_CUSTOMER,
+            CUSTOMER_ANNIVERSARY,
             EVENT_NEARBY,
             FIRM_LEFT_NETWORK,
             FIRM_SWITCHED_NETWORK,
@@ -728,4 +729,57 @@ fn split_links_keeps_plain_text_and_parts() {
         ])
     );
     assert_eq!(split_links("no links"), ("no links".to_string(), None));
+}
+
+#[test]
+fn customer_anniversary_for_customers_within_the_window_only() {
+    let conn = db();
+    for frn in ["1", "2", "3", "4", "5"] {
+        firm(&conn, frn, "Directly authorised", None);
+    }
+    status(&conn, "1", "CUSTOMER", Some("2025-12-18")); // in 8 days: yes
+    status(&conn, "2", "CUSTOMER", Some("2025-10-01")); // 70 days ago: no
+    status(&conn, "3", "FORMER", Some("2025-12-18")); // not a customer
+    status(&conn, "4", "SIGNING_UP", Some("2025-12-18")); // stalled, not an anniversary
+    status(&conn, "5", "CUSTOMER", Some("2024-11-25")); // 2 years, 15 days ago: yes
+    conn.execute(
+        "INSERT INTO build_stat (key, value) VALUES ('onboarded_fetched_at', '2026-12-10T09:00:00Z')",
+        [],
+    )
+    .unwrap();
+    run(&conn);
+    let got = of_type(&conn, CUSTOMER_ANNIVERSARY);
+    assert_eq!(
+        got.iter().map(|g| g.2.as_str()).collect::<Vec<_>>(),
+        [
+            "Firm 1: 1 year with Obsidian on 18 Dec",
+            "Firm 5: 2 years with Obsidian on 25 Nov"
+        ]
+    );
+    let (date, detail, source): (String, String, String) = conn
+        .query_row(
+            "SELECT date, detail, source FROM notification WHERE type = ?1 AND firm_frn = '1'",
+            [CUSTOMER_ANNIVERSARY],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        date,
+        "2025-12-18".replace("2025", "2026"),
+        "dated on the anniversary"
+    );
+    assert_eq!(
+        detail,
+        "Check-in due: 1 of 4 advisers on Obsidian, a customer for 11 months"
+    );
+    assert_eq!(source, "Metabase mock, fetched 10 Dec");
+    // The firm name links to the firm.
+    let id: i64 = conn
+        .query_row(
+            "SELECT id FROM notification WHERE firm_frn = '1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(links(&conn, id), [("frn".to_string(), "1".to_string())]);
 }

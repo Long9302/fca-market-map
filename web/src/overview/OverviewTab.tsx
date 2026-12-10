@@ -1,6 +1,7 @@
 import { SizeCell, sizeOf } from '../size'
 import { type ReactNode, useEffect } from 'react'
-import { useMeta, useOverview, useProspects } from '../api/hooks'
+import { useCheckins, useMeta, useOverview, useProspects } from '../api/hooks'
+import { CheckIns } from '../checkins/CheckIns'
 import type { BestProspects, FirmSize, ObsidianMeta, ObsidianOverview, OverviewResponse } from '../api/types'
 import { ExportButton } from '../components/ExportButton'
 import { Pager } from '../components/Pager'
@@ -109,6 +110,7 @@ const TABS: { kind: ProspectsTab; label: string; title: string }[] = [
   { kind: 'true', label: 'Best prospects', title: 'Best prospects' },
   { kind: 'winback', label: 'Win back', title: 'Win back' },
   { kind: 'expand', label: 'Expand', title: 'Expand' },
+  { kind: 'checkins', label: 'Check-ins', title: 'Check-ins' },
 ]
 
 /** Who to call, 20 per page: best prospects, and once the Obsidian list is
@@ -121,14 +123,17 @@ function Prospects({
   filters,
   obsidian,
 }: {
-  lists: Record<ProspectsTab, BestProspects | undefined>
+  lists: Record<Exclude<ProspectsTab, 'checkins'>, BestProspects | undefined>
   filters: Filters
   obsidian?: ObsidianMeta
 }) {
   const { pathname, search } = useLocation()
   const tabs = obsidianKnown(obsidian) && lists.winback && lists.expand ? TABS : TABS.slice(0, 1)
   const wanted = prospectsTabOf(search)
-  const kind: ProspectsTab = tabs.some((t) => t.kind === wanted) ? wanted : 'true'
+  const tab: ProspectsTab = tabs.some((t) => t.kind === wanted) ? wanted : 'true'
+  // Check-ins have their own list (customers due an anniversary call).
+  const checkins = useCheckins(filters, tabs.length > 1)
+  const kind = tab === 'checkins' ? 'true' : tab
   const first = (lists[kind] ?? lists.true)!
   const page = prospectsPageOf(search)
   // All / DA / AR (best prospects only).
@@ -153,24 +158,42 @@ function Prospects({
   const listHref = TAB_PATHS.list + listSearch('', callList)
   const title = TABS.find((t) => t.kind === kind)!.title
   const what = kind === 'true' ? 'to call' : kind === 'winback' ? 'to win back' : 'to expand'
+  const tabBar = tabs.length > 1 && (
+    <div className="prospect-tabs" role="tablist" aria-label="Who to call">
+      {tabs.map((t) => (
+        <button
+          key={t.kind}
+          type="button"
+          role="tab"
+          aria-selected={t.kind === tab}
+          className={t.kind === tab ? 'prospect-tab on' : 'prospect-tab'}
+          onClick={() => navigate(pathname + withProspectsTab(search, t.kind), { replace: true })}
+        >
+          {t.label}{' '}
+          <span className="facet-count">{fmt((t.kind === 'checkins' ? checkins.data?.count : lists[t.kind]?.count) ?? 0)}</span>
+        </button>
+      ))}
+    </div>
+  )
+  if (tab === 'checkins') {
+    return (
+      <section className="panel prospects" aria-labelledby="prospects-title">
+        {tabBar}
+        {checkins.data ? (
+          <div className={checkins.isPlaceholderData ? 'stale' : undefined}>
+            <CheckIns data={checkins.data} obsidian={obsidian} />
+          </div>
+        ) : checkins.isError ? (
+          <p className="error">Couldn't load check-ins: {checkins.error.message}</p>
+        ) : (
+          <p className="muted small">Loading check-ins…</p>
+        )}
+      </section>
+    )
+  }
   return (
     <section className="panel prospects" aria-labelledby="prospects-title">
-      {tabs.length > 1 && (
-        <div className="prospect-tabs" role="tablist" aria-label="Who to call">
-          {tabs.map((t) => (
-            <button
-              key={t.kind}
-              type="button"
-              role="tab"
-              aria-selected={t.kind === kind}
-              className={t.kind === kind ? 'prospect-tab on' : 'prospect-tab'}
-              onClick={() => navigate(pathname + withProspectsTab(search, t.kind), { replace: true })}
-            >
-              {t.label} <span className="facet-count">{fmt(lists[t.kind]?.count ?? 0)}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {tabBar}
       <div className="prospects-head">
         <div>
           <h3 id="prospects-title" className="panel-title">

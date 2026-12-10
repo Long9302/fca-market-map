@@ -6,6 +6,7 @@
 
 mod api;
 mod changes;
+pub mod checkins;
 pub mod filters;
 mod nearby;
 pub mod notifications;
@@ -77,6 +78,7 @@ pub fn router_with(
         .route("/api/movements/summary", get(people::movements_summary))
         .route("/api/meta", get(people::meta))
         .route("/api/notifications", get(notifications::notifications))
+        .route("/api/checkins", get(checkins::checkins))
         .route("/api", get(api_not_found))
         .route("/api/{*rest}", get(api_not_found))
         .with_state(state);

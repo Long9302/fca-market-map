@@ -66,6 +66,12 @@ SNAP_PREV=2026-11-10
 SNAP_LATEST=2026-12-10
 EXP_NOTIFY="adviser_left_customer=10 adviser_joined_customer=5 team_move=2 customer_losing=3 customer_gaining=3 firm_left_network=4 firm_joined_network=4 firm_switched_network=0 new_firm=5 new_permission=6"
 EXP_NOTIFY_PERSON=17
+# Anniversary check-ins (gen_metabase.py): 25 customers signed up in 2025,
+# 8 a year in during the 30 days before 10 Dec 2026, 8 in the 30 days
+# after, 9 earlier. On 10 Dec 2026 (30-day window) 16 are due.
+CHECKIN_REF=2026-12-10
+EXP_CHECKIN_GROUPS="older=9 recent=8 upcoming=8"
+EXP_DUE_ON_REF=16
 # Obsidian in the app (from the mock list joined into $DB).
 EXP_OB_CUSTOMERS_ON_MAP=137
 EXP_OB_WIN_BACK=3
@@ -361,8 +367,35 @@ check "notifications: event_nearby = upcoming sample events (4 listed)" \
 check "event names all say Sample" "0" "$(q "SELECT COUNT(*) FROM event WHERE name NOT LIKE 'Sample%'")"
 check "joins of a customer network flagged" "2" \
     "$(q "SELECT COUNT(*) FROM notification WHERE type = 'firm_joined_network' AND title LIKE '%(Obsidian customer network)'")"
-check "sources" "Metabase mock|Mock FCA data, Nov vs Dec snapshot|Sample events list" \
+check "sources" "Metabase mock, fetched $(python3 -I -c "import sys; y,m,d=sys.argv[1][:10].split('-'); print(int(d), 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()[int(m)-1])" "$(st onboarded_fetched_at)")|Mock FCA data, Nov vs Dec snapshot|Sample events list" \
     "$(q "SELECT group_concat(source, '|') FROM (SELECT DISTINCT source FROM notification ORDER BY 1)")"
+# Due = the yearly anniversary nearest the date is within 30 days either
+# side (as serve/checkins.rs), for customers matched to a firm.
+due_on() {
+    sqlite3 "file:$DB?mode=ro" "SELECT o.first_signed_up FROM obsidian_status o JOIN firm f ON f.frn = o.frn
+                               WHERE o.status = 'CUSTOMER' AND o.first_signed_up IS NOT NULL" |
+        python3 -I -c "
+import datetime, sys
+today = datetime.date.fromisoformat(sys.argv[1])
+def near(s):
+    s = datetime.date.fromisoformat(s)
+    best = None
+    for n in range(today.year - s.year - 1, today.year - s.year + 2):
+        if n < 1: continue
+        y = s.year + n
+        try: a = s.replace(year=y)
+        except ValueError: a = s.replace(year=y, day=28)
+        d = (a - today).days
+        if best is None or abs(d) < abs(best): best = d
+    return best
+print(sum(1 for l in sys.stdin if near(l.strip()) is not None and abs(near(l.strip())) <= 30))" "$1"
+}
+check "check-ins: mock 2025 sign-ups by group (manifest)" "$EXP_CHECKIN_GROUPS" \
+    "$(python3 -I -c "import json,sys; g=json.load(open(sys.argv[1]))['customers_signed_up_2025']; print(' '.join(f'{k}={g[k]}' for k in sorted(g)))" "$MB_DIR/mock-manifest.json")"
+check "check-ins: customers due on $CHECKIN_REF" "$EXP_DUE_ON_REF" "$(due_on "$CHECKIN_REF")"
+today=$(date +%Y-%m-%d)
+check "check-ins: customer_anniversary notifications = customers due today ($today)" \
+    "$(due_on "$today")" "$(q "SELECT COUNT(*) FROM notification WHERE type = 'customer_anniversary'")"
 check "warm leads: from a customer to a non-customer" "0" \
     "$(q "SELECT COUNT(*) FROM notification n WHERE type = 'adviser_left_customer' AND (
             NOT EXISTS (SELECT 1 FROM obsidian_status o WHERE o.frn = n.other_frn AND o.status = 'CUSTOMER')
@@ -382,6 +415,11 @@ else
         n=$(curl -s "$B/api/notifications" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(len(d['items']), d['hidden'], d['moves_enabled'])")
         if [ -z "$moves" ]; then
             check "/api/notifications, ADVISER_MOVES_ENABLED unset (mock: on): items hidden enabled" "$total 0 True" "$n"
+            check "/api/checkins: customers due today, by anniversary date, all customers" \
+                "$(due_on "$(date +%Y-%m-%d)") yes yes" \
+                "$(j /api/checkins "d['count'], 'yes' if [i['anniversary'] for i in d['items']] == sorted(i['anniversary'] for i in d['items']) else 'no', 'yes' if all(i['status'] == 'CUSTOMER' for i in d['items']) else 'no'" | tr -d "(),'")"
+            check "/api/checkins?window=7: fewer due" "yes" \
+                "$(j '/api/checkins?window=7' "'yes' if d['count'] <= $(due_on "$(date +%Y-%m-%d)") and all(abs(i['days_until']) <= 7 for i in d['items']) else 'no'")"
             # Every firm, person and event town in a notification is a link,
             # and every link opens: firm and person pages answer 200.
             check "notifications: every FRN and IRN it's about is linked in its text (or as its network)" "0" \

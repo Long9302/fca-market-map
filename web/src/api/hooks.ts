@@ -95,6 +95,17 @@ export function useFilteredTotal(filters: Filters): number | undefined {
 }
 
 /** What the database holds: is it the demo, are advisers counted. */
+/** Customers due for an anniversary check-in (with the list filters). */
+export function useCheckins(filters: Filters, enabled = true) {
+  const params = toParams('', filters)
+  return useQuery({
+    enabled,
+    queryKey: ['checkins', params.toString()],
+    queryFn: ({ signal }) => api.checkins(params, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function useNotifications() {
   return useQuery({
     queryKey: ['notifications'],

@@ -59,6 +59,7 @@ pub fn label(kind: &str) -> &'static str {
         notify::NEW_FIRM => "New firm",
         notify::NEW_PERMISSION => "New permission",
         notify::SIGNUP_STALLED => "Sign-up stalled",
+        notify::CUSTOMER_ANNIVERSARY => "Customer anniversary",
         notify::EVENT_NEARBY => "Event nearby",
         _ => "Other",
     }

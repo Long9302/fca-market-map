@@ -1,0 +1,21 @@
+Subject: A year with Obsidian: how's it going, {firm_name}?
+Body:
+Hi [First name],
+
+It's been a year since {firm_name} started using Obsidian (you signed up on {signed_up}). Thank you for being with us.
+
+I'd really value your honest feedback:
+• What's working well for your team?
+• What's frustrating or missing?
+• Is there anything we could do to make your advisers' day easier?
+
+You can reply to this email, fill in our short survey ([survey link], about 3 minutes), or book a 20-minute review call with me: [booking link].
+
+You currently have {active_advisers} advisers using Obsidian. If more of your team would benefit, I'm happy to talk that through too.
+
+Thanks again,
+[Your name]
+[Role], Obsidian
+[Phone]
+
+If you'd prefer not to receive emails like this, just let me know.

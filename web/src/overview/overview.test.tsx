@@ -461,7 +461,7 @@ describe('Obsidian on the overview', () => {
   it('tabs: best prospects, win back and expand (biggest gap first), each with its call list', async () => {
     draw({ data, obsidian: OK })
     const tabs = await screen.findByRole('tablist', { name: 'Who to call' })
-    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Best prospects 25', 'Win back 1', 'Expand 2'])
+    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Best prospects 25', 'Win back 1', 'Expand 2', 'Check-ins 0'])
     expect(within(tabs).getByRole('tab', { name: /Best prospects/ })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('Not an Obsidian customer and not signing up')).toBeInTheDocument()
 

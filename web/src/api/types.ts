@@ -576,3 +576,30 @@ export interface NotificationsResponse {
   /** Person-level items left out because adviser moves are off. */
   hidden: number
 }
+
+// ---------- /api/checkins ----------
+
+export interface CheckIn {
+  frn: string
+  name: string | null
+  status: string
+  first_signed_up: string
+  months: number
+  /** The anniversary nearest today (ISO). */
+  anniversary: string
+  years: number
+  /** Negative once it has passed. */
+  days_until: number
+  active_advisers: number
+  register_advisers: number | null
+  /** "4 of 12 advisers", or "4 advisers" without a register count. */
+  adoption: string
+}
+
+export interface CheckInsResponse {
+  today: string
+  window_days: number
+  customers_known: boolean
+  count: number
+  items: CheckIn[]
+}
