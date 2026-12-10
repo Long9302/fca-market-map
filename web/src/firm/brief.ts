@@ -32,8 +32,10 @@ export function andList(items: string[]): string {
 const first = (firm: Firm, key: keyof Contact) => clean(firm.contacts.find((c) => clean(c[key]))?.[key])
 
 export const firmPhone = (firm: Firm) => first(firm, 'phone')
+/** The firm's town for the summary. Some seed towns list several places
+ *  ("Edinburgh; Kirkcaldy"): the first is used. */
 export const firmTown = (firm: Firm) => {
-  const t = first(firm, 'town')
+  const t = clean(first(firm, 'town')?.split(';')[0])
   return t ? titleCase(t) : null
 }
 

@@ -105,6 +105,18 @@ describe('summary', () => {
     )
   })
 
+  it('a seed town listing several places: the first one', () => {
+    const several = (town: string, district: string | null) => firm({ contacts: [contact({ town })], district, services: [] })
+    expect(summary(several('Edinburgh; Kirkcaldy', 'City of Edinburgh'))).toBe(
+      'Directly authorised, pure advice firm in Edinburgh (City of Edinburgh).',
+    )
+    expect(summary(several('Disley; Stockport', 'Cheshire East'))).toBe('Directly authorised, pure advice firm in Disley (Cheshire East).')
+    // The first place is the district: no repeat.
+    expect(summary(several('Stockport ; Disley', 'Stockport'))).toBe('Directly authorised, pure advice firm in Stockport.')
+    // Nothing before the semicolon: the district.
+    expect(summary(several(' ; Kirkcaldy', 'Fife'))).toBe('Directly authorised, pure advice firm in Fife.')
+  })
+
   it('shows under the firm name', () => {
     render(<FirmDetails firm={DA} />)
     const h1 = screen.getByRole('heading', { level: 1 })
