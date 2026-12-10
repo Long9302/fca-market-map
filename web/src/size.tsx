@@ -41,13 +41,38 @@ export function sizeLine(s: Size): string {
   return secondary ? `${main} (${secondary})` : main
 }
 
+/** The compact table cell: "103 firms" with "~311 advisers" underneath
+ *  for a network, "6 advisers" alone for a firm, "—" while awaiting the
+ *  FCA Register; the full wording in `title`. */
+export function sizeCellParts(s: Size): { main: string; secondary: string | null; title: string; known: boolean } {
+  if (s.kind === 'network') {
+    const across = s.member_advisers ? ` · about ${plural(s.member_advisers, 'adviser', 'advisers')} across members` : ''
+    return {
+      main: plural(s.members, 'firm', 'firms'),
+      secondary: s.member_advisers ? `~${plural(s.member_advisers, 'adviser', 'advisers')}` : null,
+      title: `${plural(s.members, 'member firm', 'member firms')}${across}`,
+      known: true,
+    }
+  }
+  if (s.advisers === null) return { main: '—', secondary: null, title: AWAITING, known: false }
+  const n = plural(s.advisers, 'adviser', 'advisers')
+  return { main: n, secondary: null, title: `${n} (counted from customer-facing people on the FCA Register)`, known: true }
+}
+
+export function SizeCell({ size }: { size: Size }) {
+  const { main, secondary, title, known } = sizeCellParts(size)
+  return (
+    <span className="size-cell" title={title}>
+      <span className={known ? 'size-main' : 'size-main muted'}>{main}</span>
+      {secondary && <span className="size-sub muted small">{secondary}</span>}
+    </span>
+  )
+}
+
 /** Size as main text with its secondary line smaller (`inline`: on the
- *  same line, in brackets). `noSource`: a firm's count without its source
- *  ("unconfirmed"), where a column heading explains it once. */
-export function SizeValue({ size, inline = false, noSource = false }: { size: Size; inline?: boolean; noSource?: boolean }) {
-  const parts = sizeParts(size)
-  const { main, known } = parts
-  const secondary = noSource && size.kind !== 'network' ? null : parts.secondary
+ *  same line, in brackets). */
+export function SizeValue({ size, inline = false }: { size: Size; inline?: boolean }) {
+  const { main, secondary, known } = sizeParts(size)
   return (
     <span className="size-value">
       <span className={known ? undefined : 'muted'}>{main}</span>

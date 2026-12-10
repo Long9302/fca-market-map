@@ -374,16 +374,18 @@ abbr.type-kind { text-decoration: none; cursor: default; }
 .results-compact .result-name .clip { display: inline-block; max-width: calc(100% - 7em); vertical-align: bottom; }
 /* Column widths (the name takes the rest). */
 .col-name { width: auto; }
-.col-town { width: 10rem; }
+.col-town { width: 9rem; }
 .col-type { width: 17rem; }
 .col-status { width: 9.5rem; }
 .col-postcode { width: 6.5rem; }
 .col-region { width: 9rem; }
 .col-district { width: 9rem; }
 .col-phone { width: 8.5rem; }
-.col-advisers { width: 7.5rem; text-align: right; font-variant-numeric: tabular-nums; }
-/* Size wraps onto its own lines ("Advisers: awaiting FCA Register") rather than being cut. */
-.results td.col-advisers { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.col-advisers { width: 9rem; text-align: right; font-variant-numeric: tabular-nums; }
+/* Size: "1,234 firms" over a small "~12,345 advisers"; neither line wraps or is cut. */
+.results td.col-advisers { text-overflow: clip; }
+.size-cell { display: inline-flex; flex-direction: column; align-items: flex-end; white-space: nowrap; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.size-cell .size-sub { font-size: 11px; line-height: 1.2; }
 th.col-advisers .sort-button { margin-left: auto; }
 /* Sort by */
 .sort-menu { display: inline-flex; align-items: center; gap: 6px; }
@@ -739,6 +741,7 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .prospect-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border-strong); padding: 4px 8px 4px 0; }
 .prospect-table td { border-bottom: 1px solid var(--border); padding: 5px 8px 5px 0; vertical-align: top; }
 .prospect-table .num { text-align: right; padding-right: 16px; }
+.prospect-table .col-size { white-space: nowrap; }
 
 /* ---------- firm page: sales snapshot ---------- */
 .snapshot { margin-bottom: 4px; }

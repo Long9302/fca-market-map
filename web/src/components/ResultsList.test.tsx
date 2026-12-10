@@ -204,29 +204,44 @@ describe('optional columns', () => {
     expect(tds).not.toContain('—')
   })
 
-  it('the Size column: advisers for a firm, member firms for a network, or awaiting', () => {
+  it('the Size column: "6 advisers" for a firm, "103 firms" over "~311 advisers" for a network, full wording on hover', () => {
+    const cell = () => rows()[0].querySelectorAll('td')[3]
+    const tip = () => cell().querySelector('.size-cell')!.getAttribute('title')
     const { unmount } = draw([result({ advisers: 12 })], { columns: ['advisers'] })
-    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('12 advisers')
+    expect(cell().textContent).toBe('12 advisers')
     unmount()
     const net = draw(
-      [result({ size: { kind: 'network', members: 801, member_advisers: 4321, text: '801 member firms', secondary: null } })],
+      [result({ size: { kind: 'network', members: 103, member_advisers: 311, text: '103 member firms', secondary: null } })],
       { columns: ['advisers'] },
     )
-    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('801 member firms~4,321 advisers across members')
+    expect(cell().querySelector('.size-main')!.textContent).toBe('103 firms')
+    expect(cell().querySelector('.size-sub')).toHaveTextContent('~311 advisers')
+    expect(cell().querySelector('.size-sub')).toHaveClass('muted', 'small')
+    expect(tip()).toBe('103 member firms · about 311 advisers across members')
     net.unmount()
+    const big = draw(
+      [result({ size: { kind: 'network', members: 1234, member_advisers: 12345, text: '', secondary: null } })],
+      { columns: ['advisers'] },
+    )
+    expect(cell().textContent).toBe('1,234 firms~12,345 advisers')
+    big.unmount()
+    // A firm: one line, no "(unconfirmed)" underneath; the source is in the tooltip.
     const cf = draw(
       [result({ size: { kind: 'firm', advisers: 6, source: 'workplace_location (unconfirmed)', source_label: 'unconfirmed', text: '6 advisers' } })],
       { columns: ['advisers'] },
     )
-    // Just the count: the heading's tooltip says where counts come from.
-    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('6 advisers')
+    expect(cell().textContent).toBe('6 advisers')
+    expect(cell().querySelector('.size-sub')).toBeNull()
+    expect(tip()).toBe('6 advisers (counted from customer-facing people on the FCA Register)')
     const sizeHead = screen.getByRole('columnheader', { name: /Size/ })
+    expect(sizeHead).toHaveTextContent(/^Size/)
     expect(sizeHead.querySelector('[title]')?.getAttribute('title') ?? sizeHead.getAttribute('title')).toContain(
       'Counted from people with a customer-facing workplace on the FCA Register.',
     )
     cf.unmount()
     draw([result({ advisers: null })], { columns: ['advisers'] })
-    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('Advisers: awaiting FCA Register')
+    expect(cell().textContent).toBe('—')
+    expect(tip()).toBe('Advisers: awaiting FCA Register')
   })
 
   it.each(OPTIONAL_COLUMNS.filter((c) => c.id !== 'advisers').map((c) => [c.id, c.field] as const))(
@@ -507,11 +522,16 @@ describe('"location" wording', () => {
 })
 
 describe('Size cell layout', () => {
-  it('wraps instead of cutting the size off (no ellipsis, no nowrap)', async () => {
+  it('size lines never wrap or get cut; right-aligned tabular numbers; wide enough for "~12,345 advisers"', async () => {
     const { readFileSync } = await import('node:fs')
     const css = readFileSync(`${process.cwd()}/src/index.css`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-    const rule = css.match(/\.results td\.col-advisers\s*\{([^}]*)\}/)?.[1] ?? ''
-    expect(rule).toMatch(/white-space:\s*normal/)
-    expect(rule).toMatch(/text-overflow:\s*clip/)
+    const rule = (sel: string) => css.match(new RegExp(`(^|\\n)${sel.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`))?.[2] ?? ''
+    expect(rule('.results td.col-advisers')).toMatch(/text-overflow:\s*clip/)
+    expect(rule('.size-cell')).toMatch(/white-space:\s*nowrap/)
+    expect(rule('.size-cell')).toMatch(/tabular-nums/)
+    const col = rule('.col-advisers')
+    expect(col).toMatch(/text-align:\s*right/)
+    // 16 characters at ~0.55em plus 24px padding fit in 9rem.
+    expect(Number(/width:\s*([\d.]+)rem/.exec(col)?.[1])).toBeGreaterThanOrEqual(9)
   })
 })

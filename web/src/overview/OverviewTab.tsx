@@ -1,4 +1,4 @@
-import { SizeValue, sizeOf } from '../size'
+import { SizeCell, sizeOf } from '../size'
 import { type ReactNode, useEffect } from 'react'
 import { useMeta, useOverview, useProspects } from '../api/hooks'
 import type { BestProspects, FirmSize, ObsidianMeta, ObsidianOverview, OverviewResponse } from '../api/types'
@@ -294,8 +294,8 @@ function Prospects({
                   )}
                   <td>{[p.town && titleCase(p.town), p.region].filter(Boolean).join(', ') || <span className="muted">Not known</span>}</td>
                   {bp.by_advisers && kind !== 'expand' && (
-                    <td className="num">
-                      <SizeValue size={sizeOf(p.size, p.advisers)} inline />
+                    <td className="num col-size">
+                      <SizeCell size={sizeOf(p.size, p.advisers)} />
                     </td>
                   )}
                   {kind === 'expand' && (

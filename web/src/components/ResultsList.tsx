@@ -1,4 +1,4 @@
-import { SizeValue, sizeOf } from '../size'
+import { SizeCell, sizeOf } from '../size'
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { SearchResponse, SearchResult } from '../api/types'
 import { effectiveSort } from '../filters'
@@ -163,7 +163,7 @@ function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
     case 'phone':
       return <Clip text={r.phone} />
     case 'advisers':
-      return <SizeValue size={sizeOf(r.size, r.advisers)} noSource />
+      return <SizeCell size={sizeOf(r.size, r.advisers)} />
   }
 }
 
