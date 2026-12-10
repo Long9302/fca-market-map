@@ -12,6 +12,12 @@
 //! guess is labelled `workplace_location (unconfirmed)` on every count.
 //! A store collected from 127.0.0.1/localhost (the mock) sets
 //! `build_stat.is_mock = 1`.
+//!
+//! Snapshots (`collect --snapshot`): the latest snapshot is the current
+//! state, and every snapshot's firms, permissions, AR lists and roles go to
+//! the snapshot tables so the latest two can be compared. Current ARs of a
+//! loaded network that aren't in the seed (newly appointed or authorised
+//! firms) are loaded too, from their register replies.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -63,6 +69,11 @@ pub struct RegisterSummary {
     pub client_facing_links: usize,
     /// Set by [`finish`].
     pub firms_with_client_facing_count: usize,
+    /// Snapshot dates in the store (oldest first); the latest was loaded.
+    pub snapshots: Vec<String>,
+    /// Firms loaded from the register only: current ARs of a loaded
+    /// network that aren't in the seed.
+    pub firms_added: usize,
 }
 
 impl fmt::Display for RegisterSummary {
@@ -100,6 +111,14 @@ impl fmt::Display for RegisterSummary {
             self.links_current_not_loaded,
             self.links_previous
         )?;
+        if !self.snapshots.is_empty() {
+            writeln!(
+                f,
+                "  snapshots {} (loaded the latest); firms added from AR lists {}",
+                self.snapshots.join(", "),
+                self.firms_added
+            )?;
+        }
         write!(
             f,
             "  people {} ({} at 2+ firms), person-firm links {}, client-facing links {}, \
@@ -139,14 +158,21 @@ fn page_of(query: Option<&str>) -> u32 {
         .unwrap_or(1)
 }
 
-fn read(raw: &Path) -> Result<Replies> {
+/// The 200 replies in `raw`: one snapshot's, or raw_response's.
+fn read(raw: &Path, snapshot: Option<&str>) -> Result<Replies> {
     let conn = Connection::open_with_flags(raw, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("reading {}: {e}", raw.display()))?;
-    let mut stmt = conn.prepare(
-        "SELECT url, COALESCE(body, ''), fetched_at FROM raw_response
-         WHERE status_code = 200 ORDER BY url",
-    )?;
-    let rows = stmt.query_map([], |r| {
+    let mut stmt = conn.prepare(match snapshot {
+        Some(_) => {
+            "SELECT url, COALESCE(body, ''), fetched_at FROM snapshot_response
+             WHERE snapshot = ?1 AND status_code = 200 ORDER BY url"
+        }
+        None => {
+            "SELECT url, COALESCE(body, ''), fetched_at FROM raw_response
+             WHERE status_code = 200 AND ?1 IS NULL ORDER BY url"
+        }
+    })?;
+    let rows = stmt.query_map([snapshot], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
@@ -221,7 +247,9 @@ fn parsed(body: &str) -> Option<reply::Reply> {
 /// Load the replies in `raw` into `conn` (built from the seed). Call
 /// [`finish`] after the people have been counted.
 pub fn apply(conn: &mut Connection, raw: &Path) -> Result<RegisterSummary> {
-    let replies = read(raw)?;
+    let snapshots = crate::collect::store::snapshots(raw)
+        .map_err(|e| format!("reading {}: {e}", raw.display()))?;
+    let replies = read(raw, snapshots.last().map(String::as_str))?;
     let mut bases: Vec<&String> = replies.bases.iter().collect();
     bases.sort();
     let is_mock = !bases.is_empty()
@@ -236,11 +264,18 @@ pub fn apply(conn: &mut Connection, raw: &Path) -> Result<RegisterSummary> {
             .join(", "),
         is_mock,
         replies: replies.count,
+        snapshots: snapshots.clone(),
         ..Default::default()
     };
 
     let tx = conn.transaction()?;
     {
+        // ---- firms only on the register: new current ARs of a network ----
+        // (Only with two snapshots: collect --new-ars fetched just the ARs
+        // that are new since the previous one.)
+        if snapshots.len() >= 2 {
+            s.firms_added = add_new_ars(&tx, &replies)?;
+        }
         let loaded: HashMap<String, (Option<String>, bool)> = tx
             .prepare("SELECT frn, name, is_network FROM firm")?
             .query_map([], |r| {
@@ -554,6 +589,189 @@ pub fn apply(conn: &mut Connection, raw: &Path) -> Result<RegisterSummary> {
     }
     tx.commit()?;
     Ok(s)
+}
+
+/// Load, as firms, current ARs of a loaded network that have register
+/// details but aren't in the database (not in the seed): newly appointed or
+/// newly authorised firms. Returns how many.
+fn add_new_ars(tx: &rusqlite::Transaction, replies: &Replies) -> Result<usize> {
+    let known: HashSet<String> = tx
+        .prepare("SELECT frn FROM firm")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut ins = tx.prepare(&format!(
+        "INSERT INTO firm (frn, name, status, type, is_network, is_active, authorised_since,
+                           network_name, source)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, (SELECT name FROM firm WHERE frn = ?7), '{SOURCE_FCA}')"
+    ))?;
+    let mut added = 0;
+    for (net, pages) in &replies.ar {
+        if !known.contains(net) {
+            continue;
+        }
+        for a in pages
+            .values()
+            .filter_map(|b| parsed(b))
+            .flat_map(|r| reply::appointed_reps(&r))
+            .filter(|a| a.current)
+        {
+            if known.contains(&a.frn) {
+                continue;
+            }
+            let Some(d) = replies
+                .firm
+                .get(&a.frn)
+                .and_then(|b| parsed(b))
+                .as_ref()
+                .and_then(reply::firm_details)
+            else {
+                continue;
+            };
+            let n = ins.execute(params![
+                a.frn,
+                d.name.or(a.name.clone()),
+                d.status,
+                firm_type(d.status.as_deref(), false),
+                d.status.as_deref().map(|st| is_active(Some(st))),
+                d.status_effective_date,
+                net,
+            ]);
+            match n {
+                Ok(_) => added += 1,
+                // On two lists: added once.
+                Err(rusqlite::Error::SqliteFailure(e, _))
+                    if e.code == rusqlite::ErrorCode::ConstraintViolation => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(added)
+}
+
+/// A firm on a snapshot: name, status, authorised since.
+pub type SnapshotFirm = (Option<String>, Option<String>, Option<String>);
+/// An AR list row: network, member, current, effective from, effective to.
+pub type SnapshotAr = (String, String, bool, Option<String>, Option<String>);
+
+/// One snapshot's facts, for comparing snapshots.
+#[derive(Debug, Default)]
+pub struct SnapshotFacts {
+    /// FRN -> (name, status, authorised since) for firms on the register.
+    pub firms: BTreeMap<String, SnapshotFirm>,
+    pub permissions: Vec<(String, String)>,
+    /// (network, member, current, effective from, effective to).
+    pub ar: Vec<SnapshotAr>,
+    pub roles: Vec<super::people::SnapshotRole>,
+}
+
+fn facts(replies: &Replies) -> SnapshotFacts {
+    let mut f = SnapshotFacts::default();
+    for (frn, body) in &replies.firm {
+        if let Some(d) = parsed(body).as_ref().and_then(reply::firm_details) {
+            f.firms
+                .insert(frn.clone(), (d.name, d.status, d.status_effective_date));
+        }
+    }
+    for (frn, body) in &replies.permissions {
+        if f.firms.contains_key(frn) {
+            for p in parsed(body)
+                .map(|r| reply::permissions(&r))
+                .unwrap_or_default()
+            {
+                f.permissions.push((frn.clone(), p.name));
+            }
+        }
+    }
+    for (net, pages) in &replies.ar {
+        for a in pages
+            .values()
+            .filter_map(|b| parsed(b))
+            .flat_map(|r| reply::appointed_reps(&r))
+        {
+            f.ar.push((
+                net.clone(),
+                a.frn,
+                a.current,
+                a.effective_from,
+                a.effective_to,
+            ));
+        }
+    }
+    let people: HashMap<String, reply::Individual> = replies
+        .person
+        .iter()
+        .filter_map(|(irn, b)| Some((irn.clone(), parsed(b).as_ref().and_then(reply::individual)?)))
+        .collect();
+    for (frn, pages) in &replies.individuals {
+        let Some((Some(name), _, _)) = f.firms.get(frn) else {
+            continue;
+        };
+        let mut here = HashSet::new();
+        for body in pages.values() {
+            for p in parsed(body)
+                .map(|r| reply::individuals(&r))
+                .unwrap_or_default()
+            {
+                if !here.insert(p.irn.clone()) {
+                    continue;
+                }
+                let works_here = people
+                    .get(&p.irn)
+                    .and_then(|d| d.workplace_firm.as_deref())
+                    .is_some_and(|w| name_key(w) == name_key(name));
+                f.roles.push(super::people::SnapshotRole {
+                    irn: p.irn,
+                    frn: frn.clone(),
+                    role: None,
+                    is_client_facing: works_here,
+                    status: p.status,
+                });
+            }
+        }
+    }
+    f.roles.sort();
+    f.roles.dedup();
+    f
+}
+
+/// Every snapshot in `raw` into the snapshot tables (firm_snapshot,
+/// permission_snapshot, ar_snapshot); returns each snapshot's roles, oldest
+/// first, for the role snapshots.
+pub fn load_snapshots(
+    conn: &Connection,
+    raw: &Path,
+    dates: &[String],
+) -> Result<Vec<(String, Vec<super::people::SnapshotRole>)>> {
+    let mut out = Vec::new();
+    for date in dates {
+        let f = facts(&read(raw, Some(date))?);
+        let mut ins_firm = conn.prepare(
+            "INSERT INTO firm_snapshot (snapshot_date, frn, name, status, authorised_since)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (frn, (name, status, since)) in &f.firms {
+            ins_firm.execute(params![date, frn, name, status, since])?;
+        }
+        let mut ins_perm = conn.prepare(
+            "INSERT OR IGNORE INTO permission_snapshot (snapshot_date, frn, permission)
+             VALUES (?1, ?2, ?3)",
+        )?;
+        for (frn, p) in &f.permissions {
+            ins_perm.execute(params![date, frn, p])?;
+        }
+        // A member current and previous on one list: current wins.
+        let mut ins_ar = conn.prepare(
+            "INSERT INTO ar_snapshot (snapshot_date, network_frn, member_frn, is_current,
+                                      effective_from, effective_to)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT DO UPDATE SET is_current = MAX(is_current, excluded.is_current)",
+        )?;
+        for (net, member, current, from, to) in &f.ar {
+            ins_ar.execute(params![date, net, member, current, from, to])?;
+        }
+        out.push((date.clone(), f.roles));
+    }
+    Ok(out)
 }
 
 /// After the people are counted: label the counts as Workplace Location

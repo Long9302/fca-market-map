@@ -134,6 +134,11 @@ pub struct CrawlOptions {
     pub extras: bool,
     /// Only the first N firms (networks' AR lists are still all fetched).
     pub limit: Option<usize>,
+    /// With a snapshot: also crawl, as firms, current appointed
+    /// representatives on the networks' AR lists that aren't in the FRN list
+    /// and weren't current on the previous snapshot's lists (newly appointed
+    /// or newly authorised firms), after the listed firms.
+    pub new_ars: bool,
 }
 
 impl CrawlOptions {
@@ -162,6 +167,8 @@ pub struct CrawlStats {
     /// Stopped early by Ctrl+C.
     pub interrupted: bool,
     pub run_id: i64,
+    /// Current ARs not in the FRN list, crawled as firms (--new-ars).
+    pub new_ars: usize,
 }
 
 impl fmt::Display for CrawlStats {
@@ -282,14 +289,23 @@ impl Crawler<'_> {
         Ok(Paged::Pages(pages))
     }
 
-    /// Every page of a network's AR list. Returns false if stopped.
-    async fn network(&mut self, frn: &str) -> Result<bool> {
+    /// Every page of a network's AR list: its current ARs' FRNs, or None
+    /// if stopped.
+    async fn network(&mut self, frn: &str) -> Result<Option<Vec<String>>> {
         match self.fetch_paged(&ar_path(frn)).await? {
-            Paged::Pages(_) => {
+            Paged::Pages(pages) => {
                 self.stats.networks += 1;
-                Ok(true)
+                Ok(Some(
+                    pages
+                        .iter()
+                        .filter_map(|b| reply::parse(b))
+                        .flat_map(|r| reply::appointed_reps(&r))
+                        .filter(|a| a.current)
+                        .map(|a| a.frn)
+                        .collect(),
+                ))
             }
-            Paged::Stopped => Ok(false),
+            Paged::Stopped => Ok(None),
         }
     }
 
@@ -369,14 +385,44 @@ pub async fn crawl(
         seen_people: HashSet::new(),
     };
     let networks: BTreeSet<&String> = networks.iter().collect();
-    let firms = opts.firms(frns);
+    let mut firms: Vec<String> = opts.firms(frns).to_vec();
     let result = async {
         tracing::info!("AR lists of {} networks", networks.len());
+        let listed: HashSet<&String> = frns.iter().collect();
+        let mut new_ars = BTreeSet::new();
         for frn in &networks {
-            if !crawler.network(frn).await? {
-                crawler.stats.interrupted = true;
-                return Ok(());
+            match crawler.network(frn).await? {
+                Some(current) if opts.new_ars => {
+                    let before: HashSet<String> = store
+                        .previous_ar_pages(frn)?
+                        .iter()
+                        .filter_map(|b| reply::parse(b))
+                        .flat_map(|r| reply::appointed_reps(&r))
+                        .filter(|a| a.current)
+                        .map(|a| a.frn)
+                        .collect();
+                    if !before.is_empty() {
+                        new_ars.extend(
+                            current
+                                .into_iter()
+                                .filter(|a| !listed.contains(a) && !before.contains(a)),
+                        );
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    crawler.stats.interrupted = true;
+                    return Ok(());
+                }
             }
+        }
+        if opts.new_ars {
+            tracing::info!(
+                "{} current ARs not in the FRN list: crawled too",
+                new_ars.len()
+            );
+            crawler.stats.new_ars = new_ars.len();
+            firms.extend(new_ars);
         }
         for (i, frn) in firms.iter().enumerate() {
             if i % 250 == 0 {

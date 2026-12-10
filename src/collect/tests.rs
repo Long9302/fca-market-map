@@ -411,7 +411,7 @@ async fn an_ar_page_with_both_lists_null_is_the_last_page() {
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
     let mut c = crawler(&client, &store, &stop);
-    assert!(c.network("100004").await.unwrap());
+    assert!(c.network("100004").await.unwrap().is_some());
     assert_eq!(client.requests_made(), 1);
     assert_eq!(c.stats.networks, 1);
 }
@@ -571,6 +571,7 @@ async fn extras_and_limit() {
     let opts = CrawlOptions {
         extras: true,
         limit: Some(1),
+        ..Default::default()
     };
     let networks: HashSet<String> = ["9".to_string()].into();
     crawl(&client, &store, &frns, &networks, opts, &stop)
@@ -917,6 +918,7 @@ async fn plan_counts_unsaved_urls_without_requests() {
         CrawlOptions {
             extras: true,
             limit: Some(1),
+            ..Default::default()
         },
         4,
     )

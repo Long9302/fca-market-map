@@ -52,6 +52,15 @@ enum Command {
         /// the real register]
         #[arg(long)]
         base_url: Option<String>,
+        /// Collect a dated snapshot (YYYY-MM-DD), kept apart from other
+        /// snapshots: everything is fetched again for it, and builds compare
+        /// the latest two
+        #[arg(long)]
+        snapshot: Option<String>,
+        /// Also crawl current appointed representatives on the networks' AR
+        /// lists that aren't in the FRN list (new firms)
+        #[arg(long)]
+        new_ars: bool,
     },
     /// Build data/market.sqlite from the seed JSON
     Build {
@@ -148,9 +157,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             extras,
             limit,
             base_url,
+            snapshot,
+            new_ars,
         } => {
-            let opts = collect::CrawlOptions { extras, limit };
-            run_collect(frns.as_deref(), raw, &db, plan, opts, base_url).await?
+            let opts = collect::CrawlOptions {
+                extras,
+                limit,
+                new_ars,
+            };
+            run_collect(frns.as_deref(), raw, &db, plan, opts, base_url, snapshot).await?
         }
         Command::Build {
             out,
@@ -188,6 +203,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 postcodes_base_url: build::geocode::POSTCODES_IO.to_string(),
                 fca,
                 onboarded: onboarded::Source::from_env(|k| std::env::var(k).ok())?,
+                events: std::env::var("EVENTS_FILE")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from),
             };
             let summary = build::run(&opts).await?;
             println!("Built {}\n{summary}", opts.out.display());
@@ -252,6 +271,7 @@ async fn run_collect(
     plan: bool,
     opts: collect::CrawlOptions,
     base_url: Option<String>,
+    snapshot: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let env = |name: &str| std::env::var(name).ok();
     let config = fca::FcaConfig::from_lookup(base_url, env)?;
@@ -277,7 +297,10 @@ async fn run_collect(
         None => collect::db_frns(db)?,
     };
     let networks = collect::network_frns(db)?;
-    let store = collect::store::RawStore::open(&raw)?;
+    let store = match &snapshot {
+        Some(date) => collect::store::RawStore::open_snapshot(&raw, date)?,
+        None => collect::store::RawStore::open(&raw)?,
+    };
     if let Some(url) = store.foreign_url(base.as_str())? {
         return Err(format!(
             "{} holds replies from another source ({url}); use a separate --raw for {base}",
@@ -286,11 +309,15 @@ async fn run_collect(
         .into());
     }
     println!(
-        "{} ({}): {} requests a second, into {}",
+        "{} ({}): {} requests a second, into {}{}",
         base,
         if local { "local mock" } else { "FCA Register" },
         config.limits.per_second,
-        raw.display()
+        raw.display(),
+        snapshot
+            .as_deref()
+            .map(|d| format!(" (snapshot {d})"))
+            .unwrap_or_default()
     );
     if plan {
         let p = collect::plan(

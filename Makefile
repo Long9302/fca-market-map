@@ -8,7 +8,7 @@ export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
 NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
-.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check metabase-mock-data mock-metabase collect-mock build-mock dev-mock check-mock
+.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check metabase-mock-data mock-metabase collect-mock build-mock dev-mock check-mock mock-data-snapshots collect-mock-snapshots
 
 setup:
 	$(CARGO) fetch
@@ -27,7 +27,8 @@ collect:
 	$(CARGO) run --release -- collect --frns $(or $(FRNS),data/frns.txt) $(ARGS)
 
 build:
-	$(CARGO) run -- build --seed data/gtm-firms-firm-only.json
+	test -f $(EVENTS) || cp tests/fixtures/events/events-sample.csv $(EVENTS)
+	EVENTS_FILE=$(EVENTS) $(CARGO) run -- build --seed data/gtm-firms-firm-only.json
 
 # Mock FCA Register (made-up test data) from data/mock-kit: replies, wiremock
 # mappings, manifest.json and TODO.md in data/mock-fca (never committed).
@@ -54,7 +55,28 @@ collect-mock:
 
 build-mock:
 	test -f $(MB_LIST) || python3 generator/gen_metabase.py
-	ONBOARDED_SOURCE=mock $(CARGO) run -- build --fca data/raw-mock.sqlite --out data/market-mock.sqlite --offline
+	test -f $(EVENTS) || cp tests/fixtures/events/events-sample.csv $(EVENTS)
+	ONBOARDED_SOURCE=mock EVENTS_FILE=$(EVENTS) $(CARGO) run -- build --fca data/raw-mock.sqlite --out data/market-mock.sqlite --offline
+
+# Two monthly snapshots of the mock register, for change detection
+# (Notifications): 10 Nov 2026 (data/mock-fca) and 10 Dec 2026
+# (data/mock-fca-2026-12, made-up changes from November; needs the mock
+# Metabase list for which firms are customers). Each is collected as its own
+# snapshot into data/raw-mock.sqlite; build-mock then loads the latest and
+# compares the two.
+SNAP_PREV = 2026-11-10
+SNAP_LATEST = 2026-12-10
+mock-data-snapshots:
+	test -f data/mock-fca/manifest.json || python3 generator/gen_mock.py
+	test -f $(MB_LIST) || python3 generator/gen_metabase.py
+	python3 generator/gen_mock.py --as-of $(SNAP_LATEST)
+
+collect-mock-snapshots: mock-data-snapshots
+	MOCK_DIR=data/mock-fca ./scripts/collect_mock.sh --snapshot $(SNAP_PREV) --new-ars
+	MOCK_DIR=data/mock-fca-2026-12 ./scripts/collect_mock.sh --snapshot $(SNAP_LATEST) --new-ars
+
+# Sample adviser events (invented) for event_nearby notifications.
+EVENTS = data/events-sample.csv
 
 # Mock Metabase "Onboarded firms by FRN" (made-up: random seed picks, never
 # a customer list) in data/metabase-mock/out/metabase (never committed).

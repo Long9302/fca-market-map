@@ -95,6 +95,14 @@ export function useFilteredTotal(filters: Filters): number | undefined {
 }
 
 /** What the database holds: is it the demo, are advisers counted. */
+export function useNotifications() {
+  return useQuery({
+    queryKey: ['notifications'],
+    queryFn: ({ signal }) => api.notifications(signal),
+    staleTime: 60_000,
+  })
+}
+
 export function useMeta() {
   return useQuery({ queryKey: ['meta'], queryFn: ({ signal }) => api.meta(signal), staleTime: 60_000 })
 }

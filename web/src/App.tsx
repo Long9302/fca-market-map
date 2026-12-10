@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useFirm } from './api/hooks'
+import { useFirm, useNotifications } from './api/hooks'
 import { Banner } from './components/Banner'
 import { ExportButton } from './components/ExportButton'
 import { PeopleExportButton } from './components/PeopleExportButton'
@@ -15,6 +15,8 @@ import { FirmPage } from './pages/FirmPage'
 import { PersonPage } from './pages/PersonPage'
 import { ListPage } from './pages/ListPage'
 import { NotFound } from './pages/NotFound'
+import { NotificationsPage } from './pages/NotificationsPage'
+import { unreadCount, useReadState } from './notifications/state'
 import { TAB_PATHS, type Tab, matchRoute, navigate, useLocation } from './router'
 
 const VIEW_NAMES: Record<Tab, string> = { list: 'Search', map: 'Map', overview: 'Overview' }
@@ -34,6 +36,9 @@ export default function App() {
   const nav = useRef<ListNav>(null)
   const onList = route.page === 'list'
   const [collapsed, setCollapsed] = useState(initiallyCollapsed)
+  const notifications = useNotifications()
+  const readState = useReadState()
+  const unread = notifications.data ? unreadCount(notifications.data.items, readState) : 0
 
   // Off the list page, the search box and back links use the last list query.
   // The map's position stays with the map (its URL and sessionStorage).
@@ -75,7 +80,9 @@ export default function App() {
       ? [{ label: 'Firms', href: TAB_PATHS.list + listSearchNow }, { label: VIEW_NAMES[route.tab] }]
       : route.page === 'firm'
         ? [{ label: 'Firms', href: firmsHref }, { label: <FirmName frn={route.frn} /> }]
-        : [{ label: 'Firms', href: firmsHref }, { label: 'Not found' }]
+        : route.page === 'notifications'
+          ? [{ label: 'Firms', href: firmsHref }, { label: 'Notifications' }]
+          : [{ label: 'Firms', href: firmsHref }, { label: 'Not found' }]
 
   const actions =
     route.page === 'list' ? (
@@ -92,7 +99,13 @@ export default function App() {
 
   return (
     <div className={collapsed ? 'shell shell-collapsed' : 'shell'}>
-      <Sidebar current={onList ? route.tab : null} search={listSearchNow} collapsed={collapsed} onToggle={toggleSidebar} />
+      <Sidebar
+        current={onList ? route.tab : route.page === 'notifications' ? 'notifications' : null}
+        search={listSearchNow}
+        collapsed={collapsed}
+        onToggle={toggleSidebar}
+        unread={unread}
+      />
       <div className="shell-main">
         <header className="chrome">
           <TopBar
@@ -122,6 +135,7 @@ export default function App() {
         )}
         {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} />}
         {route.page === 'person' && <PersonPage key={route.irn} irn={route.irn} />}
+        {route.page === 'notifications' && <NotificationsPage />}
         {route.page === 'not-found' && <NotFound />}
       </div>
     </div>

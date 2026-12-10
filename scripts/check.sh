@@ -657,6 +657,11 @@ PY
     fetch "/api/overview" "$TMP/o.json" >/dev/null
     check "overview: no repeated networks list (coverage by network stays)" "False True" \
         "$(json "$TMP/o.json" "'top_networks' in d, 'coverage_by_network' in d['obsidian']" | tr -d "(),")"
+    # Notifications: the seed has no FCA Register snapshots, so only
+    # account (signup_stalled) and event notifications can appear.
+    fetch "/api/notifications" "$TMP/n.json" >/dev/null
+    check "notifications on the seed: no snapshots, says why; only signup_stalled / event_nearby" "None yes yes" \
+        "$(json "$TMP/n.json" "d['snapshots'], 'yes' if d['reason'].startswith('Notifications need two FCA Register snapshots') else 'no', 'yes' if all(i['type'] in ('signup_stalled', 'event_nearby') for i in d['items']) else 'no'" | tr -d "(),'")"
     # (With no list there are no statuses to count, only coverage of 0.)
     check "Obsidian coverage adds up: firms, by status, by region (firms, customers)" "yes" \
         "$(json "$TMP/o.json" "'yes' if (lambda ob, t: ob['firms'] == t and (sum(x['count'] for x in ob['by_status']) == t or not ob['available']) and sum(r['firms'] for r in ob['coverage_by_region']) == t and sum(r['customers'] for r in ob['coverage_by_region']) == ob['customers'])(d['obsidian'], d['total']) else 'no'")"

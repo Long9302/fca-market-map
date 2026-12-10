@@ -22,6 +22,8 @@ export interface Filters {
   obsidian?: string[]
   /** A firm's FRN: placed firms within 10 miles of it. */
   near?: string
+  /** An event's id (from Notifications): placed firms within 20 miles of it. */
+  event?: number
 }
 
 export type ProspectsValue = boolean | 'winback' | 'expand'
@@ -142,6 +144,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
     .map((v) => v.trim().toLowerCase())
     .filter((v) => v in OBSIDIAN_LABELS)
   const near = p.get('near')?.trim()
+  const event = Number(p.get('event'))
   return {
     q: p.get('q')?.trim() ?? '',
     page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
@@ -161,6 +164,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       ...(changes.length ? { network_change: changes } : {}),
       ...(obsidian.length ? { obsidian } : {}),
       ...(near && /^[A-Za-z0-9-]{1,20}$/.test(near) ? { near } : {}),
+      ...(Number.isInteger(event) && event > 0 ? { event } : {}),
     },
   }
 }
@@ -177,6 +181,7 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   for (const v of f.network_change ?? []) p.append('network_change', v)
   for (const v of f.obsidian ?? []) p.append('obsidian', v)
   if (f.near) p.set('near', f.near)
+  if (f.event) p.set('event', String(f.event))
   return p
 }
 
@@ -201,6 +206,7 @@ export function activeFilterCount(f: Filters): number {
     (f.prospects ? 1 : 0) +
     (f.network_change?.length ?? 0) +
     (f.obsidian?.length ?? 0) +
-    (f.near ? 1 : 0)
+    (f.near ? 1 : 0) +
+    (f.event ? 1 : 0)
   )
 }

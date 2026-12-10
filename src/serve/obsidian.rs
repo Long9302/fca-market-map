@@ -47,19 +47,32 @@ pub const FACET_JOIN_SQL: &str = "JOIN obsidian_status os ON os.frn = f.frn";
 /// so this is the equirectangular distance (exact to well under 0.1% at 10
 /// miles) with cos(mean latitude) from its Taylor series, compared squared.
 pub fn near_sql() -> String {
+    radius_sql(
+        "firm c WHERE c.frn = ? AND c.has_location = 1 AND f.frn <> c.frn",
+        NEARBY_MILES,
+    )
+}
+
+/// Placed firms (`f`) within `miles` of the place `c` that `from` picks:
+/// "<table> c WHERE <conditions>", with latitude and longitude on `c`.
+pub fn radius_sql(from: &str, miles: f64) -> String {
     const RAD: f64 = std::f64::consts::PI / 180.0;
     // Earth's mean radius in miles, as crate::geo uses.
     const R: f64 = 3958.8;
-    let max = (NEARBY_MILES / R) * (NEARBY_MILES / R);
+    let max = (miles / R) * (miles / R);
+    // A box first (a degree of latitude is ~69 miles; longitude ~43 at 51N,
+    // ~35 at 60N), so the index narrows it.
+    let dlat = miles / 69.0 + 0.01;
+    let dlon = miles / 30.0 + 0.01;
     let m = format!("((f.latitude + c.latitude) * {half})", half = RAD / 2.0);
     let cos = format!(
         "(1 - {m}*{m}/2 + {m}*{m}*{m}*{m}/24 - {m}*{m}*{m}*{m}*{m}*{m}/720 + {m}*{m}*{m}*{m}*{m}*{m}*{m}*{m}/40320)"
     );
     format!(
-        "EXISTS (SELECT 1 FROM firm c WHERE c.frn = ? AND c.has_location = 1
-           AND f.has_location = 1 AND f.frn <> c.frn
-           AND f.latitude BETWEEN c.latitude - 0.2 AND c.latitude + 0.2
-           AND f.longitude BETWEEN c.longitude - 0.4 AND c.longitude + 0.4
+        "EXISTS (SELECT 1 FROM {from} AND c.latitude IS NOT NULL
+           AND f.has_location = 1
+           AND f.latitude BETWEEN c.latitude - {dlat} AND c.latitude + {dlat}
+           AND f.longitude BETWEEN c.longitude - {dlon} AND c.longitude + {dlon}
            AND ((f.latitude - c.latitude) * {RAD}) * ((f.latitude - c.latitude) * {RAD})
              + ({cos} * (f.longitude - c.longitude) * {RAD}) * ({cos} * (f.longitude - c.longitude) * {RAD})
              <= {max})"

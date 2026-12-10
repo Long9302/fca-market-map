@@ -2,6 +2,7 @@
 """Generate a mock copy of the FCA Register API (V0.1) from the internal seed.
 
     python3 generator/gen_mock.py [--seed-file F] [--out DIR] [--limit N] [--random-seed S]
+                                  [--as-of YYYY-MM-DD] [--onboarded FILE]
 
 Follows data/mock-kit/README.md: one JSON reply per request under
 __files/services/V0.1/..., wiremock stub mappings under mappings/,
@@ -16,6 +17,13 @@ Facts kept from the seed: FRN, name, status, network, address, postcode,
 town and website. Everything else is made up and marked so in TODO.md.
 Never copied: phone numbers (made up from Ofcom's drama ranges), people
 (made up), emails (none anywhere).
+
+Snapshots: the default output is the register as of 10 Nov 2026
+(BASE_AS_OF). `--as-of` a later date gives the next month from it (into
+data/mock-fca-YYYY-MM): the same firms and people, then a fixed set of
+made-up changes (CHANGES), so change detection has something to find.
+Customers for those changes come from the mock Metabase list (--onboarded),
+itself random picks from the seed.
 """
 
 import argparse
@@ -34,6 +42,32 @@ DEFAULT_RANDOM_SEED = 20251201
 BASE = "https://register.fca.org.uk/services/V0.1"
 # Fixed so output never depends on the day it ran.
 SYSTEM_TIMESTAMP = "01/12/2026 09:00"
+# The default output's snapshot date (its manifest's "as_of").
+BASE_AS_OF = datetime.date(2026, 11, 10)
+DEFAULT_ONBOARDED = "data/metabase-mock/out/metabase/onboarded-firms.json"
+# What a later snapshot changes (people moving firm; team moves of
+# TEAM_SIZE people; firms joining and leaving networks; ...). Each change
+# touches its own firms, so every kind can be counted on its own.
+CHANGES = {
+    "moves_customer_to_non_customer": 10,
+    "moves_non_customer_to_customer": 5,
+    "moves_other": 19,
+    "team_moves": 2,
+    "new_firms": 5,
+    "firms_left_network": 4,
+    "firms_joined_network": 4,
+    "joined_customer_network": 2,
+    "new_permissions": 6,
+    "customers_losing": 3,
+    "customers_gaining": 3,
+}
+TEAM_SIZE = 3
+# Made-up newly authorised firms: FRNs from 9950001 (beyond any real FRN,
+# like the made-up previous ARs from 9900001).
+NEW_FRN_START = 9950001
+SCOPE_SERVICES = {"ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"}
+REMOVED_STATUSES = {"no longer authorised", "no longer registered as an appointed representative",
+                    "authorised - applied to cancel"}
 
 # Status codes and messages as the samples give them.
 OK = "FSR-API-02-01-00"
@@ -337,13 +371,19 @@ def build(args):
             elif x < 0.05:
                 joined_on[a] = days_before(r, 0, 180)
 
+    # A later snapshot: the changes since BASE_AS_OF (no-op for the base).
+    later = None
+    if args.as_of > BASE_AS_OF:
+        later = apply_changes(args, firms, people, staff, members, joined_on)
+    timestamp = args.as_of.strftime("%d/%m/%Y 09:00") if later else SYSTEM_TIMESTAMP
+
     fake_frn = FAKE_FRN_START
     made_up_previous = 0
     for frn, f in firms.items():
         r = rng_for(seed_rng, "firm", frn)
         name = clean(f.get("name"))
-        status = status_of(f.get("regulatoryStatus"))
-        services = set(f.get("services") or [])
+        status = status_of(f.get("_status") or f.get("regulatoryStatus"))
+        services = set(f.get("services") or []) | set(f.get("_new_services") or [])
         firm_url = f"{BASE}/Firm/{frn}"
         p = f"services/V0.1/Firm/{frn}"
         up = f"/services/V0.1/Firm/{frn}"
@@ -361,9 +401,9 @@ def build(args):
             "Waivers": f"{firm_url}/Waivers",
             "Exclusions": f"{firm_url}/Exclusions",
             "DisciplinaryHistory": f"{firm_url}/DisciplinaryHistory",
-            "System Timestamp": SYSTEM_TIMESTAMP,
+            "System Timestamp": timestamp,
             "Exceptional Info Details": [],
-            "Status Effective Date": date(r),
+            "Status Effective Date": f.get("_authorised_on") or date(r),
             "E-Money Agent Status": "",
             "PSD / EMD Effective Date": "",
             "Client Money Permission": "",
@@ -447,9 +487,20 @@ def build(args):
                 row["[NotinUse] Insurance Distribution"] = "true" if ins else "false"
                 return row
             current = [ar_row(a, clean(firms[a].get("name")), date(r),
-                              "INSURANCE" in set(firms[a].get("services") or [])) for a in m["current"]]
+                              "INSURANCE" in set(firms[a].get("services") or []))
+                       for a in m["current"]]
             for row in current:  # after the draws above, so they stay the same
                 row["Effective Date"] = joined_on.get(row["FRN"], row["Effective Date"])
+            left_rows = []
+            if later:  # its own stream, so the base rows above don't change
+                lr = rng_for(seed_rng, "later-ar", args.as_of, frn)
+                gone = later["left"].get(frn, {})
+                left_rows = [dict(row, **{"Termination Date": gone[row["FRN"]]}) for row in current
+                             if row["FRN"] in gone]
+                current = [row for row in current if row["FRN"] not in gone]
+                for a, eff in later["joined"].get(frn, []):
+                    current.append(ar_row(a, clean(firms[a].get("name")), eff,
+                                          "INSURANCE" in set(firms[a].get("services") or []), rr=lr))
             previous = []
             for a in m["previous"]:
                 eff = date(r, 2002, 2018)
@@ -465,6 +516,14 @@ def build(args):
             for a, eff, term in moved_from.get(frn, []):
                 previous.append(ar_row(a, clean(firms[a].get("name")), eff,
                                        "INSURANCE" in set(firms[a].get("services") or []), term, rr=mr))
+            for row in left_rows:  # keys in the same order as ar_row's
+                term = row.pop("Termination Date")
+                rebuilt = {}
+                for k, v in row.items():
+                    rebuilt[k] = v
+                    if k == "Effective Date":
+                        rebuilt["Termination Date"] = term
+                previous.append(rebuilt)
             pages = max(-(-len(current) // AR_PAGE), -(-len(previous) // AR_PAGE), 1)
             for n in range(1, pages + 1):
                 cur = current[(n - 1) * AR_PAGE: n * AR_PAGE]
@@ -597,6 +656,9 @@ def build(args):
         ("appointed_representatives_switched_network", sum(len(v) for v in moved_from.values())),
         ("appointed_representatives_joined_recently", len(joined_on)),
         ("network_moves_as_at", AS_AT.isoformat()),
+        ("as_of", args.as_of.isoformat()),
+        ("previous_as_of", BASE_AS_OF.isoformat() if later else None),
+        ("changes", later["summary"] if later else None),
         ("people", len(people)),
         ("people_at_two_firms", sum(1 for q in people if len(q["firms"]) > 1)),
         ("search_queries", dict(search_counts)),
@@ -605,6 +667,163 @@ def build(args):
         ("mappings", len(mappings)),
     ])
     return files, mappings, manifest
+
+
+# ---------- a later snapshot ----------
+
+def is_loaded(f):
+    """As the build decides (build::is_loaded): in scope and current."""
+    st = clean(f.get("regulatoryStatus")).lower()
+    return SCOPE_SERVICES <= set(f.get("services") or []) and st != "" and st not in REMOVED_STATUSES
+
+
+def load_onboarded(path):
+    """FRN -> Obsidian status from the mock Metabase list."""
+    try:
+        rows = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        sys.exit(f"--as-of needs the mock onboarded list {path} (make metabase-mock-data): {e}")
+    return {clean(str(r.get("frn"))): clean(r.get("obsidian_status")).upper() for r in rows}
+
+
+def apply_changes(args, firms, people, staff, members, joined_on):
+    """The changes from BASE_AS_OF to args.as_of, made to the model in place
+    (people moved, added and removed; firm statuses, services and dates set
+    through "_" keys). Returns the network changes for the AR lists and a
+    summary for the manifest. Every pick is from its own random stream and
+    each firm takes part in at most one change."""
+    r = rng_for(args.random_seed, "later", args.as_of)
+    period = (args.as_of - BASE_AS_OF).days
+    on = lambda: (args.as_of - datetime.timedelta(days=between(r, 0, period - 1))).strftime("%d/%m/%Y")
+    onboarded = load_onboarded(args.onboarded)
+    networks = {n for n, m in members.items() if n in firms and (m["current"] or m["previous"])}
+    in_network = {a for m in members.values() for a in m["current"]}
+    loaded = [frn for frn, f in firms.items() if not f.get("_created_network") and frn not in networks and is_loaded(f)]
+    customers = sorted(frn for frn in loaded if onboarded.get(frn) == "CUSTOMER")
+    others = sorted(frn for frn in loaded if frn not in onboarded)
+    used = set()
+
+    def movable(frn):
+        """People only at this firm (so it's their workplace), in list order."""
+        return [p for p in staff[frn] if p["firms"] == [frn]]
+
+    def take(pool, n, need=0, ok=lambda f: True):
+        """n unused firms from pool with at least `need` movable people."""
+        choice = [f for f in pool if f not in used and len(movable(f)) >= need and ok(f)]
+        r.shuffle(choice)
+        if len(choice) < n:
+            sys.exit(f"--as-of: only {len(choice)} firms to pick from, need {n}")
+        out = sorted(choice[:n])
+        used.update(out)
+        return out
+
+    def move(p, src, dst):
+        staff[src].remove(p)
+        p["firms"] = [dst]
+        staff[dst].append(p)
+
+    moves = []  # (irn, from, to)
+
+    def single(srcs, dsts):
+        for a, b in zip(srcs, dsts):
+            p = pick(r, movable(a))
+            move(p, a, b)
+            moves.append((p["irn"], a, b))
+
+    n = CHANGES["moves_customer_to_non_customer"]
+    single(take(customers, n, 2), take(others, n))
+    n = CHANGES["moves_non_customer_to_customer"]
+    single(take(others, n, 2), take(customers, n))
+    n = CHANGES["moves_other"]
+    single(take(others, n, 2), take(others, n))
+    teams = []
+    for src, dst in zip(take(others, CHANGES["team_moves"], TEAM_SIZE + 1), take(others, CHANGES["team_moves"])):
+        for p in movable(src)[:TEAM_SIZE]:
+            move(p, src, dst)
+            moves.append((p["irn"], src, dst))
+        teams.append((src, dst))
+
+    # Customers losing advisers (they leave the register) or gaining new ones.
+    next_irn = len(people) + 1
+    losing, gaining = [], []
+    for frn in take(customers, CHANGES["customers_losing"], 6):
+        gone = movable(frn)[: between(r, 3, 4)]
+        for p in gone:
+            staff[frn].remove(p)
+            people.remove(p)
+        losing.append((frn, len(gone)))
+
+    def hire(frn, k):
+        nonlocal next_irn
+        for _ in range(k):
+            p = {"irn": f"EXM{next_irn:05d}", "first": pick(r, FIRST_NAMES), "last": pick(r, SURNAMES),
+                 "status": PERSON_STATUSES[0], "firms": [frn]}
+            next_irn += 1
+            people.append(p)
+            staff[frn].append(p)
+
+    for frn in take(customers, CHANGES["customers_gaining"]):
+        k = between(r, 3, 4)
+        hire(frn, k)
+        gaining.append((frn, k))
+
+    # Network moves, dated in the period (the AR lists' Effective and
+    # Termination Dates).
+    left = collections.defaultdict(dict)  # network -> {member: termination}
+    for frn in take(sorted(in_network & set(loaded)), CHANGES["firms_left_network"]):
+        net = next(n for n in sorted(networks) if frn in members[n]["current"])
+        left[net][frn] = on()
+        firms[frn]["_status"] = "Authorised"
+    joined = collections.defaultdict(list)  # network -> [(member, effective)]
+    customer_networks = sorted(n for n in networks if onboarded.get(n) == "CUSTOMER")
+    plain_networks = sorted(n for n in networks if n not in onboarded)
+    das = [f for f in others if f not in in_network and status_of(firms[f].get("regulatoryStatus")) == "Authorised"]
+    joiners = take(das, CHANGES["firms_joined_network"])
+    for i, frn in enumerate(joiners):
+        pool = customer_networks if i < CHANGES["joined_customer_network"] else plain_networks
+        net = pick(r, pool)
+        joined[net].append((frn, on()))
+        firms[frn]["_status"] = "Appointed Representative"
+
+    # New permissions: mortgage advice.
+    perms = take(others, CHANGES["new_permissions"], ok=lambda f: "MORTGAGES" not in (firms[f].get("services") or []))
+    for frn in perms:
+        firms[frn]["_new_services"] = ["MORTGAGES"]
+
+    # Newly authorised firms: appointed representatives of a network, placed
+    # at an existing firm's postcode (so the postcode cache has it).
+    placed = [f for f in loaded if f not in used and postcode_of(firms[f]) and town_of(firms[f])]
+    new_firms = []
+    for i in range(CHANGES["new_firms"]):
+        frn = str(NEW_FRN_START + i)
+        at = firms[pick(r, placed)]
+        when = on()
+        firms[frn] = {"regulatoryNumber": frn, "name": f"{pick(r, SURNAMES)} {pick(r, TRADING_WORDS)} Ltd",
+                      "regulatoryStatus": "Appointed Representative", "network": None,
+                      "address": f"{between(r, 1, 199)} {pick(r, STREETS)} {pick(r, STREET_TYPES)}",
+                      "city": town_of(at), "postcode": postcode_of(at), "latitude": at.get("latitude"),
+                      "longitude": at.get("longitude"), "website": "", "employeeCount": None,
+                      "services": sorted(SCOPE_SERVICES), "_authorised_on": when}
+        staff[frn] = []
+        hire(frn, between(r, 2, 4))
+        joined[pick(r, plain_networks)].append((frn, when))
+        new_firms.append(frn)
+
+    summary = collections.OrderedDict([
+        ("people_moved", len(moves)),
+        ("moves_customer_to_non_customer", CHANGES["moves_customer_to_non_customer"]),
+        ("moves_non_customer_to_customer", CHANGES["moves_non_customer_to_customer"]),
+        ("team_moves", [{"from": a, "to": b, "people": TEAM_SIZE} for a, b in teams]),
+        ("customers_losing", [{"frn": f, "advisers": -k} for f, k in losing]),
+        ("customers_gaining", [{"frn": f, "advisers": k} for f, k in gaining]),
+        ("firms_left_network", sorted(f for d in left.values() for f in d)),
+        ("firms_joined_network", sorted(joiners)),
+        ("new_permissions", perms),
+        ("new_firms", new_firms),
+        ("people_added", sum(k for _, k in gaining) + sum(1 for p in people if p["firms"][0] in new_firms)),
+        ("people_removed", sum(k for _, k in losing)),
+    ])
+    return {"left": left, "joined": joined, "summary": summary}
 
 
 TODO = """# Mock FCA Register: what it leaves out, and why
@@ -716,15 +935,25 @@ def write(out, files, mappings, manifest):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--seed-file", default="data/mock-kit/seed/gtm-firms-firm-only.json")
-    ap.add_argument("--out", default="data/mock-fca")
     ap.add_argument("--limit", type=int, default=None, help="only the first N seed firms (plus their networks)")
     ap.add_argument("--random-seed", type=int, default=DEFAULT_RANDOM_SEED)
+    ap.add_argument("--as-of", type=datetime.date.fromisoformat, default=BASE_AS_OF,
+                    help=f"snapshot date (default {BASE_AS_OF}); a later one adds a month of made-up changes")
+    ap.add_argument("--onboarded", default=DEFAULT_ONBOARDED,
+                    help="mock Metabase list, for which firms are customers (--as-of only)")
+    ap.add_argument("--out", dest="out_dir", default=None)
     args = ap.parse_args(argv)
+    if args.as_of < BASE_AS_OF:
+        ap.error(f"--as-of must be {BASE_AS_OF} or later")
+    if args.as_of > BASE_AS_OF and args.limit is not None:
+        ap.error("--as-of a later date needs every firm (no --limit)")
+    args.out = args.out_dir or ("data/mock-fca" if args.as_of == BASE_AS_OF
+                                else f"data/mock-fca-{args.as_of:%Y-%m}")
     if args.limit is not None and args.limit < 1:
         ap.error("--limit must be at least 1")
     files, mappings, manifest = build(args)
     write(args.out, files, mappings, manifest)
-    print(f"{args.out}: {manifest['firms']} firms ({manifest['network_records_created']} network records created), "
+    print(f"{args.out} (as of {args.as_of}): {manifest['firms']} firms ({manifest['network_records_created']} network records created), "
           f"{manifest['people']} people, {manifest['files']} files, {manifest['mappings']} mappings")
 
 

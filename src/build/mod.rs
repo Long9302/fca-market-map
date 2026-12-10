@@ -5,10 +5,11 @@
 
 pub mod demo;
 pub mod geocode;
+pub mod notify;
 pub mod obsidian;
 pub mod people;
 pub mod register;
-mod schema;
+pub(crate) mod schema;
 pub mod seed;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -81,6 +82,7 @@ pub struct Summary {
     pub geo: Option<geocode::GeoSummary>,
     /// Firms in the search index, once built.
     pub search_indexed: Option<usize>,
+    pub notify: Option<notify::NotifySummary>,
     /// Set when FCA Register replies were loaded (`build --fca`).
     pub register: Option<register::RegisterSummary>,
     /// The onboarded list: joined, or why not (no source, or the fetch failed).
@@ -178,6 +180,9 @@ impl fmt::Display for Summary {
         }
         if let Some(n) = self.search_indexed {
             write!(f, "\nSearch index: {n} firms")?;
+        }
+        if let Some(n) = &self.notify {
+            write!(f, "\n{n}")?;
         }
         Ok(())
     }
@@ -377,6 +382,8 @@ pub struct BuildOptions {
     pub fca: Option<PathBuf>,
     /// Where the onboarded (Obsidian customer) list comes from; None: skip.
     pub onboarded: Option<crate::onboarded::Source>,
+    /// Events CSV for event_nearby notifications (EVENTS_FILE); None: none.
+    pub events: Option<PathBuf>,
 }
 
 /// Read the seed, load and geocode it, and atomically write the database.
@@ -415,22 +422,34 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
     if let Some(fca) = &opts.fca {
         summary.register = Some(register::apply(&mut conn, fca)?);
     }
-    // Role snapshots and movements build up across builds: start from the
-    // previous database's, then add today's.
-    // An unreadable previous file (not a database) has no history to keep.
-    if let Err(e) = people::carry_over(&conn, &opts.out) {
-        tracing::warn!(
-            "not carrying role snapshots over from {}: {e}",
-            opts.out.display()
-        );
-    }
     let today = people::today(&conn)?;
-    summary.people = Some(people::process(
-        &conn,
-        &today,
-        people::SNAPSHOT_FROM_ROLES,
-        people::last_collection(opts.fca.as_deref().unwrap_or(&opts.raw)),
-    )?);
+    let register_snapshots = match (&opts.fca, &summary.register) {
+        (Some(fca), Some(r)) if !r.snapshots.is_empty() => {
+            Some(register::load_snapshots(&conn, fca, &r.snapshots)?)
+        }
+        _ => None,
+    };
+    summary.people = Some(match &register_snapshots {
+        // FCA Register snapshots: the store holds the whole history.
+        Some(snaps) => people::process_register_snapshots(&conn, &today, snaps)?,
+        None => {
+            // Role snapshots and movements build up across builds: start
+            // from the previous database's, then add today's. An unreadable
+            // previous file (not a database) has no history to keep.
+            if let Err(e) = people::carry_over(&conn, &opts.out) {
+                tracing::warn!(
+                    "not carrying role snapshots over from {}: {e}",
+                    opts.out.display()
+                );
+            }
+            people::process(
+                &conn,
+                &today,
+                people::SNAPSHOT_FROM_ROLES,
+                people::last_collection(opts.fca.as_deref().unwrap_or(&opts.raw)),
+            )?
+        }
+    });
     if let Some(r) = summary.register.as_mut() {
         register::finish(&conn, r)?;
     }
@@ -443,6 +462,22 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
     };
     summary.geo = Some(geocode::geocode(&conn, &opts.raw, geocoder.as_ref()).await?);
     summary.search_indexed = Some(crate::search::build_index(&conn)?);
+    let mut events = match &opts.events {
+        Some(p) => notify::read_events(p)?,
+        None => Vec::new(),
+    };
+    notify::place_events(&mut events, &opts.raw)?;
+    let events_source = opts
+        .events
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned());
+    summary.notify = Some(notify::detect(
+        &conn,
+        &today,
+        &events,
+        events_source.as_deref(),
+    )?);
     conn.close().map_err(|(_, e)| e)?;
     Ok(summary)
 }

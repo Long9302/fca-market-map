@@ -1,6 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { TAB_PATHS, type Tab } from '../router'
+import { NOTIFICATIONS_PATH, TAB_PATHS, type Tab } from '../router'
 import { Link } from './Link'
 
 const ITEMS: { tab: Tab; label: string; icon: ReactNode }[] = [
@@ -11,7 +11,9 @@ const ITEMS: { tab: Tab; label: string; icon: ReactNode }[] = [
 
 interface Props {
   /** The current view, or null off the list views (firm page, 404). */
-  current: Tab | null
+  current: Tab | 'notifications' | null
+  /** Unread notifications (of types not muted), for the badge. */
+  unread?: number
   /** Query string carried across views, so filters stay applied. */
   search: string
   collapsed: boolean
@@ -19,7 +21,11 @@ interface Props {
 }
 
 /** Left navigation: app title, then Search, Map and Overview. Collapses to icons. */
-export function Sidebar({ current, search, collapsed, onToggle }: Props) {
+export function Sidebar({ current, search, collapsed, onToggle, unread = 0 }: Props) {
+  const onNotifications = current === 'notifications'
+  const badge = unread > 99 ? '99+' : String(unread)
+  const notificationsLabel = unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'
+
   return (
     <aside className={collapsed ? 'sidebar sidebar-collapsed' : 'sidebar'} aria-label="App">
       <div className="sidebar-head">
@@ -64,6 +70,26 @@ export function Sidebar({ current, search, collapsed, onToggle }: Props) {
               </li>
             )
           })}
+          <li>
+            <Link
+              href={NOTIFICATIONS_PATH}
+              className={onNotifications ? 'nav-item nav-item-current' : 'nav-item'}
+              aria-current={onNotifications ? 'page' : undefined}
+              aria-label={notificationsLabel}
+              title={collapsed ? notificationsLabel : undefined}
+            >
+              <span className="nav-icon" aria-hidden="true">
+                <BellIcon />
+                {collapsed && unread > 0 && <span className="nav-dot" />}
+              </span>
+              <span className={collapsed ? 'visually-hidden' : 'nav-label'}>Notifications</span>
+              {!collapsed && unread > 0 && (
+                <span className="nav-badge" aria-hidden="true">
+                  {badge}
+                </span>
+              )}
+            </Link>
+          </li>
         </ul>
       </nav>
     </aside>
@@ -86,6 +112,15 @@ function MapIcon() {
     <svg {...svg}>
       <path d="M2 4l4-1.5 4 1.5 4-1.5v9.5L10 13.5 6 12l-4 1.5z" strokeLinejoin="round" />
       <path d="M6 2.5V12M10 4v9.5" />
+    </svg>
+  )
+}
+
+function BellIcon() {
+  return (
+    <svg {...svg}>
+      <path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1.5H3z" strokeLinejoin="round" />
+      <path d="M6.5 14.5a1.6 1.6 0 0 0 3 0" strokeLinecap="round" />
     </svg>
   )
 }

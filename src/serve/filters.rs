@@ -9,7 +9,7 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 11] = [
+pub const FILTER_KEYS: [&str; 12] = [
     "network",
     "region",
     "type",
@@ -21,6 +21,7 @@ pub const FILTER_KEYS: [&str; 11] = [
     "network_change",
     "obsidian",
     "near",
+    "event",
 ];
 
 pub use super::obsidian::ProspectKind;
@@ -63,6 +64,17 @@ pub struct Filters {
     pub obsidian: Vec<String>,
     /// A firm's FRN: placed firms within 10 miles of it.
     pub near: Option<String>,
+    /// An event's id: placed firms within 20 miles of it.
+    pub event: Option<i64>,
+}
+
+/// Placed firms (`f`) within [`crate::build::notify::EVENT_MILES`] of the
+/// event whose id is the one parameter.
+pub fn event_sql() -> String {
+    super::obsidian::radius_sql(
+        "event c WHERE c.event_id = ?",
+        crate::build::notify::EVENT_MILES,
+    )
 }
 
 /// The status shown for a firm: its seed status, or "Unknown (not in seed)"
@@ -151,6 +163,10 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
                 }
                 f.near = Some(value.to_string());
             }
+            "event" => match value.parse::<i64>() {
+                Ok(id) if id > 0 => f.event = Some(id),
+                _ => return Err(format!("event must be an event's id, got {value:?}")),
+            },
             "network_change" => {
                 if !super::changes::is_value(value) {
                     return Err(format!(
@@ -285,6 +301,10 @@ impl Filters {
         if let Some(frn) = &self.near {
             conds.push(super::obsidian::near_sql());
             params.push(Value::Text(frn.clone()));
+        }
+        if let Some(id) = self.event {
+            conds.push(event_sql());
+            params.push(Value::Integer(id));
         }
         // Either change, when both are picked.
         let changes: Vec<String> = self

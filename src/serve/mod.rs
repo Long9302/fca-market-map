@@ -8,6 +8,7 @@ mod api;
 mod changes;
 pub mod filters;
 mod nearby;
+pub mod notifications;
 mod obsidian;
 mod people;
 mod person;
@@ -33,6 +34,8 @@ pub struct AppState {
     /// MOVEMENT_ENABLED=true at startup: movements are served from the real
     /// database (once it has people data). The demo database always is.
     movement_enabled: bool,
+    /// ADVISER_MOVES_ENABLED at startup; None: on for a mock database only.
+    adviser_moves: Option<bool>,
 }
 
 /// MOVEMENT_ENABLED from the environment (or .env): true only if "true".
@@ -40,10 +43,22 @@ pub fn movement_enabled_from_env() -> bool {
     std::env::var("MOVEMENT_ENABLED").is_ok_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
+#[cfg(test)]
 pub fn router(db: PathBuf, static_dir: Option<&Path>, movement_enabled: bool) -> Router {
+    router_with(db, static_dir, movement_enabled, None)
+}
+
+/// [`router`] with the ADVISER_MOVES_ENABLED setting.
+pub fn router_with(
+    db: PathBuf,
+    static_dir: Option<&Path>,
+    movement_enabled: bool,
+    adviser_moves: Option<bool>,
+) -> Router {
     let state = AppState {
         db: Arc::new(db),
         movement_enabled,
+        adviser_moves,
     };
     let api = Router::new()
         .route("/api/health", get(|| async { "ok" }))
@@ -61,6 +76,7 @@ pub fn router(db: PathBuf, static_dir: Option<&Path>, movement_enabled: bool) ->
         .route("/api/movements", get(people::movements))
         .route("/api/movements/summary", get(people::movements_summary))
         .route("/api/meta", get(people::meta))
+        .route("/api/notifications", get(notifications::notifications))
         .route("/api", get(api_not_found))
         .route("/api/{*rest}", get(api_not_found))
         .with_state(state);
@@ -82,7 +98,13 @@ pub async fn run(db: PathBuf, port: u16, static_dir: &Path) -> std::io::Result<(
     }
     let movement_enabled = movement_enabled_from_env();
     tracing::info!("MOVEMENT_ENABLED: {movement_enabled}");
-    let app = router(db, Some(static_dir), movement_enabled);
+    let adviser_moves = notifications::adviser_moves_from_env();
+    tracing::info!(
+        "ADVISER_MOVES_ENABLED: {}",
+        adviser_moves.map_or("unset (on for mock data only)".to_string(), |b| b
+            .to_string())
+    );
+    let app = router_with(db, Some(static_dir), movement_enabled, adviser_moves);
     let addr = SocketAddr::from((HOST, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("serving on http://{addr}");

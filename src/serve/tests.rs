@@ -2790,3 +2790,110 @@ async fn firm_page_obsidian_strip_and_proof_lines() {
     assert_eq!(o["network"], Value::Null);
     assert_eq!(o["network_coverage"]["firms"], 2);
 }
+
+// ---- notifications ----
+
+fn notifications_db(is_mock: bool) -> (TempDir, Connection) {
+    let dir = TempDir::new("notify");
+    let db = dir.0.join("market.sqlite");
+    build_db(&db, &[]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO build_stat (key, value) VALUES ('is_mock', ?1)",
+        [is_mock as i64],
+    )
+    .unwrap();
+    for (kind, date) in [
+        ("adviser_left_customer", "2026-12-01"),
+        ("team_move", "2026-12-10"),
+        ("new_firm", "2026-11-20"),
+        ("signup_stalled", "2026-12-05"),
+    ] {
+        conn.execute(
+            "INSERT INTO notification (type, date, title, source, title_parts)
+             VALUES (?1, ?2, 'x', 'Mock FCA data', '[{\"text\": \"x\"}]')",
+            [kind, date],
+        )
+        .unwrap();
+    }
+    (dir, conn)
+}
+
+fn types_of(feed: &Value) -> Vec<String> {
+    feed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["type"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn person_level_notifications_follow_adviser_moves_enabled() {
+    use super::notifications::feed;
+    // Unset: on for a mock database...
+    let (_d, conn) = notifications_db(true);
+    let f = feed(&conn, None).unwrap();
+    assert_eq!(f["moves_enabled"], true);
+    assert_eq!(
+        types_of(&f),
+        [
+            "team_move",
+            "signup_stalled",
+            "adviser_left_customer",
+            "new_firm"
+        ],
+        "newest first"
+    );
+    assert_eq!(f["hidden"], 0);
+    // ...and switched off explicitly.
+    let f = feed(&conn, Some(false)).unwrap();
+    assert_eq!(f["moves_enabled"], false);
+    assert_eq!(types_of(&f), ["signup_stalled", "new_firm"]);
+    assert_eq!(f["hidden"], 2);
+    assert_eq!(f["moves_reason"], super::notifications::REASON_MOVES_OFF);
+
+    // Unset: off for the real database, unless switched on.
+    let (_d, conn) = notifications_db(false);
+    let f = feed(&conn, None).unwrap();
+    assert_eq!(f["moves_enabled"], false);
+    assert_eq!(types_of(&f), ["signup_stalled", "new_firm"]);
+    assert_eq!(feed(&conn, Some(true)).unwrap()["hidden"], 0);
+}
+
+#[test]
+fn notifications_without_snapshots_say_why() {
+    use super::notifications::{REASON_NO_SNAPSHOTS, feed};
+    let (_d, conn) = notifications_db(false);
+    let f = feed(&conn, None).unwrap();
+    assert_eq!(f["snapshots"], Value::Null);
+    assert_eq!(f["reason"], REASON_NO_SNAPSHOTS);
+    assert_eq!(f["types"].as_array().unwrap().len(), 12);
+    conn.execute_batch(
+        "INSERT INTO build_stat (key, value) VALUES
+           ('notify_previous_snapshot', '2026-11-10'), ('notify_latest_snapshot', '2026-12-10');",
+    )
+    .unwrap();
+    let f = feed(&conn, None).unwrap();
+    assert_eq!(f["snapshots"]["latest"], "2026-12-10");
+    assert_eq!(f["reason"], Value::Null);
+}
+
+#[tokio::test]
+async fn notifications_endpoint_and_event_filter() {
+    let s = Server::start().await;
+    let f: Value = s.get("/api/notifications").await.json().await.unwrap();
+    assert_eq!(f["items"].as_array().unwrap().len(), 0);
+    let r = s.get("/api/search?event=abc").await;
+    assert_eq!(r.status(), 400);
+    // An event with no firms around it: none listed.
+    Connection::open(&s.db)
+        .unwrap()
+        .execute(
+            "INSERT INTO event (event_id, name, date, latitude, longitude) VALUES (1, 'Sample', '2027-01-14', 0.0, 0.0)",
+            [],
+        )
+        .unwrap();
+    let r: Value = s.get("/api/search?event=1").await.json().await.unwrap();
+    assert_eq!(r["total"], 0, "{r}");
+}

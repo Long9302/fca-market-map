@@ -21,6 +21,8 @@ pub const LEFT: &str = "left";
 pub const COUNTED_FROM_ROLES: &str = "counted_from_roles";
 /// `snapshot.source` for a snapshot a build takes of person_role.
 pub const SNAPSHOT_FROM_ROLES: &str = "person_role";
+/// `snapshot.source` for an FCA Register snapshot (collect --snapshot).
+pub const SNAPSHOT_FROM_REGISTER: &str = "fca_snapshot";
 
 /// One role as stored in a snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -433,6 +435,28 @@ pub fn process(
     collection: std::result::Result<(), String>,
 ) -> rusqlite::Result<PeopleSummary> {
     let outcome = take_snapshot(conn, date, source, collection)?;
+    count_client_facing(conn, date)?;
+    let period = detect_movements(conn)?;
+    let mut s = summary(conn, date, period)?;
+    s.outcome = Some(outcome);
+    Ok(s)
+}
+
+/// For a store with FCA Register snapshots: each snapshot's roles as a
+/// role snapshot on its own date (instead of carrying earlier builds'
+/// snapshots over and taking today's), then count and detect.
+pub fn process_register_snapshots(
+    conn: &Connection,
+    date: &str,
+    snapshots: &[(String, Vec<SnapshotRole>)],
+) -> rusqlite::Result<PeopleSummary> {
+    let mut outcome = SnapshotOutcome::Skipped(SKIP_NO_ROLES.into());
+    for (day, roles) in snapshots {
+        if !roles.is_empty() {
+            let id = insert_snapshot(conn, day, SNAPSHOT_FROM_REGISTER, roles)?;
+            outcome = SnapshotOutcome::Appended(id, day.clone());
+        }
+    }
     count_client_facing(conn, date)?;
     let period = detect_movements(conn)?;
     let mut s = summary(conn, date, period)?;

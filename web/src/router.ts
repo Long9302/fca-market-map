@@ -37,6 +37,7 @@ export type Route =
   | { page: 'list'; tab: Tab }
   | { page: 'firm'; frn: string }
   | { page: 'person'; irn: string }
+  | { page: 'notifications' }
   | { page: 'not-found' }
 
 export function matchRoute(pathname: string): Route {
@@ -44,6 +45,7 @@ export function matchRoute(pathname: string): Route {
   if (path === '/') return { page: 'list', tab: 'list' }
   if (path === '/map') return { page: 'list', tab: 'map' }
   if (path === '/overview') return { page: 'list', tab: 'overview' }
+  if (path === NOTIFICATIONS_PATH) return { page: 'notifications' }
   const firm = /^\/firm\/([^/]+)$/.exec(path)
   if (firm) return { page: 'firm', frn: decodeURIComponent(firm[1]) }
   const person = /^\/person\/([^/]+)$/.exec(path)
@@ -51,6 +53,7 @@ export function matchRoute(pathname: string): Route {
   return { page: 'not-found' }
 }
 
+export const NOTIFICATIONS_PATH = '/notifications'
 export const firmPath = (frn: string) => `/firm/${encodeURIComponent(frn)}`
 export const personPath = (irn: string) => `/person/${encodeURIComponent(irn)}`
 

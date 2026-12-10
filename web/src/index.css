@@ -778,3 +778,46 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .people-list, .person-firms, .network-history, .change-examples { margin: 4px 0; padding-left: 18px; line-height: 1.7; }
 .network-changes .change-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 .change-block p { margin: 2px 0; }
+
+/* ---------- notifications ---------- */
+.nav-icon { position: relative; }
+.nav-badge {
+  margin-left: auto; min-width: 18px; padding: 1px 5px; border-radius: 9px;
+  font-size: 11px; font-weight: 600; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums; color: var(--bg); background: var(--accent);
+}
+.nav-dot {
+  position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--panel, var(--bg));
+}
+.notifications-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 10px; }
+.notifications-title { font-size: 18px; font-weight: 500; margin: 0; }
+.notifications-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.notifications-notice { margin: 0 0 10px; }
+.notification-groups { list-style: none; margin: 12px 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.notification-group { display: inline-flex; align-items: center; }
+.notification-group .link-button { margin-left: 6px; color: var(--muted); }
+.notification-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 0 0 10px; font-size: 12px; }
+.notification-filters label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); }
+.notification-filters select, .notification-filters input {
+  font: inherit; font-size: 12.5px; color: var(--text); background: var(--panel);
+  border: 1px solid var(--border-strong); border-radius: 2px; padding: 4px 6px; min-width: 9rem;
+}
+.notifications-count { margin: 0 0 6px; }
+.notification-feed { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+.notification {
+  display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: 4px 14px; align-items: baseline;
+  padding: 8px 4px 8px 10px; border-bottom: 1px solid var(--border); box-shadow: inset 2px 0 0 transparent;
+}
+.notification-unread { box-shadow: inset 2px 0 0 var(--accent); background: var(--hover-tint); }
+.notification-date { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.notification-type { font-size: 11.5px; font-weight: 500; color: var(--muted); margin-right: 6px; }
+.notification-body { min-width: 0; }
+.notification-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; font-size: 12px; white-space: nowrap; }
+.notification-actions .link-button { margin-left: 0; }
+@media (max-width: 760px) {
+  .notification { grid-template-columns: minmax(0, 1fr); }
+  .notification-actions { justify-content: flex-start; }
+}
+.notification-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 2px; }
+.notification-link:hover { color: var(--link); text-decoration-color: currentColor; }

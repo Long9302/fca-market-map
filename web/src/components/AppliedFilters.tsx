@@ -80,6 +80,18 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
       },
     })
   }
+  if (filters.event) {
+    const event = filters.event
+    chips.push({
+      key: `event=${event}`,
+      text: `Within 20 miles of event ${event}`,
+      remove: () => {
+        const rest = { ...filters }
+        delete rest.event
+        return rest
+      },
+    })
+  }
   for (const v of filters.network_change ?? []) {
     chips.push({
       key: `network_change=${v}`,

@@ -512,3 +512,67 @@ export interface ObsidianOverview {
   /** Onboarded FRNs not found in the FCA data. */
   unmatched: number
 }
+
+// ---------- /api/notifications ----------
+
+export interface NotificationEvent {
+  id: number
+  name: string
+  date: string
+  town: string | null
+  postcode: string | null
+  latitude: number | null
+  longitude: number | null
+  url: string | null
+}
+
+/** A piece of a notification's title or detail; a firm, person or event
+ *  town carries the id the page links. */
+export interface TextPart {
+  text: string
+  frn?: string
+  irn?: string
+  event?: number
+}
+
+export interface NotificationItem {
+  id: number
+  type: string
+  /** ISO date: when it happened (or was found). */
+  date: string
+  firm_frn: string | null
+  firm_name: string | null
+  other_frn: string | null
+  other_name: string | null
+  irn: string | null
+  title: string
+  detail: string | null
+  region: string | null
+  network_frn: string | null
+  network_name: string | null
+  /** "Mock FCA data, Nov vs Dec snapshot", "Metabase mock", "Sample events list". */
+  source: string
+  event: NotificationEvent | null
+  /** The title as parts (null from older servers: use title). */
+  title_parts?: TextPart[] | null
+  detail_parts?: TextPart[] | null
+}
+
+export interface NotificationType {
+  type: string
+  label: string
+  /** Names advisers: only served with adviser moves enabled. */
+  person_level: boolean
+}
+
+export interface NotificationsResponse {
+  /** The FCA Register snapshots compared; null without two. */
+  snapshots: { previous: string; latest: string } | null
+  reason: string | null
+  moves_enabled: boolean
+  moves_reason: string | null
+  types: NotificationType[]
+  items: NotificationItem[]
+  /** Person-level items left out because adviser moves are off. */
+  hidden: number
+}

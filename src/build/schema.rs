@@ -230,6 +230,72 @@ CREATE TABLE firm_movement (
     moved_out    INTEGER NOT NULL
 );
 
+-- FCA Register snapshots (collect --snapshot): per snapshot date, the
+-- firms on the register, their permissions and the networks' AR lists.
+-- Roles go to snapshot / role_snapshot (source 'fca_snapshot').
+CREATE TABLE firm_snapshot (
+    snapshot_date    TEXT NOT NULL,
+    frn              TEXT NOT NULL,
+    name             TEXT,
+    status           TEXT,
+    authorised_since TEXT,
+    PRIMARY KEY (snapshot_date, frn)
+);
+CREATE TABLE permission_snapshot (
+    snapshot_date TEXT NOT NULL,
+    frn           TEXT NOT NULL,
+    permission    TEXT NOT NULL,
+    PRIMARY KEY (snapshot_date, frn, permission)
+);
+CREATE TABLE ar_snapshot (
+    snapshot_date  TEXT NOT NULL,
+    network_frn    TEXT NOT NULL,
+    member_frn     TEXT NOT NULL,
+    is_current     INTEGER NOT NULL,
+    effective_from TEXT,
+    effective_to   TEXT,
+    PRIMARY KEY (snapshot_date, network_frn, member_frn)
+);
+
+-- Things worth telling sales about, found by comparing the latest two
+-- snapshots (and from the Obsidian list and the events list). Rebuilt by
+-- every build. Types: see build::notify.
+CREATE TABLE notification (
+    id          INTEGER PRIMARY KEY,
+    type        TEXT NOT NULL,
+    date        TEXT NOT NULL,
+    firm_frn    TEXT,
+    other_frn   TEXT,
+    irn         TEXT,
+    title       TEXT NOT NULL,
+    detail      TEXT,
+    region      TEXT,
+    network_frn TEXT,
+    event_id    INTEGER REFERENCES event(event_id),
+    -- Where it came from: "Mock FCA data, Nov vs Dec snapshot",
+    -- "Metabase mock", "Sample events list".
+    source      TEXT NOT NULL,
+    -- The title (and detail) as JSON parts, each {"text": ...} with "frn",
+    -- "irn" or "event" when it names a firm, person or event town that the
+    -- page links: [{"text": "Firm A", "frn": "123"}, {"text": " left "}, ...].
+    title_parts  TEXT NOT NULL,
+    detail_parts TEXT
+);
+CREATE INDEX notification_type ON notification(type, date);
+
+-- Events from the events list (EVENTS_FILE), placed from the postcode
+-- cache; firms within 20 miles are the `event` filter.
+CREATE TABLE event (
+    event_id  INTEGER PRIMARY KEY,
+    name      TEXT NOT NULL,
+    date      TEXT NOT NULL,
+    town      TEXT,
+    postcode  TEXT,
+    url       TEXT,
+    latitude  REAL,
+    longitude REAL
+);
+
 CREATE TABLE firm_record (
     frn        TEXT NOT NULL REFERENCES firm(frn),
     endpoint   TEXT NOT NULL,
