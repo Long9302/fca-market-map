@@ -132,25 +132,26 @@ describe('actions', () => {
     const call = within(actions()).getByRole('link', { name: /^Call/ })
     expect(call).toHaveAttribute('href', 'tel:+441454629692')
     expect(call).toHaveTextContent('Call +44 (0)1454 629 692')
-    const site = within(actions()).getByRole('link', { name: /Website/ })
+    const site = within(actions()).getByRole('link', { name: / website, opens in a new tab$/ })
     expect(site).toHaveAttribute('href', 'https://www.eleven-2.uk')
     expect(site).toHaveAttribute('target', '_blank')
     expect(site).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(site.textContent).not.toMatch(/eleven-2|https?:/)
   })
 
   it('no Call or Website button without a phone or website; copy buttons always', () => {
     render(<FirmDetails firm={firm({ contacts: [contact({ town: 'Bristol' })] })} />)
     expect(within(actions()).queryByRole('link', { name: /Call/ })).toBeNull()
-    expect(within(actions()).queryByRole('link', { name: /Website/ })).toBeNull()
+    expect(within(actions()).queryByRole('link', { name: / website, opens in a new tab$/ })).toBeNull()
     expect(within(actions()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Copy details', 'Copy for CRM'])
   })
 
   it('a website without a scheme gets https; other schemes are not linked', () => {
     const { unmount } = render(<FirmDetails firm={firm({ contacts: [contact({ website: 'www.example.co.uk' })] })} />)
-    expect(within(actions()).getByRole('link', { name: /Website/ })).toHaveAttribute('href', 'https://www.example.co.uk')
+    expect(within(actions()).getByRole('link', { name: / website, opens in a new tab$/ })).toHaveAttribute('href', 'https://www.example.co.uk')
     unmount()
     render(<FirmDetails firm={firm({ contacts: [contact({ website: 'javascript:alert(1)' })] })} />)
-    expect(within(actions()).queryByRole('link', { name: /Website/ })).toBeNull()
+    expect(within(actions()).queryByRole('link', { name: / website, opens in a new tab$/ })).toBeNull()
   })
 
   it('tel: links keep only digits and a leading +, dropping the (0)', () => {

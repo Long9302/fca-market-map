@@ -387,7 +387,9 @@ describe('FCA Register details', () => {
     expect(titles).not.toContain('Contact')
     const section = screen.getByRole('heading', { name: 'Principal place of business' }).closest('section') as HTMLElement
     expect(section).toHaveTextContent('0113 000 0002')
-    expect(section).toHaveTextContent('1fs.example')
+    const site = within(section).getByRole('link', { name: / website, opens in a new tab$/ })
+    expect(site.getAttribute('href')).toMatch(/1fs\.example$/)
+    expect(section).not.toHaveTextContent('1fs.example')
   })
 
   it('permissions in plain words with customer types; people approved and customer-facing', () => {
@@ -471,50 +473,48 @@ describe('FCA Register links and people without roles', () => {
 })
 
 describe('websites on every page are links', () => {
-  // A domain-like token: optional scheme, labels ending in a letters-only TLD.
-  const DOMAIN = /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\b/i
-
-  /** Text nodes that show a domain without being a link (or the full stored
-   *  address shown under its homepage link). E-mail addresses aside. */
-  function plainWebsites(root: HTMLElement): string[] {
-    const out: string[] = []
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      const text = n.textContent ?? ''
-      if (!DOMAIN.test(text) || text.includes('@')) continue
-      const el = n.parentElement
-      const sub = el?.closest('.named-link-sub')
-      const underLink = sub?.parentElement?.querySelector(':scope > a')
-      if (!el?.closest('a') && !underLink) out.push(text)
-    }
-    return out
-  }
-
-  it('the firm page links every valid website, whatever form it was stored in', () => {
+  it('the firm page links every valid website by the firm name, showing no web address', () => {
     const stored = ['www.isio.com', 'isio.co.uk/about-us', 'https://www.example.com/a?b=1', 'http://example.org', 'two10.co.uk.']
     const { container } = render(
       <FirmDetails
         firm={firm({
+          name: 'Isio Group',
           contacts: stored.map((website, i) =>
             contact({ website, address_type: i ? 'Complaints Contact' : 'Principal Place of Business' }),
           ),
         })}
       />,
     )
-    expect(plainWebsites(container)).toEqual([])
-    const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
-    for (const home of ['https://www.isio.com', 'https://isio.co.uk', 'https://www.example.com', 'http://example.org', 'https://two10.co.uk']) {
-      expect(hrefs).toContain(home)
+    // No domain or address appears as text anywhere: websites are names.
+    const DOMAIN = /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\b/i
+    const text = [...container.querySelectorAll('*')]
+      .filter((el) => el.children.length === 0)
+      .map((el) => el.textContent ?? '')
+      .filter((t) => DOMAIN.test(t) && !t.includes('@'))
+    expect(text).toEqual([])
+    expect(container.querySelector('.named-link-sub')).toBeNull()
+    const links = screen.getAllByRole('link', { name: 'Isio Group website, opens in a new tab' })
+    // One per address plus the button at the top, all to homepages.
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://www.isio.com',
+      'https://www.isio.com',
+      'https://isio.co.uk',
+      'https://www.example.com',
+      'http://example.org',
+      'https://two10.co.uk',
+    ])
+    for (const a of links) {
+      expect(a).toHaveTextContent('Isio Group ↗')
+      expect(a).toHaveAttribute('target', '_blank')
     }
-    // The Website button goes to the first website's homepage too.
-    expect(screen.getByRole('link', { name: /^Website/ })).toHaveAttribute('href', 'https://www.isio.com')
+    expect(links.slice(1).map((a) => a.getAttribute('title'))).toEqual(stored)
   })
 
   it('no component shows a website except through WebsiteLink', () => {
     // Every source file that reads a contact's website, and why it may.
     const allowed: Record<string, string> = {
       './ContactSection.tsx': 'renders it with WebsiteLink',
-      './brief.ts': 'Website button (homepage) and copied text',
+      './brief.ts': 'the stored value for the WebsiteLink button, and copied text',
       './SalesSnapshot.tsx': 'only checks that one exists',
     }
     const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], {

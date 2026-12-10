@@ -40,9 +40,15 @@ export const firmTown = (firm: Firm) => {
   return t ? titleCase(t) : null
 }
 
+/** The website as stored, when it is one (see websiteTarget). */
+export function firmWebsiteStored(firm: Firm): string | null {
+  const w = first(firm, 'website')
+  return w && websiteTarget(w) ? w : null
+}
+
 /** The website button's target: the site's homepage (see websiteTarget). */
 export function firmWebsite(firm: Firm): string | null {
-  const w = first(firm, 'website')
+  const w = firmWebsiteStored(firm)
   return w ? (websiteTarget(w)?.homepage ?? null) : null
 }
 

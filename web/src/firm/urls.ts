@@ -65,11 +65,8 @@ export interface WebsiteTarget {
   /** The site's homepage, scheme and host only, e.g. "https://www.isio.com":
    *  both the link's text and its target. */
   homepage: string
-  /** The stored value, trimmed. */
+  /** The stored value, trimmed: the link's tooltip. */
   full: string
-  /** True when the stored address goes beyond the homepage (a path, query
-   *  or fragment): shown underneath so nothing is lost. */
-  hasPath: boolean
 }
 
 /**
@@ -94,6 +91,5 @@ export function websiteTarget(raw: string): WebsiteTarget | null {
     }
   }
   if (!url || !url.hostname.includes('.')) return null
-  const hasPath = url.pathname.replace(/\/+$/, '') !== '' || url.search !== '' || url.hash !== ''
-  return { homepage: `${url.protocol}//${url.host.replace(/\.(?=$|:)/, '')}`, full, hasPath }
+  return { homepage: `${url.protocol}//${url.host.replace(/\.(?=$|:)/, '')}`, full }
 }

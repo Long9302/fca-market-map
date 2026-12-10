@@ -577,6 +577,8 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .named-link { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .named-link a, .named-link-sub, .named-link-plain { overflow-wrap: anywhere; word-break: break-word; }
 .named-link .ext-icon { white-space: nowrap; font-size: 0.85em; }
+.website-link { overflow-wrap: anywhere; }
+.website-link .ext-icon { white-space: nowrap; font-size: 0.85em; }
 
 .not-found { text-align: center; padding-top: 72px; }
 .not-found-code { font-size: 48px; font-weight: 600; color: var(--border-strong); margin: 0; }

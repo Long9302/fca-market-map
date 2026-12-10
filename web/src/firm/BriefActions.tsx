@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Firm } from '../api/types'
 import { copyText } from '../clipboard'
-import { crmText, detailsText, firmPhone, firmWebsite, telHref } from './brief'
+import { crmText, detailsText, firmPhone, firmWebsiteStored, telHref } from './brief'
+import { WebsiteLink } from './WebsiteLink'
 
-/** Call (only with a phone), Website (only with one; new tab), Copy
+/** Call (only with a phone), the firm's website (only with one; its name,
+ *  new tab), Copy
  *  details and Copy for CRM. */
 export function BriefActions({ firm }: { firm: Firm }) {
   const phone = firmPhone(firm)
-  const website = firmWebsite(firm)
+  const website = firmWebsiteStored(firm)
   return (
     <div className="brief-actions" role="group" aria-label="Actions">
       {phone && (
@@ -16,10 +18,7 @@ export function BriefActions({ firm }: { firm: Firm }) {
         </a>
       )}
       {website && (
-        <a className="btn" href={website} target="_blank" rel="noopener noreferrer">
-          Website <span aria-hidden="true">↗</span>
-          <span className="visually-hidden">(opens in a new tab)</span>
-        </a>
+        <WebsiteLink raw={website} name={firm.name} className="btn" />
       )}
       <CopyButton label="Copy details" text={() => detailsText(firm)} />
       <CopyButton label="Copy for CRM" text={() => crmText(firm)} />

@@ -37,37 +37,51 @@ function valueOf(label: string): HTMLElement {
   return dd
 }
 
-const renderWebsite = (website: string | null) =>
-  render(<ContactSection contacts={[contact(website)]} frn="467720" />)
+const renderWebsite = (website: string | null, name: string | null = NAME) =>
+  render(<ContactSection contacts={[contact(website)]} frn="467720" firmName={name} />)
 
 const renderLinkedIn = (linkedin: string | null, name: string | null = NAME) =>
   render(<SeedEstimatesSection seed={seed(linkedin)} firmName={name} />)
 
 describe('website link', () => {
-  it('text and target are the homepage', () => {
+  it('shows only the firm name and ↗, linking to the homepage', () => {
     renderWebsite(WEBSITE)
-    const link = within(valueOf('Website')).getByRole('link')
-    // The ↗ is decorative, so screen readers hear the address and the new-tab hint.
-    expect(link).toHaveAccessibleName(`${WEBSITE} (opens in a new tab)`)
-    expect(link.firstChild?.textContent).toBe(WEBSITE)
+    const dd = valueOf('Website')
+    const link = within(dd).getByRole('link')
+    expect(link).toHaveTextContent(`${NAME} ↗`)
     expect(link).toHaveAttribute('href', WEBSITE)
-    // No path: nothing underneath.
-    expect(valueOf('Website').querySelector('.named-link-sub')).toBeNull()
+    // No web address anywhere on the page, and no grey line underneath.
+    expect(dd.textContent).not.toMatch(/abvision|https?:|www\./)
+    expect(dd.querySelector('.muted')).toBeNull()
+  })
+
+  it('screen readers hear "<firm> website, opens in a new tab", with the address as its description', () => {
+    renderWebsite('https://www.isio.com/about-us/', 'Isio Group')
+    const link = within(valueOf('Website')).getByRole('link')
+    expect(link).toHaveAccessibleName('Isio Group website, opens in a new tab')
+    expect(link).toHaveAccessibleDescription('https://www.isio.com/about-us/')
+    expect(within(link).getByText('↗')).toHaveAttribute('aria-hidden', 'true')
   })
 
   it.each([
     ['https://www.isio.com/about-us/', 'https://www.isio.com'],
     ['www.isio.com/contact?x=1', 'https://www.isio.com'],
     ['http://example.co.uk/a/b#c', 'http://example.co.uk'],
-  ])('%j links to %s and shows the full stored address underneath', (stored, home) => {
+  ])('%j links to %s; the full address is only in the tooltip', (stored, home) => {
     renderWebsite(stored)
     const dd = valueOf('Website')
     const link = within(dd).getByRole('link')
     expect(link).toHaveAttribute('href', home)
-    expect(link.firstChild?.textContent).toBe(home)
-    const sub = within(dd).getByText(stored.trim())
-    expect(sub).toHaveClass('muted', 'small')
-    expect(link).not.toContainElement(sub)
+    expect(link).toHaveAttribute('title', stored)
+    expect(link).toHaveTextContent(`${NAME} ↗`)
+    expect(dd).not.toHaveTextContent(stored)
+  })
+
+  it('without a firm name the text is "Website"', () => {
+    renderWebsite(WEBSITE, null)
+    const link = within(valueOf('Website')).getByRole('link')
+    expect(link).toHaveTextContent('Website ↗')
+    expect(link).toHaveAccessibleName('Firm website, opens in a new tab')
   })
 
   it('offers "Report a broken link"', () => {
@@ -157,16 +171,14 @@ describe('bare-domain websites', () => {
     ['brown-and-co.co.uk/', 'https://brown-and-co.co.uk'],
     ['two10investmentservices.co.uk.', 'https://two10investmentservices.co.uk'],
     ['https://www.example.co.uk./', 'https://www.example.co.uk'],
-  ])('%j links to %s', (value, href) => {
+  ])('%j links to %s under the firm name', (value, href) => {
     renderWebsite(value)
-    const dd = valueOf('Website')
-    const link = within(dd).getByRole('link')
+    const link = within(valueOf('Website')).getByRole('link')
     expect(link).toHaveAttribute('href', href)
-    expect(link).toHaveAttribute('title', href)
+    expect(link).toHaveAttribute('title', value.trim())
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(link.firstChild?.textContent).toBe(href)
-    expect(dd.querySelector('.named-link-sub')).toBeNull()
+    expect(link).toHaveTextContent(`${NAME} ↗`)
   })
 })
 
@@ -176,9 +188,9 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
   const linkedin = 'https://www.linkedin.com/company/1fs-ltd'
 
   it('website link', () => {
-    renderWebsite(website)
+    renderWebsite(website, name)
     const link = within(valueOf('Website')).getByRole('link')
-    expect(link.firstChild?.textContent).toBe(website)
+    expect(link).toHaveTextContent(`${name} ↗`)
     expect(link).toHaveAttribute('href', website)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
@@ -197,11 +209,9 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
     expect(within(dd).getByText('linkedin.com/company/1fs-ltd')).toHaveClass('muted', 'small')
   })
 
-  it('a trailing slash is still the homepage: nothing underneath', () => {
-    renderWebsite(`${website}/`)
-    const dd = valueOf('Website')
-    expect(within(dd).getByRole('link')).toHaveAttribute('href', website)
-    expect(dd.querySelector('.named-link-sub')).toBeNull()
+  it('a trailing slash is still the homepage', () => {
+    renderWebsite(`${website}/`, name)
+    expect(within(valueOf('Website')).getByRole('link')).toHaveAttribute('href', website)
   })
 
   it('a trailing slash on LinkedIn shows the same muted text', () => {
@@ -213,11 +223,11 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
     ['www.1fsltd.co.uk', 'https://www.1fsltd.co.uk'],
     ['1fsltd.co.uk', 'https://1fsltd.co.uk'],
   ])('website stored as %j links to %s', (stored, href) => {
-    renderWebsite(stored)
+    renderWebsite(stored, name)
     const link = within(valueOf('Website')).getByRole('link')
-    expect(link.firstChild?.textContent).toBe(href)
+    expect(link).toHaveTextContent(`${name} ↗`)
     expect(link).toHaveAttribute('href', href)
-    expect(link).toHaveAttribute('title', href)
+    expect(link).toHaveAttribute('title', stored)
   })
 })
 
@@ -239,6 +249,14 @@ describe('missing values', () => {
 
 describe('names with & and apostrophes', () => {
   const name = "Brown & Co's Wealth"
+
+  it('website link shows the name as written', () => {
+    renderWebsite(WEBSITE, name)
+    const link = within(valueOf('Website')).getByRole('link')
+    expect(link).toHaveTextContent(`${name} ↗`)
+    expect(link).toHaveAccessibleName(`${name} website, opens in a new tab`)
+    expect(link.innerHTML).not.toMatch(/&amp;amp;|&#39;/)
+  })
 
   it('LinkedIn link shows the name as written', () => {
     renderLinkedIn(LINKEDIN, name)
