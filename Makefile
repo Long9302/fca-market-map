@@ -8,7 +8,7 @@ export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
 NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
-.PHONY: setup collect build demo dev test check check-demo boundaries
+.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check
 
 setup:
 	$(CARGO) fetch
@@ -28,6 +28,20 @@ collect:
 
 build:
 	$(CARGO) run -- build --seed data/gtm-firms-firm-only.json
+
+# Mock FCA Register (made-up test data) from data/mock-kit: replies, wiremock
+# mappings, manifest.json and TODO.md in data/mock-fca (never committed).
+# ARGS="--limit 20" for a quick run. Serve it on 127.0.0.1:4010 with
+# `make mock-serve`; `make mock-check` runs the kit's checks.
+mock-data:
+	python3 generator/gen_mock.py $(ARGS)
+
+mock-serve:
+	$(CARGO) run -- mock-serve $(ARGS)
+
+mock-check:
+	$(CARGO) build
+	python3 generator/check_mock.py $(ARGS)
 
 # data/demo.sqlite: invented firms and people (tests/fixtures/demo) for the
 # adviser and movement views until real people data exists. Serve it with

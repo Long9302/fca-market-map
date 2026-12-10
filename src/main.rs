@@ -2,6 +2,7 @@ mod build;
 mod collect;
 mod fca;
 mod geo;
+mod mock_serve;
 mod search;
 mod serve;
 
@@ -72,6 +73,16 @@ enum Command {
         /// Number of results
         #[arg(long, default_value_t = 20)]
         limit: usize,
+    },
+    /// Serve the generated mock FCA Register (test data, from `make
+    /// mock-data`) on 127.0.0.1, routed by its wiremock mappings
+    MockServe {
+        /// Generated mock folder (mappings/, __files/, manifest.json)
+        #[arg(long, default_value = "data/mock-fca")]
+        dir: PathBuf,
+        /// Port on 127.0.0.1
+        #[arg(long, default_value_t = mock_serve::DEFAULT_PORT)]
+        port: u16,
     },
     /// Serve the read-only JSON API (and web/dist if built) on 127.0.0.1
     Serve {
@@ -175,6 +186,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Command::Serve { db, port, web } => serve::run(db, port, &web).await?,
+        Command::MockServe { dir, port } => mock_serve::run(dir, port).await?,
     }
     Ok(())
 }

@@ -498,6 +498,7 @@ dependencies = [
  "dotenvy",
  "governor",
  "insta",
+ "regex",
  "reqwest",
  "rusqlite",
  "serde",
