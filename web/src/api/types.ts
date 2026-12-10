@@ -198,6 +198,8 @@ export interface Firm {
   trading_names?: { name: string; type: string | null; effective_from: string | null }[]
   permissions?: Permission[]
   people?: FirmPeople | null
+  /** Null when the database has no Obsidian status for the firm. */
+  obsidian?: FirmObsidian | null
   /** Network links from the AR lists, with their dates; empty on the seed. */
   network_history?: NetworkHistory[]
   /** FCA Register disciplinary records (collect --extras); empty when none. */
@@ -280,8 +282,30 @@ export interface Adviser {
 
 // ---------- /api/meta ----------
 
+/** The Obsidian customer list behind this database: fetched by this build
+ *  (ok), kept from the previous build after a failed fetch (stale), not
+ *  loaded at all so every firm is UNKNOWN (unknown), or not set up (off). */
+export interface ObsidianMeta {
+  state: 'ok' | 'stale' | 'unknown' | 'off'
+  /** When the list in use was fetched (ISO date-time). */
+  as_of: string | null
+  /** Why the latest fetch failed. */
+  error: string | null
+  is_mock?: boolean
+}
+
+/** A firm's row in the Obsidian customer list. */
+export interface FirmObsidian {
+  status: 'CUSTOMER' | 'SIGNING_UP' | 'FORMER' | 'NONE' | 'UNKNOWN' | string
+  firm_count: number
+  active_adviser_count: number
+  first_signed_up: string | null
+}
+
 export interface Meta {
   is_demo: boolean
+  /** Missing from older servers. */
+  obsidian?: ObsidianMeta
   /** Built from the local mock FCA Register: invented people and phones. */
   is_mock?: boolean
   movements_enabled: boolean
@@ -349,6 +373,8 @@ export interface BestProspects {
   top: Prospect[]
   by_advisers: boolean
   filter: { prospects: true }
+  /** Known Obsidian customers are left out (the list was loaded). */
+  customers_excluded?: boolean
   /** This page (1-based) of `page_size`; `offset` firms come before it.
    *  Missing from older servers. */
   page?: number

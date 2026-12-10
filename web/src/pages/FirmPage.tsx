@@ -1,4 +1,4 @@
-import { useFirm } from '../api/hooks'
+import { useFirm, useMeta } from '../api/hooks'
 import { ApiError } from '../api/client'
 import { FirmDetails } from '../firm/FirmDetails'
 import { ResultsNav } from '../firm/ResultsNav'
@@ -8,6 +8,7 @@ import { NotFound } from './NotFound'
 
 export function FirmPage({ frn }: { frn: string }) {
   const firm = useFirm(frn)
+  const meta = useMeta()
   // Set only when opened from the results list (or stepped to from here).
   const ctx = currentResults()
   // Set when opened from the map: back to the same position and filters.
@@ -29,7 +30,7 @@ export function FirmPage({ frn }: { frn: string }) {
         )}
         {firm.isPending && <p className="state">Loading firm {frn}…</p>}
         {firm.isError && <p className="state error">Could not load firm {frn}: {firm.error.message}</p>}
-        {firm.data && <FirmDetails firm={firm.data} nearby />}
+        {firm.data && <FirmDetails firm={firm.data} nearby obsidian={meta.data?.obsidian} />}
       </article>
     </main>
   )

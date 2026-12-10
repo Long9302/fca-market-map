@@ -1,7 +1,7 @@
 import { SizeValue, sizeOf } from '../size'
 import { type ReactNode, useEffect } from 'react'
 import { useMeta, useOverview, useProspects } from '../api/hooks'
-import type { BestProspects, FirmSize, OverviewResponse } from '../api/types'
+import type { BestProspects, FirmSize, ObsidianMeta, OverviewResponse } from '../api/types'
 import { ExportButton } from '../components/ExportButton'
 import { Pager } from '../components/Pager'
 import { Link } from '../components/Link'
@@ -12,6 +12,7 @@ import { fmt, titleCase } from '../text'
 import { Bars } from './Bars'
 import { NetworkChanges } from './NetworkChanges'
 import { prospectsPageOf, withProspectsPage } from './prospectsPage'
+import { ObsidianStaleNote, UNKNOWN_WARNING } from '../obsidian'
 
 interface Props {
   filters: Filters
@@ -59,10 +60,11 @@ export function OverviewTab({ filters, onFilters }: Props) {
 
   return (
     <section className={overview.isPlaceholderData ? 'overview stale' : 'overview'} aria-label="Overview">
+      <ObsidianStaleNote obsidian={meta.data?.obsidian} />
       <Headlines o={o} />
 
       {head('Who to call')}
-      <Prospects bp={prospects} filters={filters} />
+      <Prospects bp={prospects} filters={filters} obsidian={meta.data?.obsidian} />
       <NetworkChanges changes={o.network_changes} filters={filters} />
 
       {head('Firm size')}
@@ -102,7 +104,7 @@ interface FilterProps {
 
 /** Best prospects, 20 per page. The page is in the URL (`prospects_page`);
  *  page 1 comes with the overview, later ones from /api/prospects. */
-function Prospects({ bp: first, filters }: { bp: BestProspects; filters: Filters }) {
+function Prospects({ bp: first, filters, obsidian }: { bp: BestProspects; filters: Filters; obsidian?: ObsidianMeta }) {
   const { pathname, search } = useLocation()
   const page = prospectsPageOf(search)
   const paged = useProspects(filters, page)
@@ -136,6 +138,12 @@ function Prospects({ bp: first, filters }: { bp: BestProspects; filters: Filters
           title="Exactly these best prospects (with the current filters), as CSV."
         />
       </div>
+      {obsidian?.state === 'unknown' && (
+        <p className="obsidian-warning" role="alert">
+          {UNKNOWN_WARNING}
+        </p>
+      )}
+      <ObsidianStaleNote obsidian={obsidian} small />
       <ul className="prospect-rules" aria-label="Rules">
         {bp.rules.map((r) => (
           <li key={r}>{r}</li>

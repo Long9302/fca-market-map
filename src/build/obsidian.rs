@@ -6,18 +6,33 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use crate::onboarded::{OnboardedRow, STATUS_CUSTOMER, STATUS_NONE, STATUSES};
+use crate::onboarded::{OnboardedRow, STATUS_CUSTOMER, STATUS_NONE, STATUS_UNKNOWN, STATUSES};
 
 pub const STAT_SOURCE: &str = "onboarded_source";
 pub const STAT_FETCHED_AT: &str = "onboarded_fetched_at";
 pub const STAT_ERROR: &str = "onboarded_error";
 pub const STAT_IS_MOCK: &str = "onboarded_is_mock";
+/// 1 when this build couldn't fetch the list and kept the previous
+/// build's statuses (source and fetch date are the previous ones).
+pub const STAT_STALE: &str = "onboarded_stale";
+/// What the app can rely on: `ok` (fetched this build), `stale` (kept from
+/// the previous build), `unknown` (couldn't be loaded, every firm UNKNOWN)
+/// or `off` (ONBOARDED_SOURCE not set).
+pub const STAT_STATE: &str = "onboarded_state";
+pub const STATE_OK: &str = "ok";
+pub const STATE_STALE: &str = "stale";
+pub const STATE_UNKNOWN: &str = "unknown";
+pub const STATE_OFF: &str = "off";
 
 #[derive(Debug, Default)]
 pub struct ObsidianSummary {
+    /// Set when the fetch failed and the previous build's list was kept:
+    /// the fetch error.
+    pub stale_reason: Option<String>,
     pub source: String,
     pub fetched_at: String,
     pub rows: usize,
@@ -35,6 +50,20 @@ pub struct ObsidianSummary {
     /// customers themselves.
     pub ars_network_customer: i64,
     pub ars_network_customer_not_self: i64,
+}
+
+/// The fetch failed and there was no previous list: every firm UNKNOWN.
+pub fn mark_unknown(conn: &Connection, source: &str, error: &str) -> rusqlite::Result<usize> {
+    conn.execute_batch("DELETE FROM obsidian_status; DELETE FROM obsidian_unmatched;")?;
+    let n = conn.execute(
+        "INSERT INTO obsidian_status (frn, status, firm_count, active_adviser_count, first_signed_up)
+         SELECT frn, ?1, 0, 0, NULL FROM firm",
+        [STATUS_UNKNOWN],
+    )?;
+    record_missing(conn, source, Some(error))?;
+    set(conn, STAT_STALE, false)?;
+    set(conn, STAT_STATE, STATE_UNKNOWN)?;
+    Ok(n)
 }
 
 /// No list this build: why, for the report and build_stat.
@@ -58,17 +87,117 @@ fn set(conn: &Connection, key: &str, value: impl rusqlite::ToSql) -> rusqlite::R
     Ok(())
 }
 
+/// The list as the previous build stored it, to keep when a fetch fails.
+#[derive(Debug)]
+pub struct Previous {
+    pub rows: Vec<OnboardedRow>,
+    pub source: String,
+    pub fetched_at: String,
+    pub is_mock: bool,
+}
+
+/// Reads the list back from the database this build replaces: matched rows
+/// (not NONE) and unmatched rows, with the source and original fetch date.
+/// None if there's no such file or it never loaded a list.
+pub fn read_previous(path: &Path) -> rusqlite::Result<Option<Previous>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let prev = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let tables: i64 = prev.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
+         AND name IN ('obsidian_status', 'obsidian_unmatched', 'build_stat')",
+        [],
+        |r| r.get(0),
+    )?;
+    if tables < 3 {
+        return Ok(None);
+    }
+    let stat = |k: &str| -> rusqlite::Result<Option<rusqlite::types::Value>> {
+        prev.query_row("SELECT value FROM build_stat WHERE key = ?1", [k], |r| {
+            r.get(0)
+        })
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(e),
+        })
+    };
+    use rusqlite::types::Value as V;
+    let (Some(V::Text(source)), Some(V::Text(fetched_at))) =
+        (stat(STAT_SOURCE)?, stat(STAT_FETCHED_AT)?)
+    else {
+        return Ok(None);
+    };
+    let is_mock = matches!(stat(STAT_IS_MOCK)?, Some(V::Integer(1)));
+    let rows = prev
+        .prepare(&format!(
+            "SELECT frn, status, firm_count, active_adviser_count, COALESCE(first_signed_up, '')
+             FROM obsidian_status WHERE status <> '{STATUS_NONE}'
+             UNION ALL
+             SELECT frn, status, firm_count, active_adviser_count, COALESCE(first_signed_up, '')
+             FROM obsidian_unmatched
+             ORDER BY 1"
+        ))?
+        .query_map([], |r| {
+            Ok(OnboardedRow {
+                frn: r.get(0)?,
+                obsidian_status: r.get(1)?,
+                firm_count: r.get(2)?,
+                active_adviser_count: r.get(3)?,
+                first_signed_up: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(Previous {
+        rows,
+        source,
+        fetched_at,
+        is_mock,
+    }))
+}
+
+/// Join a freshly fetched list.
 pub fn apply(
     conn: &Connection,
     rows: &[OnboardedRow],
     source: &str,
     is_mock: bool,
 ) -> rusqlite::Result<ObsidianSummary> {
-    let fetched_at: String =
-        conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", [], |r| {
-            r.get(0)
-        })?;
+    let now: String = conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", [], |r| {
+        r.get(0)
+    })?;
+    join(conn, rows, source, is_mock, &now, None)
+}
+
+/// The fetch failed: join the previous build's list again (against this
+/// build's firms), keeping its source and fetch date, and mark it stale.
+pub fn apply_previous(
+    conn: &Connection,
+    prev: &Previous,
+    error: &str,
+) -> rusqlite::Result<ObsidianSummary> {
+    join(
+        conn,
+        &prev.rows,
+        &prev.source,
+        prev.is_mock,
+        &prev.fetched_at,
+        Some(error),
+    )
+}
+
+fn join(
+    conn: &Connection,
+    rows: &[OnboardedRow],
+    source: &str,
+    is_mock: bool,
+    fetched_at: &str,
+    stale_reason: Option<&str>,
+) -> rusqlite::Result<ObsidianSummary> {
+    let fetched_at = fetched_at.to_string();
     let mut s = ObsidianSummary {
+        stale_reason: stale_reason.map(str::to_string),
         source: source.to_string(),
         fetched_at,
         rows: rows.len(),
@@ -133,6 +262,19 @@ pub fn apply(
     set(conn, STAT_SOURCE, &s.source)?;
     set(conn, STAT_FETCHED_AT, &s.fetched_at)?;
     set(conn, STAT_IS_MOCK, is_mock)?;
+    set(conn, STAT_STALE, stale_reason.is_some())?;
+    set(
+        conn,
+        STAT_STATE,
+        if stale_reason.is_some() {
+            STATE_STALE
+        } else {
+            STATE_OK
+        },
+    )?;
+    if let Some(e) = stale_reason {
+        set(conn, STAT_ERROR, e)?;
+    }
     set(conn, "onboarded_rows", s.rows as i64)?;
     set(conn, "onboarded_matched", s.matched)?;
     set(conn, "onboarded_unmatched", s.unmatched.len() as i64)?;
@@ -158,6 +300,9 @@ pub fn apply(
 
 impl fmt::Display for ObsidianSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(e) = &self.stale_reason {
+            writeln!(f, "Obsidian status: KEPT FROM THE PREVIOUS BUILD: {e}")?;
+        }
         writeln!(
             f,
             "Obsidian status: {} rows from {} (fetched {})",

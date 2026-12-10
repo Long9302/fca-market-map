@@ -6,6 +6,7 @@ expression: "s.json(\"/api/overview\").await"
   "best_prospects": {
     "by_advisers": false,
     "count": 1,
+    "customers_excluded": false,
     "filter": {
       "prospects": true
     },

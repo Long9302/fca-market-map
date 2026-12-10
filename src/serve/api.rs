@@ -553,6 +553,26 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     });
     drop(rows);
     drop(stmt);
+    firm["obsidian"] = conn
+        .query_row(
+            "SELECT status, firm_count, active_adviser_count, first_signed_up
+             FROM obsidian_status WHERE frn = ?1",
+            [firm["frn"].as_str().unwrap_or_default()],
+            |r| {
+                Ok(json!({
+                    "status": r.get::<_, String>(0)?,
+                    "firm_count": r.get::<_, i64>(1)?,
+                    "active_adviser_count": r.get::<_, i64>(2)?,
+                    "first_signed_up": r.get::<_, Option<String>>(3)?,
+                }))
+            },
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(e),
+        })?
+        .unwrap_or(Value::Null);
 
     let contacts = rows_json(
         conn,

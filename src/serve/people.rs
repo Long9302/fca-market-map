@@ -51,6 +51,33 @@ pub fn is_mock(conn: &Connection) -> rusqlite::Result<bool> {
         == 1)
 }
 
+/// The onboarded list's state for the front end: `state` is ok, stale,
+/// unknown or off (also for databases built before it existed); `as_of`
+/// is when the list in use was fetched; `error` why the latest fetch failed.
+fn obsidian_meta(conn: &Connection) -> rusqlite::Result<Value> {
+    use crate::build::obsidian as o;
+    let text = |k: &str| -> rusqlite::Result<Option<String>> {
+        conn.query_row(
+            "SELECT CAST(value AS TEXT) FROM build_stat WHERE key = ?1",
+            [k],
+            |r| r.get(0),
+        )
+        .optional()
+    };
+    let state = text(o::STAT_STATE)?.unwrap_or_else(|| o::STATE_OFF.to_string());
+    let error = text(o::STAT_ERROR)?.map(|e| {
+        e.strip_prefix("couldn't load the onboarded list: ")
+            .unwrap_or(&e)
+            .to_string()
+    });
+    Ok(json!({
+        "state": state,
+        "as_of": text(o::STAT_FETCHED_AT)?,
+        "error": error,
+        "is_mock": text(o::STAT_IS_MOCK)?.as_deref() == Some("1"),
+    }))
+}
+
 /// The latest snapshot comparison: firm_movement's period, if any.
 fn latest_period(conn: &Connection) -> rusqlite::Result<Option<(String, String)>> {
     conn.query_row(
@@ -82,6 +109,7 @@ pub async fn meta(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         Ok(Json(json!({
             "is_demo": is_demo(conn)?,
             "is_mock": is_mock(conn)?,
+            "obsidian": obsidian_meta(conn)?,
             "movements_enabled": movements_enabled,
             "movements_reason": movements_reason,
             "people": count("SELECT COUNT(*) FROM person")?,
@@ -614,8 +642,20 @@ pub fn best_prospects(rows: Rows, advisers: bool, page: usize) -> rusqlite::Resu
             "{PROSPECT_MIN} or more advisers (FCA Register; firms only, not networks)"
         ));
     }
+    // Customers are left out only when the list says who they are (fetched
+    // or kept from the previous build); UNKNOWN or no list leaves them in.
+    let customers_known = rows(&format!(
+        "SELECT EXISTS (SELECT 1 FROM obsidian_status WHERE status <> '{}')",
+        crate::onboarded::STATUS_UNKNOWN
+    ))?[0][0]
+        .as_i64()
+        .unwrap_or(0)
+        == 1;
+    if customers_known {
+        rules.push("Not already an Obsidian customer".to_string());
+    }
     Ok(
-        json!({ "count": count, "rules": rules, "listed": top.len(), "top": top,
+        json!({ "count": count, "rules": rules, "customers_excluded": customers_known, "listed": top.len(), "top": top,
                "page": page.max(1), "page_size": PROSPECTS_LISTED, "offset": offset,
                "page_count": (count.max(0) as usize).div_ceil(PROSPECTS_LISTED),
                "by_advisers": advisers, "filter": { "prospects": true } }),

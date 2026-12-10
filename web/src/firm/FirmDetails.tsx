@@ -1,4 +1,4 @@
-import type { Firm } from '../api/types'
+import type { Firm, ObsidianMeta } from '../api/types'
 import { BriefActions } from './BriefActions'
 import { BusinessSection, PermissionsSection } from './BusinessSection'
 import { ContactSection } from './ContactSection'
@@ -15,11 +15,12 @@ import { TalkingPoints } from './TalkingPoints'
 
 /** The firm as a call brief: header with a summary, actions, talking
  *  points, then sections of label/value rows. `nearby`: with the Nearby
- *  section (it fetches, so the firm page turns it on). */
-export function FirmDetails({ firm, nearby = false }: { firm: Firm; nearby?: boolean }) {
+ *  section (it fetches, so the firm page turns it on). `obsidian`: the
+ *  customer list's state, for the stale note. */
+export function FirmDetails({ firm, nearby = false, obsidian }: { firm: Firm; nearby?: boolean; obsidian?: ObsidianMeta }) {
   return (
     <>
-      <FirmHeader firm={firm} />
+      <FirmHeader firm={firm} obsidian={obsidian} />
       <BriefActions firm={firm} />
       <TalkingPoints firm={firm} />
       <SalesSnapshot firm={firm} />

@@ -53,6 +53,7 @@ expression: "s.json(\"/api/firms/999999\").await"
   "name": "Phantom Network Ltd",
   "network": null,
   "network_history": [],
+  "obsidian": null,
   "people": null,
   "permissions": [],
   "postcode": null,

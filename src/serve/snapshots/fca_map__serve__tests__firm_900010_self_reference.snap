@@ -63,6 +63,7 @@ expression: "s.json(\"/api/firms/900010\").await"
     "name": null
   },
   "network_history": [],
+  "obsidian": null,
   "people": null,
   "permissions": [],
   "postcode": "ZZ10 1KK",

@@ -33,13 +33,17 @@ pub const HAS_ADVISER_DATA_SQL: &str =
 /// `advice_focus` and `client_facing_count`): directly authorised (decides
 /// for itself), pure advice and a phone number to call; once the database
 /// has adviser counts, also at least PROSPECT_MIN advisers. The seed's
-/// headcount is never used.
+/// headcount is never used. Firms known to be Obsidian customers are left
+/// out; UNKNOWN (the list couldn't be loaded) and no list leave everyone in.
 pub fn prospect_sql() -> String {
     format!(
         "f.type = 'Directly authorised' AND f.advice_focus = 'pure'
          AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')
          AND (f.is_network = 1 OR NOT {HAS_ADVISER_DATA_SQL}
-              OR f.client_facing_count >= {PROSPECT_MIN})"
+              OR f.client_facing_count >= {PROSPECT_MIN})
+         AND NOT EXISTS (SELECT 1 FROM obsidian_status os
+                         WHERE os.frn = f.frn AND os.status = '{customer}')",
+        customer = crate::onboarded::STATUS_CUSTOMER
     )
 }
 

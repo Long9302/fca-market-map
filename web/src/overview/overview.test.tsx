@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BestProspects, FirmSize, Meta, OverviewResponse, Prospect } from '../api/types'
+import type { BestProspects, FirmSize, Meta, ObsidianMeta, OverviewResponse, Prospect } from '../api/types'
 import { DEFAULT_FILTERS, type Filters } from '../filters'
 import { NO_ADVISERS_YET, OverviewTab } from './OverviewTab'
 import { prospectsPageOf, stripProspectsPage, withProspectsPage } from './prospectsPage'
@@ -74,8 +74,9 @@ function overview(advisers: boolean, over: Partial<OverviewResponse> = {}): Over
   }
 }
 
-const meta = (advisers: number): Meta => ({
+const meta = (advisers: number, obsidian?: ObsidianMeta): Meta => ({
   is_demo: false,
+  obsidian,
   movements_enabled: false,
   movements_reason: 'no people data yet',
   people: 0,
@@ -93,8 +94,9 @@ function paged(bp: BestProspects, list: Prospect[] | undefined, page: number): B
 
 /** Serve /api/meta, /api/overview, /api/prospects, /api/filters and the
  *  export. `list`: every prospect, paged by /api/prospects. `at`: the page URL. */
-function draw({ advisers = 0, filters = DEFAULT_FILTERS, data, list, at = '/overview' }: {
+function draw({ advisers = 0, filters = DEFAULT_FILTERS, data, list, at = '/overview', obsidian }: {
   advisers?: number
+  obsidian?: ObsidianMeta
   filters?: Filters
   data?: unknown
   list?: Prospect[]
@@ -104,7 +106,7 @@ function draw({ advisers = 0, filters = DEFAULT_FILTERS, data, list, at = '/over
   const base = () => (data as OverviewResponse | undefined) ?? overview(advisers > 0)
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://x')
-    if (url.pathname === '/api/meta') return new Response(JSON.stringify(meta(advisers)))
+    if (url.pathname === '/api/meta') return new Response(JSON.stringify(meta(advisers, obsidian)))
     if (url.pathname === '/api/overview') {
       const o = base()
       return new Response(JSON.stringify(o.best_prospects ? { ...o, best_prospects: paged(o.best_prospects, list, 1) } : o))
@@ -358,5 +360,46 @@ describe('paging best prospects', () => {
     expect(withProspectsPage('?region=London', 2)).toBe('?region=London&prospects_page=2')
     expect(withProspectsPage('?region=London&prospects_page=2', 1)).toBe('?region=London')
     expect(stripProspectsPage('?prospects_page=4')).toBe('')
+  })
+})
+
+describe('Obsidian status notes', () => {
+  const STALE: ObsidianMeta = {
+    state: 'stale',
+    as_of: '2026-12-01T09:00:00Z',
+    error: 'not authorised (Metabase refused the API key; check METABASE_API_KEY)',
+  }
+  const STALE_TEXT =
+    'Obsidian status as of 1 December 2026. Latest update failed: not authorised (Metabase refused the API key; check METABASE_API_KEY)'
+
+  it('says how old a kept list is, on the overview and in best prospects', async () => {
+    const { unmount } = draw({ obsidian: STALE })
+    await screen.findByText('Best prospects')
+    const notes = await screen.findAllByText(STALE_TEXT)
+    expect(notes).toHaveLength(2)
+    notes.forEach((n) => expect(n).toHaveAttribute('role', 'note'))
+    const panel = screen.getByText('Best prospects').closest('section')!
+    expect(within(panel).getByText(STALE_TEXT)).toHaveClass('obsidian-note', 'small')
+    expect(screen.queryByText(/customers may appear/)).toBeNull()
+    unmount()
+  })
+
+  it('warns that customers may be prospects when the list was never loaded', async () => {
+    const { unmount } = draw({ obsidian: { state: 'unknown', as_of: null, error: 'no answer from Metabase' } })
+    const panel = (await screen.findByText('Best prospects')).closest('section')!
+    const warning = await within(panel).findByRole('alert')
+    expect(warning).toHaveTextContent("Obsidian customers couldn't be loaded; customers may appear in this list.")
+    expect(screen.queryByText(/Obsidian status as of/)).toBeNull()
+    unmount()
+  })
+
+  it('shows nothing when the list is fresh, off or unknown to the server', async () => {
+    for (const obsidian of [{ state: 'ok', as_of: '2026-12-10T08:00:00Z', error: null } as ObsidianMeta, { state: 'off', as_of: null, error: null } as ObsidianMeta, undefined]) {
+      const { unmount } = draw({ obsidian })
+      await screen.findByText('Best prospects')
+      expect(screen.queryByText(/Obsidian status as of/)).toBeNull()
+      expect(screen.queryByText(/customers may appear/)).toBeNull()
+      unmount()
+    }
   })
 })

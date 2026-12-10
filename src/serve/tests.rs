@@ -2380,3 +2380,100 @@ async fn no_broken_link_report_endpoints() {
     assert_eq!(s.get("/api/link-reports.csv").await.status(), 404);
     assert!(!s.db.with_file_name("link-reports.csv").exists());
 }
+
+// ---------- Obsidian status ----------
+
+fn exec(db: &Path, sql: &str) {
+    Connection::open(db).unwrap().execute_batch(sql).unwrap();
+}
+
+/// The best prospects' FRNs (all pages) and rules.
+async fn prospects(s: &Server) -> (Vec<String>, Value, Value) {
+    let v = s.json("/api/overview").await;
+    let bp = &v["best_prospects"];
+    let list = s.json("/api/search?prospects=true&page_size=200").await;
+    assert_eq!(list["total"], bp["count"]);
+    (
+        frns(&list, "results", "frn"),
+        bp["rules"].clone(),
+        bp["customers_excluded"].clone(),
+    )
+}
+
+#[tokio::test]
+async fn obsidian_status_stale_unknown_and_old_databases() {
+    let s = Server::start().await;
+    let (all, rules, excluded) = prospects(&s).await;
+    assert!(!all.is_empty());
+    assert_eq!(rules.as_array().unwrap().len(), 3);
+    assert_eq!(excluded, false);
+    let customer = all[0].clone();
+
+    // A kept (stale) list: the customer leaves best prospects; meta says
+    // as of when and why the update failed; the firm has its status.
+    exec(
+        &s.db,
+        &format!(
+            "INSERT INTO obsidian_status SELECT frn, 'NONE', 0, 0, NULL FROM firm;
+             UPDATE obsidian_status SET status = 'CUSTOMER', firm_count = 1,
+               active_adviser_count = 3, first_signed_up = '2026-04-01' WHERE frn = '{customer}';
+             INSERT OR REPLACE INTO build_stat VALUES ('onboarded_state', 'stale'),
+               ('onboarded_stale', 1), ('onboarded_fetched_at', '2026-12-01T09:00:00Z'),
+               ('onboarded_error', 'couldn''t load the onboarded list: not authorised (Metabase refused the API key; check METABASE_API_KEY)');"
+        ),
+    );
+    let (kept, rules, excluded) = prospects(&s).await;
+    assert_eq!(kept.len(), all.len() - 1);
+    assert!(!kept.contains(&customer));
+    assert_eq!(rules[3], "Not already an Obsidian customer");
+    assert_eq!(excluded, true);
+    let m = s.json("/api/meta").await["obsidian"].clone();
+    assert_eq!(m["state"], "stale");
+    assert_eq!(m["as_of"], "2026-12-01T09:00:00Z");
+    assert_eq!(
+        m["error"],
+        "not authorised (Metabase refused the API key; check METABASE_API_KEY)"
+    );
+    let f = s.json(&format!("/api/firms/{customer}")).await;
+    assert_eq!(
+        f["obsidian"],
+        serde_json::json!({ "status": "CUSTOMER", "firm_count": 1,
+            "active_adviser_count": 3, "first_signed_up": "2026-04-01" })
+    );
+
+    // First build that couldn't load the list: every firm UNKNOWN, which
+    // isn't "not a customer", so nobody is left out.
+    exec(
+        &s.db,
+        "UPDATE obsidian_status SET status = 'UNKNOWN', firm_count = 0,
+           active_adviser_count = 0, first_signed_up = NULL;
+         DELETE FROM build_stat WHERE key = 'onboarded_fetched_at';
+         INSERT OR REPLACE INTO build_stat VALUES ('onboarded_state', 'unknown'), ('onboarded_stale', 0);",
+    );
+    let (unknown, rules, excluded) = prospects(&s).await;
+    assert_eq!(unknown, all);
+    assert_eq!(rules.as_array().unwrap().len(), 3);
+    assert_eq!(excluded, false);
+    let m = s.json("/api/meta").await["obsidian"].clone();
+    assert_eq!(m["state"], "unknown");
+    assert_eq!(m["as_of"], Value::Null);
+    assert_eq!(
+        s.json(&format!("/api/firms/{customer}")).await["obsidian"]["status"],
+        "UNKNOWN"
+    );
+
+    // A database built before the status existed still serves.
+    exec(
+        &s.db,
+        "DROP TABLE obsidian_status; DROP TABLE obsidian_unmatched;
+         DELETE FROM build_stat WHERE key LIKE 'onboarded%';",
+    );
+    let (old, _, excluded) = prospects(&s).await;
+    assert_eq!(old, all);
+    assert_eq!(excluded, false);
+    assert_eq!(s.json("/api/meta").await["obsidian"]["state"], "off");
+    assert_eq!(
+        s.json(&format!("/api/firms/{customer}")).await["obsidian"],
+        Value::Null
+    );
+}

@@ -28,6 +28,9 @@ pub const STATUS_SIGNING_UP: &str = "SIGNING_UP";
 pub const STATUS_FORMER: &str = "FORMER";
 /// Stored for firms with no row in the list.
 pub const STATUS_NONE: &str = "NONE";
+/// Stored for every firm when the list couldn't be loaded and no previous
+/// build had one: not known, so never treated as "not a customer".
+pub const STATUS_UNKNOWN: &str = "UNKNOWN";
 pub const STATUSES: [&str; 3] = [STATUS_CUSTOMER, STATUS_SIGNING_UP, STATUS_FORMER];
 
 /// One row of the question's reply: exactly its five fields.

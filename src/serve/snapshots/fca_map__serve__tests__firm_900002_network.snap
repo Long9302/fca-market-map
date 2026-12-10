@@ -73,6 +73,7 @@ expression: "s.json(\"/api/firms/900002\").await"
   "name": "Testnet Partners Ltd",
   "network": null,
   "network_history": [],
+  "obsidian": null,
   "people": null,
   "permissions": [],
   "postcode": "ZZ2 2BB",

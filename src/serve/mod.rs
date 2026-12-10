@@ -140,10 +140,31 @@ where
             path.as_path(),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        ensure_obsidian_tables(&conn)?;
         f(&conn)
     })
     .await
     .map_err(|e| ApiError::Internal(format!("worker: {e}")))?
+}
+
+/// Databases built before the Obsidian status existed have no
+/// obsidian_status table: give this (read-only) connection empty temporary
+/// ones, so queries can always join it.
+pub(crate) fn ensure_obsidian_tables(conn: &Connection) -> rusqlite::Result<()> {
+    let have: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM main.sqlite_master WHERE type = 'table' AND name = 'obsidian_status'",
+        [],
+        |r| r.get(0),
+    )?;
+    if have == 0 {
+        conn.execute_batch(
+            "CREATE TEMP TABLE obsidian_status (frn TEXT PRIMARY KEY, status TEXT NOT NULL,
+                 firm_count INTEGER NOT NULL, active_adviser_count INTEGER NOT NULL, first_signed_up TEXT);
+             CREATE TEMP TABLE obsidian_unmatched (frn TEXT PRIMARY KEY, status TEXT NOT NULL,
+                 firm_count INTEGER NOT NULL, active_adviser_count INTEGER NOT NULL, first_signed_up TEXT);",
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

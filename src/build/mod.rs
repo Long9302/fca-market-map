@@ -164,7 +164,13 @@ impl fmt::Display for Summary {
         }
         match &self.obsidian {
             Some(Ok(o)) => write!(f, "\n{}", o.to_string().trim_end())?,
-            Some(Err(e)) => write!(f, "\nObsidian status: not loaded: {e}")?,
+            Some(Err(e)) if e.starts_with("ONBOARDED_SOURCE") => {
+                write!(f, "\nObsidian status: not loaded: {e}")?
+            }
+            Some(Err(e)) => write!(
+                f,
+                "\nObsidian status: not loaded: {e}\n  no previous list to keep: every firm UNKNOWN"
+            )?,
             None => write!(f, "\nObsidian status: not loaded: ONBOARDED_SOURCE not set")?,
         }
         if let Some(geo) = &self.geo {
@@ -428,7 +434,7 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
     if let Some(r) = summary.register.as_mut() {
         register::finish(&conn, r)?;
     }
-    summary.obsidian = Some(load_onboarded(&conn, opts.onboarded.as_ref()).await?);
+    summary.obsidian = Some(load_onboarded(&conn, opts.onboarded.as_ref(), &opts.out).await?);
     set_demo_flag(&conn, false)?;
     let geocoder = if opts.offline {
         None
@@ -442,14 +448,21 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
 }
 
 /// Fetch the onboarded list once and join it. A failed fetch doesn't fail
-/// the build: the map still builds, and the error is reported and kept in
-/// build_stat.
+/// the build: the previous build's list (in `previous`, the database being
+/// replaced) is joined again and marked stale, keeping its source and fetch
+/// date; with no previous list the table stays empty. Either way the error
+/// is reported and kept in build_stat.
 async fn load_onboarded(
     conn: &Connection,
     source: Option<&crate::onboarded::Source>,
+    previous: &Path,
 ) -> Result<std::result::Result<obsidian::ObsidianSummary, String>> {
     let Some(source) = source else {
         obsidian::record_missing(conn, "none", None)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO build_stat (key, value) VALUES (?1, ?2)",
+            params![obsidian::STAT_STATE, obsidian::STATE_OFF],
+        )?;
         return Ok(Err("ONBOARDED_SOURCE not set".into()));
     };
     tracing::info!("fetching the onboarded list from {}", source.label());
@@ -462,9 +475,28 @@ async fn load_onboarded(
         )?)),
         Err(e) => {
             let msg = e.to_string();
-            tracing::warn!("{msg}");
-            obsidian::record_missing(conn, &source.label(), Some(&msg))?;
-            Ok(Err(msg))
+            let prev = obsidian::read_previous(previous).unwrap_or_else(|e| {
+                tracing::warn!(
+                    "can't read the previous Obsidian status from {}: {e}",
+                    previous.display()
+                );
+                None
+            });
+            match prev {
+                Some(prev) => {
+                    tracing::warn!(
+                        "{msg}; keeping the previous build's list ({}, fetched {})",
+                        prev.source,
+                        prev.fetched_at
+                    );
+                    Ok(Ok(obsidian::apply_previous(conn, &prev, &msg)?))
+                }
+                None => {
+                    tracing::warn!("{msg}; no previous list to keep: every firm UNKNOWN");
+                    obsidian::mark_unknown(conn, &source.label(), &msg)?;
+                    Ok(Err(msg))
+                }
+            }
         }
     }
 }

@@ -229,6 +229,8 @@ check "build source" "mock" "$(st onboarded_source | cut -d' ' -f1)"
 check "build marks the status as mock" "1" "$(st onboarded_is_mock)"
 check "fetch date recorded" "yes" "$(st onboarded_fetched_at | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' && echo yes || echo no)"
 check "no fetch error" "" "$(st onboarded_error)"
+check "list fetched this build, not kept from a previous one" "0" "$(st onboarded_stale)"
+check "state" "ok" "$(st onboarded_state)"
 check "rows by status (matched + unmatched)" "$EXP_OB_BY_STATUS" \
     "$(q "SELECT group_concat(status || '=' || n, ' ') FROM (SELECT status, COUNT(*) n FROM (SELECT status FROM obsidian_status WHERE status <> 'NONE' UNION ALL SELECT status FROM obsidian_unmatched) GROUP BY status ORDER BY status)")"
 check "matched to a firm" "$EXP_OB_MATCHED" "$(st onboarded_matched)"
@@ -267,6 +269,29 @@ else
     kill "$MB" 2>/dev/null
     wait "$MB" 2>/dev/null
 fi
+# A failed fetch (nothing listens on $MB_PORT now): over this build's
+# database the previous status is kept, marked stale; with no previous
+# database every firm is UNKNOWN. Built in a temporary folder.
+TMP_DB=$(mktemp -d)
+cp "$DB" "$TMP_DB/keep.sqlite"
+fail_build() {
+    ONBOARDED_SOURCE=metabase METABASE_URL="http://127.0.0.1:$MB_PORT" METABASE_CARD_ID=1 \
+        METABASE_API_KEY=mock-metabase-key target/debug/fca-map build --fca "$RAW" --out "$1" --offline >/dev/null 2>&1
+}
+fail_build "$TMP_DB/keep.sqlite"
+k() { sqlite3 "file:$TMP_DB/keep.sqlite?mode=ro" "$1"; }
+# Compared by hash: counts only, never the rows.
+tables_hash() { sqlite3 "file:$1?mode=ro" "SELECT * FROM obsidian_status ORDER BY frn; SELECT * FROM obsidian_unmatched ORDER BY frn" | shasum -a 256 | cut -c1-16; }
+check "failed fetch over a previous build: status and unmatched tables kept unchanged (hash)" \
+    "$(tables_hash "$DB")" "$(tables_hash "$TMP_DB/keep.sqlite")"
+check "  ...marked stale with the original fetch date and the error" \
+    "stale 1 $(st onboarded_fetched_at) yes" \
+    "$(k "SELECT value FROM build_stat WHERE key = 'onboarded_state'") $(k "SELECT value FROM build_stat WHERE key = 'onboarded_stale'") $(k "SELECT value FROM build_stat WHERE key = 'onboarded_fetched_at'") $(k "SELECT value FROM build_stat WHERE key = 'onboarded_error'" | grep -q 'is the server running' && echo yes || echo no)"
+fail_build "$TMP_DB/first.sqlite"
+f1() { sqlite3 "file:$TMP_DB/first.sqlite?mode=ro" "$1"; }
+check "failed fetch on a first build: every firm UNKNOWN, none NONE" "$EXP_FIRMS 0 unknown" \
+    "$(f1 "SELECT COUNT(*) FROM obsidian_status WHERE status = 'UNKNOWN'") $(f1 "SELECT COUNT(*) FROM obsidian_status WHERE status = 'NONE'") $(f1 "SELECT value FROM build_stat WHERE key = 'onboarded_state'")"
+rm -rf "$TMP_DB"
 
 # ---------- 5. git ----------
 section "5. git"

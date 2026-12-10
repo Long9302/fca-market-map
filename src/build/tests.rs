@@ -1769,17 +1769,58 @@ async fn csv_file_gives_the_same_table_as_json() {
 }
 
 #[tokio::test]
-async fn unreadable_onboarded_list_still_builds() {
+async fn first_build_with_unreadable_list_sets_every_firm_unknown() {
     let dir = temp_dir("onboarded-missing");
     let mut opts = offline_opts(Path::new(SAMPLE), &dir);
     opts.onboarded = Some(crate::onboarded::Source::File {
         path: dir.join("nope.json"),
     });
     let summary = run(&opts).await.unwrap();
+    let report = summary.to_string();
+    assert!(report.contains("every firm UNKNOWN"), "{report}");
     let err = summary.obsidian.as_ref().unwrap().as_ref().unwrap_err();
     assert!(err.starts_with("couldn't load the onboarded list"), "{err}");
     let conn = Connection::open(&opts.out).unwrap();
-    assert_eq!(one::<i64>(&conn, "SELECT COUNT(*) FROM obsidian_status"), 0);
+    // Every firm UNKNOWN (not NONE), nothing unmatched.
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT COUNT(*) FROM obsidian_status WHERE status = 'UNKNOWN'"
+        ),
+        one::<i64>(&conn, "SELECT COUNT(*) FROM firm")
+    );
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT COUNT(*) FROM obsidian_status WHERE status <> 'UNKNOWN'"
+        ),
+        0
+    );
+    assert_eq!(
+        one::<i64>(&conn, "SELECT COUNT(*) FROM obsidian_unmatched"),
+        0
+    );
+    assert_eq!(
+        one::<String>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'onboarded_state'"
+        ),
+        "unknown"
+    );
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'onboarded_stale'"
+        ),
+        0
+    );
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT COUNT(*) FROM build_stat WHERE key = 'onboarded_fetched_at'"
+        ),
+        0
+    );
     assert!(
         one::<String>(
             &conn,
@@ -1810,6 +1851,90 @@ async fn no_onboarded_source_leaves_the_table_empty() {
             "SELECT value FROM build_stat WHERE key = 'onboarded_source'"
         ),
         "none"
+    );
+    assert_eq!(
+        one::<String>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'onboarded_state'"
+        ),
+        "off"
+    );
+    drop(conn);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn failed_fetch_keeps_the_previous_status_table() {
+    let (dir, _) = build_with_onboarded("onboarded-keep", "json").await;
+    let out = dir.join("market.sqlite");
+    let conn = Connection::open(&out).unwrap();
+    let before = statuses(&conn);
+    let first_fetch: String = one(
+        &conn,
+        "SELECT value FROM build_stat WHERE key = 'onboarded_fetched_at'",
+    );
+    let first_source: String = one(
+        &conn,
+        "SELECT value FROM build_stat WHERE key = 'onboarded_source'",
+    );
+    drop(conn);
+
+    // Twice: a stale list is kept again by the next failing build.
+    for _ in 0..2 {
+        let mut opts = offline_opts(Path::new(SAMPLE), &dir);
+        opts.onboarded = Some(crate::onboarded::Source::File {
+            path: dir.join("nope.json"),
+        });
+        let summary = run(&opts).await.unwrap();
+        let report = summary.to_string();
+        assert!(
+            report.contains("Obsidian status: KEPT FROM THE PREVIOUS BUILD: couldn't load"),
+            "{report}"
+        );
+        let o = summary.obsidian.unwrap().unwrap();
+        assert!(o.stale_reason.unwrap().contains("nope.json"));
+        assert_eq!((o.matched, o.unmatched.len()), (4, 1));
+
+        let conn = Connection::open(&out).unwrap();
+        assert_eq!(statuses(&conn), before);
+        assert_eq!(
+            one::<String>(&conn, "SELECT frn FROM obsidian_unmatched"),
+            "9800001"
+        );
+        let stat = |k: &str| {
+            one::<rusqlite::types::Value>(
+                &conn,
+                &format!("SELECT value FROM build_stat WHERE key = '{k}'"),
+            )
+        };
+        use rusqlite::types::Value as V;
+        assert_eq!(stat("onboarded_stale"), V::Integer(1));
+        assert_eq!(stat("onboarded_state"), V::Text("stale".into()));
+        assert_eq!(stat("onboarded_fetched_at"), V::Text(first_fetch.clone()));
+        assert_eq!(stat("onboarded_source"), V::Text(first_source.clone()));
+        assert!(matches!(stat("onboarded_error"), V::Text(e) if e.contains("nope.json")));
+    }
+
+    // A later good fetch clears the stale mark.
+    let mut opts = offline_opts(Path::new(SAMPLE), &dir);
+    opts.onboarded = Some(crate::onboarded::Source::File {
+        path: PathBuf::from(format!("{ONBOARDED}.csv")),
+    });
+    run(&opts).await.unwrap();
+    let conn = Connection::open(&out).unwrap();
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'onboarded_stale'"
+        ),
+        0
+    );
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT COUNT(*) FROM build_stat WHERE key = 'onboarded_error'"
+        ),
+        0
     );
     drop(conn);
     fs::remove_dir_all(&dir).unwrap();
