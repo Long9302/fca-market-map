@@ -1255,7 +1255,7 @@ fn out_of_scope_seed_firms_are_not_loaded_but_stubs_stay() {
         { "regulatoryNumber": "2", "regulatoryStatus": "Appointed Representative",
           "postcode": "ZZ1 1AA, ZZ1 1AB",
           "network": { "name": "Lonely Net", "regulatoryNumber": "92" },
-          "services": ["ADVISORY", "INVESTMENT", "MORTGAGES"] },
+          "services": ["MORTGAGES", "INSURANCE"] },
         { "regulatoryNumber": "3", "regulatoryStatus": "Authorised", "services": [] },
         { "regulatoryNumber": "4", "regulatoryStatus": "Appointed Representative",
           "network": { "name": "Firm Three", "regulatoryNumber": "3" },
@@ -1939,4 +1939,42 @@ async fn failed_fetch_keeps_the_previous_status_table() {
     );
     drop(conn);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn in_scope_needs_any_one_of_advisory_retirement_planning_or_investment() {
+    use crate::build::{in_scope, is_loaded};
+    let firm = |services: &[&str], status: &str| -> SeedFirm {
+        serde_json::from_value(serde_json::json!({
+            "regulatoryNumber": "1", "regulatoryStatus": status, "services": services,
+        }))
+        .unwrap()
+    };
+    for one in ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"] {
+        assert!(in_scope(&firm(&[one], "Authorised")), "{one} alone");
+        assert!(
+            in_scope(&firm(&["MORTGAGES", one], "Authorised")),
+            "{one} with others"
+        );
+    }
+    assert!(in_scope(&firm(
+        &["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"],
+        "Authorised"
+    )));
+    for out in [
+        &[][..],
+        &["MORTGAGES", "INSURANCE"],
+        &["CORPORATE_ADVISORY"],
+        &["advisory"],
+    ] {
+        assert!(!in_scope(&firm(out, "Authorised")), "{out:?}");
+    }
+    // The status rule is unchanged: in scope but closed is not loaded.
+    assert!(is_loaded(&firm(&["INVESTMENT"], "Authorised")));
+    assert!(!is_loaded(&firm(&["INVESTMENT"], "No longer authorised")));
+    assert!(!is_loaded(&firm(
+        &["INVESTMENT"],
+        "Authorised - applied to cancel"
+    )));
+    assert!(!is_loaded(&firm(&["INVESTMENT"], "")));
 }

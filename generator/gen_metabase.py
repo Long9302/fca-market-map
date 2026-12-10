@@ -11,7 +11,7 @@ the seed and the counts). Default DIR: data/metabase-mock/out/metabase
 
 Never a real customer list: every FRN is picked at random (fixed seed) from
 the seed's firms, or made up. Rows are picked from the firms the build loads
-(current status, every scope service), so the only rows that match no firm
+(current status, any scope service), so the only rows that match no firm
 are the deliberate ones:
 
 - 10 CUSTOMER rows with made-up FRNs (9800001 up, beyond any real FRN);
@@ -39,7 +39,7 @@ import os
 import random
 import sys
 
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 DEFAULT_RANDOM_SEED = 20251201
 # Sign-up dates run from here to AS_AT (fixed, so reruns are identical).
 FIRST_DATE = datetime.date(2026, 3, 1)
@@ -64,6 +64,7 @@ ANNIVERSARY_GROUPS = [
 ]
 
 # Same rules as src/build/mod.rs (in_scope, is_current).
+# Mirrors build::in_scope (src/build/mod.rs): any one of these.
 SCOPE_SERVICES = {"ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"}
 REMOVED_STATUSES = {
     "no longer authorised",
@@ -82,7 +83,7 @@ def loaded(firm):
     return (
         bool(status)
         and status.lower() not in REMOVED_STATUSES
-        and SCOPE_SERVICES <= set(firm.get("services") or [])
+        and bool(SCOPE_SERVICES & set(firm.get("services") or []))
     )
 
 

@@ -37,7 +37,7 @@ import re
 import shutil
 import sys
 
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 DEFAULT_RANDOM_SEED = 20251201
 BASE = "https://register.fca.org.uk/services/V0.1"
 # Fixed so output never depends on the day it ran.
@@ -65,6 +65,7 @@ TEAM_SIZE = 3
 # Made-up newly authorised firms: FRNs from 9950001 (beyond any real FRN,
 # like the made-up previous ARs from 9900001).
 NEW_FRN_START = 9950001
+# Mirrors build::in_scope (src/build/mod.rs): any one of these.
 SCOPE_SERVICES = {"ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"}
 REMOVED_STATUSES = {"no longer authorised", "no longer registered as an appointed representative",
                     "authorised - applied to cancel"}
@@ -672,9 +673,9 @@ def build(args):
 # ---------- a later snapshot ----------
 
 def is_loaded(f):
-    """As the build decides (build::is_loaded): in scope and current."""
+    """As the build decides (build::is_loaded): in scope (any scope service) and current."""
     st = clean(f.get("regulatoryStatus")).lower()
-    return SCOPE_SERVICES <= set(f.get("services") or []) and st != "" and st not in REMOVED_STATUSES
+    return bool(SCOPE_SERVICES & set(f.get("services") or [])) and st != "" and st not in REMOVED_STATUSES
 
 
 def load_onboarded(path):
@@ -776,7 +777,9 @@ def apply_changes(args, firms, people, staff, members, joined_on):
         firms[frn]["_status"] = "Authorised"
     joined = collections.defaultdict(list)  # network -> [(member, effective)]
     customer_networks = sorted(n for n in networks if onboarded.get(n) == "CUSTOMER")
-    plain_networks = sorted(n for n in networks if n not in onboarded)
+    # Networks with current ARs already: a collector run with --new-ars only
+    # treats an AR as new against a network's earlier (non-empty) list.
+    plain_networks = sorted(n for n in networks if n not in onboarded and members[n]["current"])
     das = [f for f in others if f not in in_network and status_of(firms[f].get("regulatoryStatus")) == "Authorised"]
     joiners = take(das, CHANGES["firms_joined_network"])
     for i, frn in enumerate(joiners):

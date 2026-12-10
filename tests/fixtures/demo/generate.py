@@ -99,7 +99,7 @@ for i in range(1, 41):
     lat, lon = jitter(lat, lon)
     # Firms 23-38: appointed representatives of a network (north or south).
     is_ar = 23 <= i <= 38
-    # Every demo firm offers the three scope services (others aren't loaded).
+    # Every demo firm offers the three scope services (any one is enough to load).
     services = IN_SCOPE + MIXED.get(i, []) + rng.sample(["INSURANCE", "MORTGAGES", "OTHER"], rng.randint(0, 2))
     staff = 90 if i == 7 else 140 if i == 1 else ADVISERS[i - 1] * 2 + rng.randint(1, 6)
     net = NETWORKS[1] if region in SOUTH else NETWORKS[0]

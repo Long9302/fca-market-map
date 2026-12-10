@@ -18,41 +18,44 @@ DB=data/market.sqlite
 RAW=data/raw.sqlite
 
 # Loader. Only current seed firms offering advisory, retirement planning
-# and investment are loaded (no closed, cancelling or status-less ones);
-# network stubs are all kept.
-EXP_SEED_FIRMS=3385
+# or investment (any one; build::in_scope) are loaded (no closed,
+# cancelling or status-less ones); network stubs are all kept. Every seed
+# firm lists INVESTMENT, so the scope rule removes none: only the status
+# rule does.
+EXP_SCOPE_REMOVED=0
+EXP_SEED_FIRMS=4005
 # Advice focus of the loaded seed firms: pure unless the services include
 # accountancy, legal or software. Pure + non-pure = EXP_SEED_FIRMS.
-EXP_PURE=3134
-EXP_NON_PURE=251
-EXP_ALL_FIRMS=3491
+EXP_PURE=3684
+EXP_NON_PURE=321
+EXP_ALL_FIRMS=4111
 # status|count for seed firms
-EXP_STATUSES="Authorised|1820
-Appointed Representative|1565"
+EXP_STATUSES="Authorised|2422
+Appointed Representative|1583"
 # Seed statuses that are never loaded (nor a missing status).
 REMOVED_STATUSES="'No longer authorised', 'No longer registered as an Appointed Representative', 'Authorised - applied to cancel'"
-EXP_TYPES="Appointed Representative|1565
-Directly authorised|1772
-Network|154"
+EXP_TYPES="Appointed Representative|1583
+Directly authorised|2373
+Network|155"
 EXP_STUBS=106
-EXP_LINK_SEED_FRN=1490
+EXP_LINK_SEED_FRN=1511
 EXP_LINK_NAME_INFERRED=41
-EXP_MEMBERS="195351=835 440703=100 461598=103 408285=59 465124=61 197107=56"
+EXP_MEMBERS="195351=836 440703=101 461598=103 408285=64 465124=61 197107=56"
 EXP_CLIENT_FACING_FILLED=0
 
 # Postcodes / geocoding
-EXP_PLACED=3298
-EXP_UNPLACED=193
+EXP_PLACED=3879
+EXP_UNPLACED=232
 MAX_FIRMS_PER_SHARED_COORD=10
-EXP_ISSUES="invalid_postcode|6
-multiple_postcodes|319
+EXP_ISSUES="invalid_postcode|7
+multiple_postcodes|361
 network_name_unlinked|6
 network_self_reference|4
-postcodes_far_apart|71
-seed_location_over_1km|1540
-status_network_conflict|1"
+postcodes_far_apart|81
+seed_location_over_1km|1622
+status_network_conflict|4"
 # seed vs postcodes.io distance bands: 0-1, 1-5, 5-20, 20-100, >100 km
-EXP_BANDS="1758 997 324 143 76"
+EXP_BANDS="2257 1027 346 162 87"
 # Multiple-postcode spot checks: FRNs with / without postcodes_far_apart,
 # and a firm placed at its second listed postcode (first not found).
 FAR_APART_FRNS="1005889"
@@ -75,17 +78,17 @@ COLLECT_MIN_PLANNED=40
 # Serve (counts: search / overview / export, then map)
 SERVE_PORT=3917
 # Every loaded firm (all are active, or network stubs).
-EXP_DEFAULT="3491 3491 3491 3298"
+EXP_DEFAULT="4111 4111 4111 3879"
 NETWORK_FRN=195351
-EXP_NETWORK="835 835 835 831"
-EXP_NETWORK_MEMBERS=835
+EXP_NETWORK="836 836 836 832"
+EXP_NETWORK_MEMBERS=836
 # Best prospects: directly authorised, pure advice, a phone number (plus 2+
 # advisers once the FCA Register has adviser counts; the real data has none).
 # Was 1187 while the rule also needed 2+ staff by the seed's headcount.
 # Best prospects: ARs and DAs (not networks); 1,442 DA + 1,108 AR.
-EXP_PROSPECTS=2550
-EXP_PROSPECTS_DA=1442
-EXP_PROSPECTS_AR=1108
+EXP_PROSPECTS=3032
+EXP_PROSPECTS_DA=1913
+EXP_PROSPECTS_AR=1119
 # A firm with both a seed headcount and a year founded stored (seed_extra),
 # neither of which the API may return.
 SEED_EXTRA_FRN=1000611
@@ -182,9 +185,18 @@ check "statuses in the database: current ones and the stubs' unknown one only" \
     "$(q "SELECT group_concat(s, ',') FROM (SELECT DISTINCT COALESCE(status, CASE WHEN source = 'gtm_seed_network'
           THEN 'Unknown (not in seed)' END) AS s FROM firm ORDER BY 1)")"
 check "network stubs" "$EXP_STUBS" "$(q "SELECT COUNT(*) FROM firm WHERE source = 'gtm_seed_network'")"
-check "every loaded seed firm lists ADVISORY, RETIREMENT_PLANNING and INVESTMENT" "0" \
-    "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed' AND (SELECT COUNT(*) FROM firm_service s
-          WHERE s.frn = f.frn AND s.service IN ('ADVISORY', 'RETIREMENT_PLANNING', 'INVESTMENT')) <> 3")"
+check "every loaded seed firm lists ADVISORY, RETIREMENT_PLANNING or INVESTMENT" "0" \
+    "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed' AND NOT EXISTS (SELECT 1 FROM firm_service s
+          WHERE s.frn = f.frn AND s.service IN ('ADVISORY', 'RETIREMENT_PLANNING', 'INVESTMENT'))")"
+check "seed firms the scope rule removes (none of the three services)" "$EXP_SCOPE_REMOVED" \
+    "$(python3 -I -c "import json,sys; S=set(['ADVISORY','RETIREMENT_PLANNING','INVESTMENT']); print(sum(1 for f in json.load(open(sys.argv[1])) if not S & set(f.get('services') or [])))" "$SEED")"
+check "loaded seed firms = current seed firms with a scope service (counted from the seed)" "$EXP_SEED_FIRMS" \
+    "$(python3 -I -c "
+import json, sys
+S = set(['ADVISORY', 'RETIREMENT_PLANNING', 'INVESTMENT'])
+R = set(['no longer authorised', 'no longer registered as an appointed representative', 'authorised - applied to cancel'])
+st = lambda f: (f.get('regulatoryStatus') or '').strip()
+print(sum(1 for f in json.load(open(sys.argv[1])) if S & set(f.get('services') or []) and st(f) and st(f).lower() not in R))" "$SEED")"
 check "all $EXP_STUBS network stubs present (networks, unknown status, no services)" "$EXP_STUBS" \
     "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed_network' AND f.is_network = 1 AND f.type = 'Network'
           AND f.is_active IS NULL AND NOT EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn)")"

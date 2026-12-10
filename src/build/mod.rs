@@ -194,8 +194,9 @@ pub const ISSUE_SELF_REFERENCE: &str = "network_self_reference";
 pub const ISSUE_NAME_UNLINKED: &str = "network_name_unlinked";
 pub const ISSUE_MULTIPLE_POSTCODES: &str = "multiple_postcodes";
 pub const ISSUE_INVALID_POSTCODE: &str = "invalid_postcode";
-/// Only seed firms whose services include all of these are loaded; the rest
-/// are left out of the database entirely (network stubs are kept).
+/// Only seed firms whose services include at least one of these are loaded;
+/// the rest are left out of the database entirely (network stubs are kept).
+/// The rule itself is [`in_scope`].
 pub const SCOPE_SERVICES: [&str; 3] = ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"];
 
 /// A seed firm listing any of these is not pure advice; its label names them
@@ -227,11 +228,14 @@ pub fn advice_label<S: AsRef<str>>(services: &[S]) -> String {
     }
 }
 
-/// A seed firm is in scope (loaded) only if it lists every [`SCOPE_SERVICES`].
+/// The scope rule, and the only place it is decided: a seed firm is in
+/// scope (loaded, if also current) when it lists any of [`SCOPE_SERVICES`].
+/// To scope by FCA permissions instead, change this function (and the
+/// mirrors in generator/gen_mock.py and generator/gen_metabase.py).
 pub fn in_scope(firm: &SeedFirm) -> bool {
-    SCOPE_SERVICES
+    firm.services
         .iter()
-        .all(|s| firm.services.iter().any(|x| x == s))
+        .any(|x| SCOPE_SERVICES.contains(&x.as_str()))
 }
 
 /// Seed statuses of firms that have closed or are closing: never loaded.
