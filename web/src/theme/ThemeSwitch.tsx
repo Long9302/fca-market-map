@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { THEME_CHOICES, type Theme, type ThemeChoice, useTheme } from './theme'
 
-const LABEL: Record<ThemeChoice, string> = { default: 'Default', light: 'Light', dark: 'Dark' }
+const LABEL: Record<ThemeChoice, string> = { system: 'System preferences', light: 'Light', dark: 'Dark' }
 
 function Sun() {
   return (
@@ -20,7 +20,7 @@ function Moon() {
 }
 const Icon = ({ theme }: { theme: Theme }) => (theme === 'light' ? <Sun /> : <Moon />)
 
-/** Sun/moon button in the top bar opening Default / Light / Dark. */
+/** Sun/moon button in the top bar opening System preferences / Light / Dark. */
 export function ThemeSwitch() {
   const { choice, theme, setChoice } = useTheme()
   const [open, setOpen] = useState(false)
@@ -57,7 +57,7 @@ export function ThemeSwitch() {
     items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus()
   }
 
-  const summary = LABEL[choice]
+  const summary = choice === 'system' ? `System preferences (${theme})` : LABEL[choice]
   return (
     <div className="theme-switch" ref={wrap}>
       <button
