@@ -636,20 +636,83 @@ async fn an_unknown_frn_gets_no_further_requests() {
     assert_eq!(p.requests, 0);
 }
 
+fn url(s: &str) -> Url {
+    crate::fca::base_url(s).unwrap()
+}
+
+/// FCA_BASE_URL and FCA_MOCK_RATE as the environment would give them.
+fn env_of(base: &'static str, rate: &'static str) -> impl Fn(&str) -> Option<String> {
+    move |name: &str| match name {
+        "FCA_BASE_URL" => Some(base.to_string()),
+        "FCA_MOCK_RATE" => Some(rate.to_string()),
+        _ => None,
+    }
+}
+
 #[test]
-fn rate_rule_fast_only_on_localhost() {
-    use crate::fca::{FcaConfig, RateLimits, check_limits, is_local, rate_limits_for};
-    let url = |s: &str| crate::fca::base_url(s).unwrap();
+fn rate_rule_127_0_0_1_and_localhost_get_the_mock_rate() {
+    use crate::fca::{FcaConfig, is_local, rate_limits_for};
+    for base in [
+        "http://127.0.0.1:4010/services/V0.1/",
+        "http://localhost:4010/services/V0.1/",
+        "http://LOCALHOST:4010/",
+    ] {
+        let u = url(base);
+        assert!(is_local(&u), "{base}");
+        // FCA_MOCK_RATE, default 200; the 10 s window scales with it.
+        assert_eq!(rate_limits_for(&u, None).unwrap().per_second, 200, "{base}");
+        let l = rate_limits_for(&u, Some("50")).unwrap();
+        assert_eq!((l.per_second, l.window_max), (50, 500), "{base}");
+        assert!(rate_limits_for(&u, Some("0")).is_err(), "{base}");
+        assert!(rate_limits_for(&u, Some("fast")).is_err(), "{base}");
+    }
+    let c =
+        FcaConfig::from_lookup(None, env_of("http://127.0.0.1:4010/services/V0.1", "300")).unwrap();
+    assert_eq!(c.base_url, "http://127.0.0.1:4010/services/V0.1/");
+    assert_eq!(c.limits.per_second, 300);
+}
+
+#[test]
+fn rate_rule_the_register_never_above_4_a_second() {
+    use crate::fca::{FcaConfig, rate_limits_for};
     let real = url("https://register.fca.org.uk/services/V0.1/");
-    let mock = url("http://127.0.0.1:4010/services/V0.1/");
-    let named = url("http://localhost:4010/services/V0.1/");
-    // Look-alikes are not local.
+    for rate in [None, Some("200"), Some("5"), Some("1"), Some("nonsense")] {
+        let l = rate_limits_for(&real, rate).unwrap();
+        assert_eq!(
+            (l.per_second, l.window_max),
+            (4, 50),
+            "FCA_MOCK_RATE={rate:?}"
+        );
+    }
+    let c = FcaConfig::from_lookup(
+        None,
+        env_of("https://register.fca.org.uk/services/V0.1/", "300"),
+    )
+    .unwrap();
+    assert_eq!(c.limits.per_second, 4);
+    // No FCA_BASE_URL: the real register, 4/s.
+    let c = FcaConfig::from_lookup(None, |n| (n == "FCA_MOCK_RATE").then(|| "300".into())).unwrap();
+    assert_eq!(c.base_url, crate::fca::FCA_BASE_URL);
+    assert_eq!(c.limits.per_second, 4);
+    // --base-url wins over a mock FCA_BASE_URL.
+    let c = FcaConfig::from_lookup(
+        Some("https://register.fca.org.uk/services/V0.1/".into()),
+        env_of("http://127.0.0.1:4010/services/V0.1/", "300"),
+    )
+    .unwrap();
+    assert_eq!(c.limits.per_second, 4);
+}
+
+#[test]
+fn rate_rule_any_other_host_never_above_4_a_second() {
+    use crate::fca::{FcaConfig, is_local, rate_limits_for};
     for other in [
         "http://localhost.example.com/services/V0.1/",
         "http://127.0.0.1.nip.io/services/V0.1/",
         "http://127.0.0.2:4010/services/V0.1/",
         "http://[::1]:4010/services/V0.1/",
         "http://10.0.0.5/services/V0.1/",
+        "https://staging.example.org/services/V0.1/",
     ] {
         let u = url(other);
         assert!(!is_local(&u), "{other}");
@@ -658,72 +721,44 @@ fn rate_rule_fast_only_on_localhost() {
             4,
             "{other}"
         );
+        assert_eq!(rate_limits_for(&u, None).unwrap().per_second, 4, "{other}");
     }
-    assert!(is_local(&mock) && is_local(&named));
-    assert!(is_local(&url("http://LOCALHOST:4010/")));
-
-    // Real host: 4/s and 50 per 10 s, whatever FCA_MOCK_RATE says.
-    for rate in [None, Some("200"), Some("1"), Some("nonsense")] {
-        let l = rate_limits_for(&real, rate).unwrap();
-        assert_eq!((l.per_second, l.window_max), (4, 50), "{rate:?}");
-    }
-    // Local: FCA_MOCK_RATE, default 200.
-    assert_eq!(rate_limits_for(&mock, None).unwrap().per_second, 200);
-    assert_eq!(rate_limits_for(&mock, Some("")).unwrap().per_second, 200);
-    let l = rate_limits_for(&named, Some("50")).unwrap();
-    assert_eq!((l.per_second, l.window_max), (50, 500));
-    assert!(rate_limits_for(&mock, Some("0")).is_err());
-    assert!(rate_limits_for(&mock, Some("fast")).is_err());
-
-    // From the environment: FCA_BASE_URL picks the host, then the rule.
-    let env = |base: &'static str, rate: &'static str| {
-        move |name: &str| match name {
-            "FCA_BASE_URL" => Some(base.to_string()),
-            "FCA_MOCK_RATE" => Some(rate.to_string()),
-            _ => None,
-        }
-    };
-    let c =
-        FcaConfig::from_lookup(None, env("http://127.0.0.1:4010/services/V0.1", "300")).unwrap();
-    assert_eq!(c.base_url, "http://127.0.0.1:4010/services/V0.1/");
-    assert_eq!(c.limits.per_second, 300);
-    let c = FcaConfig::from_lookup(
-        None,
-        env("https://register.fca.org.uk/services/V0.1/", "300"),
-    )
-    .unwrap();
+    let c = FcaConfig::from_lookup(None, env_of("http://10.0.0.5/services/V0.1/", "300")).unwrap();
     assert_eq!(c.limits.per_second, 4);
-    let c = FcaConfig::from_lookup(None, |_| None).unwrap();
-    assert_eq!(c.base_url, crate::fca::FCA_BASE_URL);
-    assert_eq!(c.limits.per_second, 4);
-    // --base-url wins over FCA_BASE_URL.
-    let c = FcaConfig::from_lookup(
-        Some("https://register.fca.org.uk/services/V0.1/".into()),
-        env("http://127.0.0.1:4010/services/V0.1/", "300"),
-    )
-    .unwrap();
-    assert_eq!(c.limits.per_second, 4);
+}
 
-    // And the client refuses anything faster for a non-local host.
+#[test]
+fn rate_rule_client_refuses_more_than_4_a_second_for_other_hosts() {
+    use crate::fca::{FcaConfig, RateLimits, check_limits};
     let fast = RateLimits {
         per_second: 200,
         window_max: 2000,
         window: Duration::from_secs(10),
     };
-    assert!(check_limits(&real, &fast).is_err());
-    assert!(check_limits(&mock, &fast).is_ok());
     let burst = RateLimits {
         per_second: 4,
         window_max: 500,
         window: Duration::from_secs(10),
     };
-    assert!(check_limits(&real, &burst).is_err());
-    assert!(check_limits(&real, &RateLimits::default()).is_ok());
+    let real = url("https://register.fca.org.uk/services/V0.1/");
+    let other = url("http://10.0.0.5/services/V0.1/");
+    let mock = url("http://127.0.0.1:4010/services/V0.1/");
+    for u in [&real, &other] {
+        assert!(check_limits(u, &fast).is_err());
+        assert!(check_limits(u, &burst).is_err());
+        assert!(check_limits(u, &RateLimits::default()).is_ok());
+    }
+    assert!(check_limits(&mock, &fast).is_ok());
+    // Even a hand-built config can't make the client go faster.
     let cfg = FcaConfig {
         limits: fast,
         ..Default::default()
     };
-    assert!(FcaClient::new(&cfg, &Auth::new(EMAIL, KEY)).is_err());
+    let err = FcaClient::new(&cfg, &Auth::new(EMAIL, KEY)).err().unwrap();
+    assert!(
+        err.to_string().contains("at most 4 requests a second"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -928,6 +963,21 @@ async fn plan_counts_unsaved_urls_without_requests() {
     // Firm 1 had 2 more pages and 3 people.
     assert_eq!(p.per_firm_extra, 5.0);
     assert_eq!(p.estimated_requests(), 16);
+    // By endpoint, in crawl order: (endpoint, still to make, whole crawl).
+    assert_eq!(
+        p.by_endpoint,
+        vec![
+            (EP_AR, 1, 1),
+            ("Firm/{FRN}", 1, 2),
+            ("Firm/{FRN}/Address", 2, 2),
+            ("Firm/{FRN}/Permissions", 2, 2),
+            ("Firm/{FRN}/Names", 2, 2),
+            (EP_LIST, 1, 4),
+            (EP_PERSON, 2, 3),
+        ]
+    );
+    let text = p.to_string();
+    assert!(text.contains("Individuals/{IRN}"), "{text}");
 }
 
 #[tokio::test]

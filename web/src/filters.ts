@@ -15,6 +15,15 @@ export interface Filters {
   advisers: string[]
   /** Only best prospects (the API's rule). */
   prospects: boolean
+  /** Network changes from the FCA AR lists: "joined_6m", "left_12m".
+   *  Optional so older saved filters still type-check. */
+  network_change?: string[]
+}
+
+/** The network change filter's values and their labels. */
+export const NETWORK_CHANGES: Record<string, string> = {
+  joined_6m: 'Joined a network in the last 6 months',
+  left_12m: 'Left a network in the last 12 months',
 }
 
 /** Filters on size (set from the overview's charts). The seed's headcount
@@ -103,6 +112,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       .flatMap((v) => v.split(','))
       .map((v) => bandValue(v.trim()))
       .filter((v) => SIZE_BANDS.includes(v))
+  const changes = p.getAll('network_change').filter((v) => v in NETWORK_CHANGES)
   return {
     q: p.get('q')?.trim() ?? '',
     page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
@@ -118,6 +128,8 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       has_location: parseBool(p.get('has_location')),
       advisers: bands('advisers'),
       prospects: prospectsOf(p.get('prospects')),
+      // Only when set, so filters without it compare equal to the defaults.
+      ...(changes.length ? { network_change: changes } : {}),
     },
   }
 }
@@ -131,6 +143,7 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
   for (const key of SIZE_KEYS) for (const v of f[key]) p.append(key, v)
   if (f.prospects) p.set('prospects', 'true')
+  for (const v of f.network_change ?? []) p.append('network_change', v)
   return p
 }
 
@@ -152,6 +165,7 @@ export function activeFilterCount(f: Filters): number {
     LIST_KEYS.reduce((n, k) => n + f[k].length, 0) +
     (f.has_location === null ? 0 : 1) +
     SIZE_KEYS.reduce((n, k) => n + f[k].length, 0) +
-    (f.prospects ? 1 : 0)
+    (f.prospects ? 1 : 0) +
+    (f.network_change?.length ?? 0)
   )
 }

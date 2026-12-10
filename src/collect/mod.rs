@@ -418,22 +418,70 @@ pub struct Plan {
     pub unsampled_firms: usize,
     /// Extra list pages and people per sampled firm, for the estimate.
     pub per_firm_extra: f64,
+    /// Of those, extra Individuals pages and people.
+    pub per_firm_pages: f64,
+    pub per_firm_people: f64,
+    /// Per endpoint, in crawl order: (endpoint, still to make, whole crawl).
+    pub by_endpoint: Vec<(&'static str, usize, usize)>,
     /// Requests the whole crawl takes, saved ones included (known part).
     pub total_known: usize,
     pub extras: bool,
     pub per_second: u32,
 }
 
+pub const EP_AR: &str = "Firm/{FRN}/AR (pages)";
+pub const EP_LIST: &str = "Firm/{FRN}/Individuals (pages)";
+pub const EP_PERSON: &str = "Individuals/{IRN}";
+
+/// The endpoint a crawl path belongs to, for the plan's table.
+fn endpoint_of(path: &str) -> &'static str {
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    match parts.as_slice() {
+        [_, _] => "Firm/{FRN}",
+        [_, _, "Address"] => "Firm/{FRN}/Address",
+        [_, _, "Permissions"] => "Firm/{FRN}/Permissions",
+        [_, _, "Names"] => "Firm/{FRN}/Names",
+        [_, _, "Regulators"] => "Firm/{FRN}/Regulators/",
+        [_, _, "Requirements"] => "Firm/{FRN}/Requirements",
+        [_, _, "Passports"] => "Firm/{FRN}/Passports/",
+        [_, _, "Waivers"] => "Firm/{FRN}/Waivers",
+        [_, _, "Exclusions"] => "Firm/{FRN}/Exclusions",
+        [_, _, "DisciplinaryHistory"] => "Firm/{FRN}/DisciplinaryHistory",
+        _ => "other",
+    }
+}
+
 impl Plan {
+    fn count(&mut self, endpoint: &'static str, todo: usize, total: usize) {
+        self.requests += todo;
+        self.total_known += total;
+        match self.by_endpoint.iter_mut().find(|e| e.0 == endpoint) {
+            Some(e) => {
+                e.1 += todo;
+                e.2 += total;
+            }
+            None => self.by_endpoint.push((endpoint, todo, total)),
+        }
+    }
+
+    /// Estimated extra requests for an endpoint from the unsampled firms.
+    fn estimated_extra(&self, endpoint: &str) -> usize {
+        let per = match endpoint {
+            EP_LIST => self.per_firm_pages,
+            EP_PERSON => self.per_firm_people,
+            _ => 0.0,
+        };
+        (self.unsampled_firms as f64 * per).round() as usize
+    }
     /// Requests still needed, with unsampled firms' people and extra pages
     /// estimated from the sampled firms.
     pub fn estimated_requests(&self) -> usize {
-        self.requests + (self.unsampled_firms as f64 * self.per_firm_extra).round() as usize
+        self.requests + self.estimated_extra(EP_LIST) + self.estimated_extra(EP_PERSON)
     }
 
     /// The whole crawl, saved requests included, estimated the same way.
     pub fn estimated_total(&self) -> usize {
-        self.total_known + (self.unsampled_firms as f64 * self.per_firm_extra).round() as usize
+        self.total_known + self.estimated_extra(EP_LIST) + self.estimated_extra(EP_PERSON)
     }
 }
 
@@ -477,8 +525,29 @@ impl fmt::Display for Plan {
                 self.unsampled_firms
             )?;
         }
+        let estimating = self.unsampled_firms > 0 && self.sampled_firms > 0;
+        writeln!(
+            f,
+            "  {:<36} {:>12} {:>12}",
+            "Requests by endpoint",
+            "still to make",
+            if estimating {
+                "whole (est.)"
+            } else {
+                "whole crawl"
+            }
+        )?;
+        for (ep, todo, total) in &self.by_endpoint {
+            let more = if estimating {
+                self.estimated_extra(ep)
+            } else {
+                0
+            };
+            writeln!(f, "  {ep:<36} {:>12} {:>12}", todo + more, total + more)?;
+        }
         let todo = self.estimated_requests();
         let total = self.estimated_total();
+        writeln!(f, "  {:<36} {todo:>12} {total:>12}", "Total")?;
         writeln!(
             f,
             "  Time for what's left: {} at {}/s here; {} at {real}/s on the real register.",
@@ -556,16 +625,16 @@ pub fn plan(
     nets.sort();
     for frn in nets {
         let (todo, total, _, _) = paged(&ar_path(frn))?;
-        plan.requests += todo;
-        plan.total_known += total;
+        plan.count(EP_AR, todo, total);
     }
     let mut seen_people = HashSet::new();
-    let mut sampled_extra = 0usize;
+    let (mut sampled_pages, mut sampled_people) = (0usize, 0usize);
     for frn in firms {
         let [details, rest @ ..] = firm_paths(frn);
-        plan.total_known += 1;
-        match saved(&details)? {
-            None => plan.requests += 1,
+        let details_saved = saved(&details)?;
+        plan.count("Firm/{FRN}", usize::from(details_saved.is_none()), 1);
+        match details_saved {
+            None => {}
             Some((status, body)) => {
                 let known = status == 200 && reply::parse(&body).is_some_and(|r| !r.is_empty());
                 if !known {
@@ -579,38 +648,35 @@ pub fn plan(
             Vec::new()
         };
         for path in rest.iter().chain(&extra) {
-            plan.total_known += 1;
-            if saved(path)?.is_none() {
-                plan.requests += 1;
-            }
+            let todo = usize::from(saved(path)?.is_none());
+            plan.count(endpoint_of(path), todo, 1);
         }
         let (todo, total, bodies, complete) = paged(&individuals_path(frn))?;
-        plan.requests += todo;
-        plan.total_known += total;
+        plan.count(EP_LIST, todo, total);
         if !complete {
             plan.unsampled_firms += 1;
             continue;
         }
         plan.sampled_firms += 1;
-        let mut extra_here = total - 1;
+        sampled_pages += total - 1;
         for body in &bodies {
             let Some(r) = reply::parse(body) else {
                 continue;
             };
             for p in reply::individuals(&r) {
                 if seen_people.insert(p.irn.clone()) {
-                    extra_here += 1;
-                    plan.total_known += 1;
-                    if saved(&person_path(&p.irn))?.is_none() {
-                        plan.requests += 1;
-                    }
+                    sampled_people += 1;
+                    let todo = usize::from(saved(&person_path(&p.irn))?.is_none());
+                    plan.count(EP_PERSON, todo, 1);
                 }
             }
         }
-        sampled_extra += extra_here;
     }
     if plan.sampled_firms > 0 {
-        plan.per_firm_extra = sampled_extra as f64 / plan.sampled_firms as f64;
+        let n = plan.sampled_firms as f64;
+        plan.per_firm_pages = sampled_pages as f64 / n;
+        plan.per_firm_people = sampled_people as f64 / n;
+        plan.per_firm_extra = plan.per_firm_pages + plan.per_firm_people;
     }
     Ok(plan)
 }

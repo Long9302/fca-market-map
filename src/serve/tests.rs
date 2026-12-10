@@ -459,6 +459,7 @@ async fn search_hits_carry_every_column_field() {
                 "phone",
                 "postcode",
                 "region",
+                "size",
                 "status",
                 "town",
                 "type",
@@ -637,7 +638,10 @@ async fn map_is_geojson_of_placed_firms() {
     assert_eq!(p["network_frn"], "900002");
     assert_eq!(p["region"], "North West");
     assert_eq!(p["district_code"], "E08000003");
-    // Only the listed keys: nothing that reads as a client-facing count.
+    // Only the listed keys; size is the FCA-based size (never the seed's
+    // headcount), here awaiting the register.
+    assert_eq!(p["size"], "Advisers: awaiting FCA Register");
+    assert_eq!(p["size_value"], Value::Null);
     let mut keys: Vec<_> = p.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert_eq!(
@@ -650,6 +654,8 @@ async fn map_is_geojson_of_placed_firms() {
             "name",
             "network_frn",
             "region",
+            "size",
+            "size_value",
             "town",
             "type"
         ]
@@ -1400,7 +1406,10 @@ async fn overview_firm_size_and_prospects_by_advisers() {
         assert!(fs["by_network"].as_array().unwrap().len() <= 10);
         let rules = v["best_prospects"]["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 4, "{q}");
-        assert_eq!(rules[3], "2 or more advisers (FCA Register)", "{q}");
+        assert_eq!(
+            rules[3], "2 or more advisers (FCA Register; firms only, not networks)",
+            "{q}"
+        );
     }
 
     // Best prospects with adviser data: directly authorised, pure, a phone,
@@ -1740,6 +1749,37 @@ async fn active_only_from_old_links_is_ignored() {
 /// The adviser sorts on the demo database (which has adviser counts):
 /// most advisers first (or fewest), firms without a count last either way,
 /// ties by name; pages join up; the export follows the sort.
+/// The size a row sorts by: member firms for a network, else advisers.
+fn size_value(r: &Value) -> Option<i64> {
+    match r["size"]["kind"].as_str() {
+        Some("network") => r["size"]["members"].as_i64(),
+        _ => r["advisers"].as_i64(),
+    }
+}
+
+#[tokio::test]
+async fn demo_sorts_networks_by_members_and_firms_by_advisers() {
+    let s = Server::start_demo().await;
+    let v = s.json("/api/search?sort=advisers_desc&page_size=200").await;
+    let rows = v["results"].as_array().unwrap();
+    let net = rows
+        .iter()
+        .find(|r| r["size"]["kind"] == "network")
+        .expect("a network");
+    let firm = rows
+        .iter()
+        .find(|r| r["size"]["kind"] == "firm")
+        .expect("a firm");
+    assert!(
+        net["size"]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("member firms")
+    );
+    assert_eq!(net["size"]["members"].as_i64(), size_value(net));
+    assert_eq!(firm["size"]["advisers"], firm["advisers"]);
+}
+
 #[tokio::test]
 async fn demo_sorts_by_advisers() {
     let s = Server::start_demo().await;
@@ -1749,14 +1789,14 @@ async fn demo_sorts_by_advisers() {
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|r| r["advisers"].as_i64())
+        .filter_map(size_value)
         .max()
         .unwrap();
     let uncounted = all["results"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|r| r["advisers"].is_null())
+        .filter(|r| size_value(r).is_none())
         .count();
     assert!(uncounted > 0, "the demo has a firm without a count");
     for (sort, desc) in [("advisers_desc", true), ("advisers_asc", false)] {
@@ -1765,7 +1805,7 @@ async fn demo_sorts_by_advisers() {
                 .json(&format!("/api/search?{base}sort={sort}&page_size=200"))
                 .await;
             let rows = v["results"].as_array().unwrap();
-            let counts: Vec<Option<i64>> = rows.iter().map(|r| r["advisers"].as_i64()).collect();
+            let counts: Vec<Option<i64>> = rows.iter().map(size_value).collect();
             let known = counts.iter().take_while(|c| c.is_some()).count();
             assert!(
                 counts[known..].iter().all(Option::is_none),
@@ -1788,7 +1828,7 @@ async fn demo_sorts_by_advisers() {
             if base.is_empty() {
                 assert_eq!(rows.len(), total);
                 if desc {
-                    assert_eq!(counts[0], Some(max), "most advisers first");
+                    assert_eq!(counts[0], Some(max), "largest first");
                 }
                 assert_eq!(total - known, uncounted, "every uncounted firm is last");
             }
@@ -2068,4 +2108,260 @@ async fn nearby_without_a_location_is_empty() {
     // Two placed London firms see each other.
     let v = s.json("/api/firms/900001/nearby").await;
     assert_eq!(frns(&v, "nearby", "frn"), ["900006"]);
+}
+
+/// The test database with FCA Register data added by hand: AR-list links
+/// with dates, people, a trading name and a disciplinary record.
+async fn start_register() -> Server {
+    let dir = TempDir::new("register");
+    let db = dir.0.join("market.sqlite");
+    build_db(&db, &[]);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "DELETE FROM network_member WHERE network_frn = '900002';
+         INSERT INTO network_member (network_frn, member_frn, status, effective_from, effective_to,
+                                     member_name, link_source) VALUES
+           ('900002', '900003', 'Current', '2015-04-03', NULL, 'Bramble Advice Ltd', 'fca_ar'),
+           ('900002', '900006', 'Current', '2024-11-01', NULL, 'Elm Street Advisers', 'fca_ar'),
+           ('900002', '900010', 'Previous', '2010-01-01', '2024-12-01', 'Ivy Financial Ltd', 'fca_ar'),
+           ('900002', '900099', 'Previous', '2009-01-01', '2024-10-01', 'Gone Ltd', 'fca_ar');
+         INSERT INTO firm_name (frn, name, name_type, effective_from, effective_to) VALUES
+           ('900003', 'Bramble Advice Ltd', 'Registered', NULL, NULL),
+           ('900003', 'Bramble Wealth Partners', 'Trading', '2016-01-01', NULL),
+           ('900003', 'Old Bramble Name', 'Previous trading', '2001-01-01', '2005-01-01');
+         INSERT INTO person (irn, name, status, workplace_firm, workplace_location) VALUES
+           ('EXM00001', 'Ann Example', 'Approved by regulator', 'Bramble Advice Ltd', 'Leeds'),
+           ('EXM00002', '=Bob Example', 'Approved by regulator', 'Elm Street Advisers', 'York');
+         INSERT INTO person_role (irn, frn, role, is_client_facing, status, effective_from, effective_to) VALUES
+           ('EXM00001', '900003', NULL, 1, 'Approved by regulator', NULL, NULL),
+           ('EXM00001', '900006', NULL, 0, 'Approved by regulator', '2019-01-01', '2023-01-01'),
+           ('EXM00002', '900003', NULL, 0, 'Regulatory approval no longer required', NULL, NULL),
+           ('EXM00002', '900006', NULL, 1, 'Approved by regulator', NULL, NULL);
+         UPDATE firm SET client_facing_count = 1,
+                         client_facing_source = 'workplace_location (unconfirmed)'
+          WHERE frn IN ('900003', '900006');
+         INSERT INTO firm_disciplinary (frn, detail) VALUES ('900003', '{\"Action\": \"Fine\"}');",
+    )
+    .unwrap();
+    crate::search::build_index(&conn).unwrap();
+    drop(conn);
+    Server::serve(dir, db, None, false).await
+}
+
+#[tokio::test]
+async fn firm_page_people_network_history_and_disciplinary() {
+    let s = start_register().await;
+    let f = s.json("/api/firms/900003").await;
+    assert_eq!(f["trading_names"][0]["name"], "Bramble Wealth Partners");
+    assert_eq!(
+        f["trading_names"].as_array().unwrap().len(),
+        1,
+        "previous names left out"
+    );
+    // An AR-list link is confirmed and says where it came from.
+    assert_eq!(f["network"]["confirmed"], true);
+    assert_eq!(
+        f["network"]["label"],
+        "on the network's appointed representatives list (FCA Register)"
+    );
+    assert_eq!(
+        f["network_history"],
+        serde_json::json!([{ "network_frn": "900002", "network_name": "Testnet Partners Ltd",
+                 "status": "Current", "effective_from": "2015-04-03", "effective_to": null,
+                 "current": true, "loaded": true }])
+    );
+    let list = f["people"]["list"].as_array().unwrap();
+    assert_eq!(
+        list.iter()
+            .map(|p| (
+                p["irn"].as_str().unwrap(),
+                p["customer_facing"].as_bool().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [("EXM00002", false), ("EXM00001", true)],
+        "by name: \"=Bob\" sorts first"
+    );
+    assert_eq!(
+        (
+            f["people"]["listed"].as_i64(),
+            f["people"]["approved"].as_i64()
+        ),
+        (Some(2), Some(1))
+    );
+    assert_eq!(f["disciplinary"], serde_json::json!([{ "Action": "Fine" }]));
+    // A firm that left a network shows it as previous, with both dates.
+    let h = s.json("/api/firms/900010").await;
+    assert_eq!(h["network_history"][0]["current"], false);
+    assert_eq!(h["network_history"][0]["effective_to"], "2024-12-01");
+    assert_eq!(h["disciplinary"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn person_page_lists_current_and_previous_firms() {
+    let s = start_register().await;
+    let p = s.json("/api/people/exm00001").await;
+    assert_eq!(
+        (p["irn"].as_str(), p["name"].as_str()),
+        (Some("EXM00001"), Some("Ann Example"))
+    );
+    assert_eq!(p["workplace_firm"], "Bramble Advice Ltd");
+    let firms: Vec<(String, bool, bool)> = p["firms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["frn"].as_str().unwrap().into(),
+                f["current"].as_bool().unwrap(),
+                f["customer_facing"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        firms,
+        [
+            ("900003".into(), true, true),
+            ("900006".into(), false, false)
+        ]
+    );
+    assert_eq!(p["firms"][1]["effective_to"], "2023-01-01");
+    assert_eq!(s.get("/api/people/NOPE123").await.status(), 404);
+    assert_eq!(s.get("/api/people/bad%20irn").await.status(), 404);
+}
+
+#[tokio::test]
+async fn search_finds_people_by_name_and_irn_and_firms_by_trading_name() {
+    let s = start_register().await;
+    let v = s.json("/api/search?q=example").await;
+    assert_eq!(v["people_total"], 2);
+    let firms = |p: &Value| -> Vec<String> {
+        p["firms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["frn"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let v = s.json("/api/search?q=ann%20example").await;
+    assert_eq!(v["people_total"], 1, "every word must match");
+    assert_eq!(v["people"][0]["irn"], "EXM00001");
+    assert_eq!(
+        firms(&v["people"][0]),
+        ["900003", "900006"],
+        "current first"
+    );
+    let v = s.json("/api/search?q=EXM00002").await;
+    assert_eq!(v["people"][0]["irn"], "EXM00002");
+    assert_eq!(v["people_total"], 1);
+    let v = s.json("/api/search?q=bramble%20wealth%20partners").await;
+    assert_eq!(v["results"][0]["frn"], "900003");
+    assert_eq!(v["results"][0]["match"], "other_name");
+    // Filters don't change the people found; no query, no people.
+    assert_eq!(s.json("/api/search").await["people"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn network_changes_counts_equal_the_filter() {
+    let s = start_register().await;
+    let o = s.json("/api/overview").await;
+    let nc = &o["network_changes"];
+    assert_eq!(nc["available"], true);
+    // Joins: 6 months back from the latest join (2024-11-01).
+    assert_eq!(nc["joined"]["until"], "2024-11-01");
+    assert_eq!(nc["joined"]["since"], "2024-05-01");
+    assert_eq!(nc["joined"]["count"], 1);
+    assert_eq!(nc["joined"]["examples"][0]["frn"], "900006");
+    assert_eq!(nc["joined"]["examples"][0]["date"], "2024-11-01");
+    // Leaves: 12 months back from the latest leave; one leaver isn't loaded.
+    assert_eq!(nc["left"]["until"], "2024-12-01");
+    assert_eq!(nc["left"]["count"], 1);
+    assert_eq!(nc["left"]["examples"][0]["frn"], "900010");
+    assert_eq!(nc["left"]["not_loaded"], 1);
+    for (value, key) in [("joined_6m", "joined"), ("left_12m", "left")] {
+        let list = s.json(&format!("/api/search?network_change={value}")).await;
+        assert_eq!(list["total"], nc[key]["count"], "{value}");
+        // With another filter too: the panel follows the filters.
+        let o = s
+            .json("/api/overview?type=Appointed%20Representative")
+            .await;
+        let l = s
+            .json(&format!(
+                "/api/search?network_change={value}&type=Appointed%20Representative"
+            ))
+            .await;
+        assert_eq!(
+            l["total"], o["network_changes"][key]["count"],
+            "{value} + type"
+        );
+    }
+    assert_eq!(
+        s.get("/api/search?network_change=joined_1y").await.status(),
+        400
+    );
+}
+
+#[tokio::test]
+async fn people_csv_one_row_per_link_with_formula_protection() {
+    let s = start_register().await;
+    let csv = s.get("/api/people.csv").await.text().await.unwrap();
+    let mut rows = csv::Reader::from_reader(csv.as_bytes());
+    assert_eq!(
+        rows.headers().unwrap().iter().collect::<Vec<_>>(),
+        [
+            "irn",
+            "name",
+            "status",
+            "firm_frn",
+            "firm_name",
+            "customer_facing"
+        ]
+    );
+    let rows: Vec<csv::StringRecord> = rows.records().map(Result::unwrap).collect();
+    assert_eq!(rows.len(), 4, "one per person_role row");
+    assert!(
+        rows.iter().any(|r| &r[1] == "'=Bob Example"),
+        "formula-safe: {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| &r[0] == "EXM00001" && &r[3] == "900003" && &r[5] == "yes")
+    );
+    // Filters apply to the firms.
+    let one = s
+        .get("/api/people.csv?network=900002&type=Network")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(one.lines().count(), 1, "header only when no firm matches");
+}
+
+#[tokio::test]
+async fn seed_version_has_no_people_or_network_changes() {
+    let s = Server::start().await;
+    let v = s.json("/api/search?q=bramble").await;
+    assert_eq!(
+        (v["people"].clone(), v["people_total"].clone()),
+        (serde_json::json!([]), serde_json::json!(0))
+    );
+    assert!(v["total"].as_i64().unwrap() >= 1, "firm search unchanged");
+    assert_eq!(
+        s.json("/api/overview").await["network_changes"],
+        serde_json::json!({ "available": false })
+    );
+    assert_eq!(s.get("/api/people/EXM00001").await.status(), 404);
+    let csv = s.get("/api/people.csv").await.text().await.unwrap();
+    assert_eq!(
+        csv.trim(),
+        "irn,name,status,firm_frn,firm_name,customer_facing"
+    );
+    let f = s.json("/api/firms/900003").await;
+    assert_eq!(
+        (
+            f["network_history"].clone(),
+            f["disciplinary"].clone(),
+            f["people"].clone()
+        ),
+        (serde_json::json!([]), serde_json::json!([]), Value::Null)
+    );
 }

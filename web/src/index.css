@@ -709,3 +709,16 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .nearby-list li { display: flex; align-items: baseline; gap: 4px; padding: 4px 0; border-top: 1px solid var(--border); }
 .nearby-list li:first-child { border-top: 0; }
 .nearby-distance { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* Size by firm type: member firms or advisers, with a smaller second line. */
+.size-value .size-secondary { display: block; }
+.sheet-size { margin: 2px 0 0; }
+.sheet-names { margin: 2px 0 0; }
+.firm-panel-size { grid-column: 1; }
+.permission-list { margin: 0; padding-left: 18px; line-height: 1.6; }
+
+/* People (FCA Register): search results, firm and person pages. */
+.people-results { margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.people-list, .person-firms, .network-history, .change-examples { margin: 4px 0; padding-left: 18px; line-height: 1.7; }
+.network-changes .change-blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.change-block p { margin: 2px 0; }

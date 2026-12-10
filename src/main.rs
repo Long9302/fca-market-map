@@ -189,6 +189,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     search::MatchKind::ExactPostcode => "postcode",
                     search::MatchKind::ExactTown => "town",
                     search::MatchKind::WordStart => "word",
+                    search::MatchKind::OtherName => "other name",
                     search::MatchKind::Text => "",
                 };
                 println!(

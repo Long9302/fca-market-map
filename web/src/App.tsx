@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useFirm } from './api/hooks'
 import { Banner } from './components/Banner'
 import { ExportButton } from './components/ExportButton'
+import { PeopleExportButton } from './components/PeopleExportButton'
 import type { ListNav } from './components/SearchBox'
 import { Sidebar } from './components/Sidebar'
 import { type Crumb, TopBar } from './components/TopBar'
@@ -11,6 +12,7 @@ import { lastListSearch, rememberListSearch } from './lastList'
 import { stripMapView } from './map/mapPosition'
 import { stripProspectsPage } from './overview/prospectsPage'
 import { FirmPage } from './pages/FirmPage'
+import { PersonPage } from './pages/PersonPage'
 import { ListPage } from './pages/ListPage'
 import { NotFound } from './pages/NotFound'
 import { TAB_PATHS, type Tab, matchRoute, navigate, useLocation } from './router'
@@ -77,7 +79,10 @@ export default function App() {
 
   const actions =
     route.page === 'list' ? (
-      <ExportButton filters={filters} sort={view.sort} />
+      <>
+        <ExportButton filters={filters} sort={view.sort} />
+        <PeopleExportButton filters={filters} />
+      </>
     ) : route.page === 'firm' ? (
       <a className="btn" href={registerSearchUrl(route.frn)} target="_blank" rel="noopener noreferrer">
         View on FCA Register <span aria-hidden="true">↗</span>
@@ -116,6 +121,7 @@ export default function App() {
           />
         )}
         {route.page === 'firm' && <FirmPage key={route.frn} frn={route.frn} />}
+        {route.page === 'person' && <PersonPage key={route.irn} irn={route.irn} />}
         {route.page === 'not-found' && <NotFound />}
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { SizeValue, sizeOf } from '../size'
 import { type ReactNode, useEffect } from 'react'
 import { useMeta, useOverview, useProspects } from '../api/hooks'
 import type { BestProspects, FirmSize, OverviewResponse } from '../api/types'
@@ -9,6 +10,7 @@ import { type Filters, bandValue, listSearch } from '../filters'
 import { TAB_PATHS, firmPath, navigate, useLocation } from '../router'
 import { fmt, titleCase } from '../text'
 import { Bars } from './Bars'
+import { NetworkChanges } from './NetworkChanges'
 import { prospectsPageOf, withProspectsPage } from './prospectsPage'
 
 interface Props {
@@ -61,6 +63,7 @@ export function OverviewTab({ filters, onFilters }: Props) {
 
       {head('Who to call')}
       <Prospects bp={prospects} filters={filters} />
+      <NetworkChanges changes={o.network_changes} filters={filters} />
 
       {head('Firm size')}
       {!advisersAvailable ? (
@@ -143,7 +146,7 @@ function Prospects({ bp: first, filters }: { bp: BestProspects; filters: Filters
       ) : (
         <div className={paged.isPlaceholderData ? 'table-scroll stale' : 'table-scroll'}>
           <div className="prospects-tools">
-            <span className="muted small">{bp.by_advisers ? 'Most advisers first' : 'By name'}</span>
+            <span className="muted small">{bp.by_advisers ? 'Largest first (advisers; networks by member firms)' : 'By name'}</span>
             <Link href={listHref} className="prospects-all">
               View all in list
             </Link>
@@ -156,7 +159,7 @@ function Prospects({ bp: first, filters }: { bp: BestProspects; filters: Filters
                 <th scope="col">Location</th>
                 {bp.by_advisers && (
                   <th scope="col" className="num">
-                    Advisers
+                    Size
                   </th>
                 )}
                 <th scope="col">Phone</th>
@@ -169,7 +172,11 @@ function Prospects({ bp: first, filters }: { bp: BestProspects; filters: Filters
                     <Link href={firmPath(p.frn)}>{p.name ?? `FRN ${p.frn}`}</Link>
                   </td>
                   <td>{[p.town && titleCase(p.town), p.region].filter(Boolean).join(', ') || <span className="muted">Not known</span>}</td>
-                  {bp.by_advisers && <td className="num">{p.advisers === null ? '' : fmt(p.advisers)}</td>}
+                  {bp.by_advisers && (
+                    <td className="num">
+                      <SizeValue size={sizeOf(p.size, p.advisers)} inline />
+                    </td>
+                  )}
                   <td>{p.phone ? <a href={`tel:${p.phone.replace(/\s+/g, '')}`}>{p.phone}</a> : null}</td>
                 </tr>
               ))}

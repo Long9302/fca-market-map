@@ -39,7 +39,29 @@ const EMPTY: Contact = {
   contact_name: null,
 }
 
+const PPOB = 'Principal Place of Business'
+
+/** "Principal Place of Business" → "Principal place of business". */
+const typeTitle = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase()
+
+/** Register address types; the seed's single contact has none. */
+const typed = (c: Contact) => Boolean(c.address_type && !c.address_type.startsWith('seed'))
+
 export function ContactSection({ contacts, firmName }: { contacts: Contact[]; firmName: string | null }) {
+  // From the FCA Register: every address under its type, the principal
+  // place of business first, each with its own phone and website.
+  if (contacts.length > 0 && contacts.every(typed)) {
+    const sorted = [...contacts].sort((a, b) => Number(b.address_type === PPOB) - Number(a.address_type === PPOB))
+    return (
+      <>
+        {sorted.map((c, i) => (
+          <Section key={i} title={typeTitle(c.address_type ?? 'Address')}>
+            <ContactRows c={c} firmName={firmName} />
+          </Section>
+        ))}
+      </>
+    )
+  }
   const [first = EMPTY, ...rest] = contacts
   return (
     <>

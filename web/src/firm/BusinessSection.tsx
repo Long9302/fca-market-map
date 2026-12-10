@@ -1,4 +1,4 @@
-import type { Firm } from '../api/types'
+import type { Firm, FirmPeople, Permission } from '../api/types'
 import { Link } from '../components/Link'
 import { Dot } from '../components/StatusDot'
 import { firmPath } from '../router'
@@ -46,16 +46,68 @@ export function BusinessSection({ firm }: { firm: Firm }) {
           <NetworkValue firm={firm} />
         </Row>
         <Row label="Services"><Known>{firm.services.map(serviceLabel).join(' · ')}</Known></Row>
-        <Row label="Client-facing count">
-          {firm.client_facing_count === null ? <NotCollected /> : fmt(firm.client_facing_count)}
-        </Row>
-        <Row label="People and roles">
-          <NotCollected />
-        </Row>
-        <Row label="Permissions">
-          <NotCollected />
-        </Row>
+        {firm.people ? (
+          <PeopleRows people={firm.people} />
+        ) : (
+          <>
+            <Row label="Client-facing count">
+              {firm.client_facing_count === null ? <NotCollected /> : fmt(firm.client_facing_count)}
+            </Row>
+            <Row label="People and roles">
+              <NotCollected />
+            </Row>
+          </>
+        )}
+        {!firm.permissions?.length && (
+          <Row label="Permissions">
+            <NotCollected />
+          </Row>
+        )}
       </Rows>
+    </Section>
+  )
+}
+
+function PeopleRows({ people }: { people: FirmPeople }) {
+  return (
+    <>
+      <Row label="Approved people">
+        <span>
+          {fmt(people.approved)}
+          {people.listed !== people.approved && (
+            <span className="muted small"> · {fmt(people.listed)} listed on the register</span>
+          )}
+        </span>
+      </Row>
+      <Row label="Customer-facing">
+        {people.customer_facing === null ? (
+          <NotCollected />
+        ) : (
+          <span>
+            {fmt(people.customer_facing)} <span className="muted small">{people.customer_facing_label}</span>
+          </span>
+        )}
+      </Row>
+    </>
+  )
+}
+
+/** The firm's FCA permissions in plain words, with customer types; hidden
+ *  without register data. */
+export function PermissionsSection({ permissions }: { permissions: Permission[] | undefined }) {
+  if (!permissions?.length) return null
+  return (
+    <Section title="Permissions">
+      <ul className="permission-list" aria-label="Permissions">
+        {permissions.map((p, i) => (
+          <li key={i}>
+            <span title={p.name}>{p.plain}</span>
+            {p.customer_types.length > 0 && (
+              <span className="muted small"> · {p.customer_types.join(', ')} customers</span>
+            )}
+          </li>
+        ))}
+      </ul>
     </Section>
   )
 }

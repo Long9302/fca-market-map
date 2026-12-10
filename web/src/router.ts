@@ -36,6 +36,7 @@ export function navigate(to: string, opts: { replace?: boolean; state?: unknown 
 export type Route =
   | { page: 'list'; tab: Tab }
   | { page: 'firm'; frn: string }
+  | { page: 'person'; irn: string }
   | { page: 'not-found' }
 
 export function matchRoute(pathname: string): Route {
@@ -45,10 +46,13 @@ export function matchRoute(pathname: string): Route {
   if (path === '/overview') return { page: 'list', tab: 'overview' }
   const firm = /^\/firm\/([^/]+)$/.exec(path)
   if (firm) return { page: 'firm', frn: decodeURIComponent(firm[1]) }
+  const person = /^\/person\/([^/]+)$/.exec(path)
+  if (person) return { page: 'person', irn: decodeURIComponent(person[1]) }
   return { page: 'not-found' }
 }
 
 export const firmPath = (frn: string) => `/firm/${encodeURIComponent(frn)}`
+export const personPath = (irn: string) => `/person/${encodeURIComponent(irn)}`
 
 export type Tab = 'list' | 'map' | 'overview'
 

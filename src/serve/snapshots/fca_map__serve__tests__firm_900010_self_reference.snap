@@ -11,6 +11,7 @@ expression: "s.json(\"/api/firms/900010\").await"
     "list": [],
     "source": "none"
   },
+  "authorised_since": null,
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -32,6 +33,7 @@ expression: "s.json(\"/api/firms/900010\").await"
       "issue": "network_self_reference"
     }
   ],
+  "disciplinary": [],
   "district": null,
   "district_code": null,
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900010",
@@ -60,6 +62,9 @@ expression: "s.json(\"/api/firms/900010\").await"
     "member_count": null,
     "name": null
   },
+  "network_history": [],
+  "people": null,
+  "permissions": [],
   "postcode": "ZZ10 1KK",
   "region": null,
   "seed_estimates": {
@@ -74,8 +79,16 @@ expression: "s.json(\"/api/firms/900010\").await"
     "INVESTMENT",
     "RETIREMENT_PLANNING"
   ],
+  "size": {
+    "advisers": null,
+    "kind": "firm",
+    "source": null,
+    "source_label": null,
+    "text": "Advisers: awaiting FCA Register"
+  },
   "source": "gtm_seed",
   "status": "Appointed Representative",
   "status_label": "Appointed Representative",
+  "trading_names": [],
   "type": "Appointed Representative"
 }

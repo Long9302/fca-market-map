@@ -11,11 +11,13 @@ expression: "s.json(\"/api/firms/999999\").await"
     "list": [],
     "source": "none"
   },
+  "authorised_since": null,
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
   "contacts": [],
   "data_issues": [],
+  "disciplinary": [],
   "district": null,
   "district_code": null,
   "fca_url": null,
@@ -50,13 +52,24 @@ expression: "s.json(\"/api/firms/999999\").await"
   },
   "name": "Phantom Network Ltd",
   "network": null,
+  "network_history": [],
+  "people": null,
+  "permissions": [],
   "postcode": null,
   "region": null,
   "seed_estimates": null,
   "seed_network_name": null,
   "services": [],
+  "size": {
+    "kind": "network",
+    "member_advisers": null,
+    "members": 1,
+    "secondary": null,
+    "text": "1 member firm"
+  },
   "source": "gtm_seed_network",
   "status": null,
   "status_label": "Unknown (not in seed)",
+  "trading_names": [],
   "type": "Network"
 }

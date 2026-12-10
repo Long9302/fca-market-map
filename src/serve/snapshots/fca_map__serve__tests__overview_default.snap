@@ -26,6 +26,13 @@ expression: "s.json(\"/api/overview\").await"
         "name": "Acme Wealth Ltd",
         "phone": "01234 567890",
         "region": "London",
+        "size": {
+          "advisers": null,
+          "kind": "firm",
+          "source": null,
+          "source_label": null,
+          "text": "Advisers: awaiting FCA Register"
+        },
         "town": "Testville"
       }
     ]
@@ -103,6 +110,9 @@ expression: "s.json(\"/api/overview\").await"
     "known": 0
   },
   "is_demo": false,
+  "network_changes": {
+    "available": false
+  },
   "network_concentration": {
     "linked_ars": 5,
     "top": [

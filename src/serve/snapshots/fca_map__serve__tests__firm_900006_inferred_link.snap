@@ -11,6 +11,7 @@ expression: "s.json(\"/api/firms/900006\").await"
     "list": [],
     "source": "none"
   },
+  "authorised_since": null,
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -27,6 +28,7 @@ expression: "s.json(\"/api/firms/900006\").await"
     }
   ],
   "data_issues": [],
+  "disciplinary": [],
   "district": "Westminster",
   "district_code": "E09000033",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900006",
@@ -55,6 +57,9 @@ expression: "s.json(\"/api/firms/900006\").await"
     "member_count": 2,
     "name": "Testnet Partners Ltd"
   },
+  "network_history": [],
+  "people": null,
+  "permissions": [],
   "postcode": "ZZ6 6FF",
   "region": "London",
   "seed_estimates": {
@@ -69,8 +74,16 @@ expression: "s.json(\"/api/firms/900006\").await"
     "INVESTMENT",
     "RETIREMENT_PLANNING"
   ],
+  "size": {
+    "advisers": null,
+    "kind": "firm",
+    "source": null,
+    "source_label": null,
+    "text": "Advisers: awaiting FCA Register"
+  },
   "source": "gtm_seed",
   "status": "Appointed Representative",
   "status_label": "Appointed Representative",
+  "trading_names": [],
   "type": "Appointed Representative"
 }

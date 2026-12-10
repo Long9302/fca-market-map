@@ -7,6 +7,7 @@ import type {
   Meta,
   NearbyResponse,
   OverviewResponse,
+  Person,
   SearchResponse,
 } from './types'
 
@@ -48,6 +49,8 @@ export const api = {
   meta: (signal?: AbortSignal) => getJson<Meta>('/api/meta', signal),
   firm: (frn: string, signal?: AbortSignal) =>
     getJson<Firm>(`/api/firms/${encodeURIComponent(frn)}`, signal),
+  person: (irn: string, signal?: AbortSignal) =>
+    getJson<Person>(`/api/people/${encodeURIComponent(irn)}`, signal),
   nearby: (frn: string, signal?: AbortSignal) =>
     getJson<NearbyResponse>(`/api/firms/${encodeURIComponent(frn)}/nearby`, signal),
 }

@@ -43,10 +43,10 @@ export function SortMenu({ q, sort, hasAdvisers, onSort }: Props) {
         <option value="name">Name A–Z</option>
         {OTHER[current] && <option value={current}>{OTHER[current]}</option>}
         <option value="advisers_desc" disabled={!hasAdvisers} title={hasAdvisers ? undefined : ADVISERS_LATER}>
-          Advisers: high to low
+          Size: largest first
         </option>
         <option value="advisers_asc" disabled={!hasAdvisers} title={hasAdvisers ? undefined : ADVISERS_LATER}>
-          Advisers: low to high
+          Size: smallest first
         </option>
       </select>
     </span>

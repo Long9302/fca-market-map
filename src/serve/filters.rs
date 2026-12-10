@@ -9,7 +9,7 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 9] = [
+pub const FILTER_KEYS: [&str; 10] = [
     "network",
     "region",
     "type",
@@ -19,6 +19,7 @@ pub const FILTER_KEYS: [&str; 9] = [
     "has_location",
     "advisers",
     "prospects",
+    "network_change",
 ];
 
 /// Best prospects: at least this many advisers, once adviser data exists.
@@ -37,7 +38,8 @@ pub fn prospect_sql() -> String {
     format!(
         "f.type = 'Directly authorised' AND f.advice_focus = 'pure'
          AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')
-         AND (NOT {HAS_ADVISER_DATA_SQL} OR f.client_facing_count >= {PROSPECT_MIN})"
+         AND (f.is_network = 1 OR NOT {HAS_ADVISER_DATA_SQL}
+              OR f.client_facing_count >= {PROSPECT_MIN})"
     )
 }
 
@@ -69,6 +71,8 @@ pub struct Filters {
     pub advisers: Vec<String>,
     /// Only best prospects (see [`prospect_sql`]).
     pub prospects: bool,
+    /// Network changes from the AR lists: "joined_6m" or "left_12m".
+    pub network_change: Vec<String>,
 }
 
 /// The status shown for a firm: its seed status, or "Unknown (not in seed)"
@@ -141,6 +145,16 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
                     "advisers" | "headcount" => true,
                     _ => parse_bool(key, value)?,
                 }
+            }
+            "network_change" => {
+                if !super::changes::is_value(value) {
+                    return Err(format!(
+                        "network_change must be {} or {}, got {value:?}",
+                        super::changes::JOINED,
+                        super::changes::LEFT
+                    ));
+                }
+                f.network_change.push(value.to_string());
             }
             other => {
                 return Err(format!(
@@ -255,6 +269,15 @@ impl Filters {
         }
         if self.prospects {
             conds.push(format!("({})", prospect_sql()));
+        }
+        // Either change, when both are picked.
+        let changes: Vec<String> = self
+            .network_change
+            .iter()
+            .filter_map(|v| super::changes::filter_sql(v))
+            .collect();
+        if !changes.is_empty() {
+            conds.push(format!("({})", changes.join(" OR ")));
         }
         (conds.join(" AND "), params)
     }

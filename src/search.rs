@@ -37,12 +37,23 @@ CREATE VIRTUAL TABLE firm_search USING fts5(
     town,
     postcode,
     postcode_compact,
+    -- The firm's other current names (FCA Register), separated by a bar.
+    other_names,
     tokenize = 'trigram'
 );
 ";
 
-/// frn, name, town, postcode
-type IndexRow = (String, Option<String>, Option<String>, Option<String>);
+/// frn, name, town, postcode, other names ("\u{1f}" between them)
+type IndexRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// Between other names in the index.
+const NAME_SEP: &str = " | ";
 
 /// (Re)build the search index from `firm` and its first `firm_contact` (the
 /// Principal Place of Business, for firms loaded from the register).
@@ -52,18 +63,32 @@ pub fn build_index(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute_batch(INDEX_SCHEMA)?;
     let rows: Vec<IndexRow> = conn
         .prepare(
-            "SELECT f.frn, f.name, c.town, f.postcode
+            "SELECT f.frn, f.name, c.town, f.postcode,
+                    (SELECT group_concat(n.name, char(31)) FROM firm_name n
+                     WHERE n.frn = f.frn AND n.effective_to IS NULL)
              FROM firm f LEFT JOIN firm_contact c
                ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut insert = conn.prepare(
-        "INSERT INTO firm_search (frn, name, name_compact, town, postcode, postcode_compact)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO firm_search (frn, name, name_compact, town, postcode, postcode_compact,
+                                  other_names)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
-    for (frn, name, town, postcode) in &rows {
+    for (frn, name, town, postcode, others) in &rows {
         let name = name.as_deref().map(normalise).unwrap_or_default();
+        let mut other: Vec<String> = others
+            .as_deref()
+            .unwrap_or_default()
+            .split('\u{1f}')
+            .map(normalise)
+            .filter(|n| !n.is_empty() && *n != name)
+            .collect();
+        other.sort();
+        other.dedup();
         let postcode = postcode.as_deref().map(normalise).unwrap_or_default();
         insert.execute(params![
             frn,
@@ -72,6 +97,7 @@ pub fn build_index(conn: &Connection) -> rusqlite::Result<usize> {
             town.as_deref().map(normalise).unwrap_or_default(),
             postcode,
             compact(&postcode),
+            other.join(NAME_SEP),
         ])?;
     }
     Ok(rows.len())
@@ -94,6 +120,8 @@ pub enum MatchKind {
     /// "Chester Financial" or "Chesterfield"), or the query starts the name
     /// with spaces removed ("1fs" for "1 FS Limited").
     WordStart,
+    /// The query is one of the firm's other current names (FCA Register).
+    OtherName,
     /// Matched inside a word ("chester" in "Winchester").
     Text,
 }
@@ -104,7 +132,7 @@ impl MatchKind {
         match self {
             MatchKind::ExactFrn => 0,
             MatchKind::ExactName => 1,
-            MatchKind::ExactPostcode | MatchKind::ExactTown => 2,
+            MatchKind::ExactPostcode | MatchKind::ExactTown | MatchKind::OtherName => 2,
             MatchKind::WordStart => 3,
             MatchKind::Text => 4,
         }
@@ -131,10 +159,11 @@ pub const UNKNOWN_STATUS: &str = "Unknown (not in seed)";
 /// How many candidates to rank before cutting to `limit`.
 const CANDIDATES: usize = 2000;
 
-/// Columns 0-6 and 11 feed [`SearchHit`], 7-10 are the indexed (normalised)
-/// fields, 12 is the relevance score.
+/// Columns 0-6 and 11 feed [`SearchHit`], 7-10 and 12 are the indexed
+/// (normalised) fields, 13 is the relevance score.
 const SELECT: &str = "SELECT f.frn, f.name, f.status, f.type, c.town, f.postcode, f.is_active,
-                             s.name, s.name_compact, s.town, s.postcode_compact, f.source";
+                             s.name, s.name_compact, s.town, s.postcode_compact, f.source,
+                             s.other_names";
 
 /// Search firms by exact FRN, postcode (with or without the space), part of a
 /// name, or town.
@@ -230,7 +259,7 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
         if !tokens.iter().all(|t| idx.contains(t)) {
             continue;
         }
-        let score: f64 = r.get(12)?;
+        let score: f64 = r.get(13)?;
         add(
             hit_from_row(r, idx.classify(&q, &q_compact, &tokens))?,
             score,
@@ -256,6 +285,7 @@ struct Indexed {
     name_compact: String,
     town: String,
     postcode_compact: String,
+    other_names: String,
 }
 
 impl Indexed {
@@ -268,6 +298,7 @@ impl Indexed {
             name_compact: s(8)?,
             town: s(9)?,
             postcode_compact: s(10)?,
+            other_names: s(12)?,
         })
     }
 
@@ -276,6 +307,7 @@ impl Indexed {
             || self.name_compact.contains(token)
             || self.town.contains(token)
             || self.postcode_compact.contains(token)
+            || self.other_names.contains(token)
     }
 
     fn classify(&self, q: &str, q_compact: &str, tokens: &[&str]) -> MatchKind {
@@ -285,6 +317,8 @@ impl Indexed {
             MatchKind::ExactPostcode
         } else if !self.town.is_empty() && self.town == q {
             MatchKind::ExactTown
+        } else if !self.other_names.is_empty() && self.other_names.split(NAME_SEP).any(|n| n == q) {
+            MatchKind::OtherName
         } else if self.name_compact.starts_with(q_compact)
             || tokens.iter().all(|t| {
                 self.name

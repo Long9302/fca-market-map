@@ -496,7 +496,7 @@ pub const ADVISER_BANDS: [(&str, i64, i64); 5] = [
 /// Best prospects per page in the overview's table (all are in the export).
 pub const PROSPECTS_LISTED: usize = 20;
 
-type Rows<'a> = &'a dyn Fn(&str) -> rusqlite::Result<Vec<Vec<Value>>>;
+pub type Rows<'a> = &'a dyn Fn(&str) -> rusqlite::Result<Vec<Vec<Value>>>;
 
 /// True once any firm has an FCA adviser count.
 pub fn has_adviser_data(conn: &Connection) -> rusqlite::Result<bool> {
@@ -574,24 +574,34 @@ pub fn best_prospects(rows: Rows, advisers: bool, page: usize) -> rusqlite::Resu
     let count = rows(&format!("SELECT COUNT(*) FROM sel f WHERE {prospect}"))?[0][0]
         .as_i64()
         .unwrap_or(0);
+    // By size: networks by member firms, other firms by advisers.
     let order = if advisers {
-        "f.client_facing_count DESC, f.name, f.frn"
+        format!("{} DESC, f.name, f.frn", super::size::SIZE_SQL)
     } else {
-        "f.name, f.frn"
+        "f.name, f.frn".to_string()
     };
     let offset = (page.max(1) - 1).saturating_mul(PROSPECTS_LISTED);
     let top: Vec<Value> = rows(&format!(
         "SELECT f.frn, f.name, c.town, f.region, f.client_facing_count,
                 (SELECT pc.phone FROM firm_contact pc
-                 WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1)
+                 WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1),
+                {size}
          FROM sel f LEFT JOIN firm_contact c
            ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
-         WHERE {prospect} ORDER BY {order} LIMIT {PROSPECTS_LISTED} OFFSET {offset}"
+         WHERE {prospect} ORDER BY {order} LIMIT {PROSPECTS_LISTED} OFFSET {offset}",
+        size = super::size::size_columns()
     ))?
     .into_iter()
     .map(|r| {
+        let size = super::size::Size::new(
+            r[6].as_i64().is_some_and(|v| v != 0),
+            r[7].as_i64().unwrap_or(0),
+            r[8].as_i64(),
+            r[9].as_i64(),
+            r[10].as_str().map(String::from),
+        );
         json!({ "frn": r[0], "name": r[1], "town": r[2], "region": r[3],
-                "advisers": r[4], "phone": r[5] })
+                "advisers": r[4], "phone": r[5], "size": size.json() })
     })
     .collect();
     let mut rules = vec![
@@ -600,7 +610,9 @@ pub fn best_prospects(rows: Rows, advisers: bool, page: usize) -> rusqlite::Resu
         "Has a phone number".to_string(),
     ];
     if advisers {
-        rules.push(format!("{PROSPECT_MIN} or more advisers (FCA Register)"));
+        rules.push(format!(
+            "{PROSPECT_MIN} or more advisers (FCA Register; firms only, not networks)"
+        ));
     }
     Ok(
         json!({ "count": count, "rules": rules, "listed": top.len(), "top": top,

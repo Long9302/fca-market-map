@@ -139,16 +139,16 @@ else
 
     # Sorting by advisers: most first (or fewest), no count last, ties by
     # name; pages join up; the export follows the sort.
-    check "sort=advisers_desc: first firm has the most advisers" \
-        "$(q "SELECT frn FROM firm WHERE client_facing_count IS NOT NULL ORDER BY client_facing_count DESC, LOWER(TRIM(name)), frn LIMIT 1")" \
+    check "sort=advisers_desc: first firm is the largest" \
+        "$(q "SELECT frn FROM firm WHERE (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) IS NOT NULL ORDER BY (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) DESC, LOWER(TRIM(name)), frn LIMIT 1")" \
         "$(curl -s -o "$TMP/sd.json" "$B/api/search?sort=advisers_desc&page_size=200"; json "$TMP/sd.json" "d['results'][0]['frn']")"
     for sort in advisers_desc advisers_asc; do
         curl -s -o "$TMP/so.json" "$B/api/search?sort=$sort&page_size=200"
-        check "sort=$sort: order = database (no count last, ties by name)" \
-            "$(q "SELECT frn FROM firm ORDER BY client_facing_count IS NULL, client_facing_count $( [ $sort = advisers_desc ] && echo DESC || echo ASC), LOWER(TRIM(name)), frn" | paste -sd, -)" \
+        check "sort=$sort: order = database by size (networks by member firms, firms by advisers; none last, ties by name)" \
+            "$(q "SELECT frn FROM firm ORDER BY (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) IS NULL, (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) $( [ $sort = advisers_desc ] && echo DESC || echo ASC), LOWER(TRIM(name)), frn" | paste -sd, -)" \
             "$(json "$TMP/so.json" "','.join(r['frn'] for r in d['results'])")"
-        check "sort=$sort: firms without a count are last" "$(q "SELECT COUNT(*) FROM firm WHERE client_facing_count IS NULL")" \
-            "$(json "$TMP/so.json" "len(d['results']) - next((i for i, r in enumerate(d['results']) if r['advisers'] is None), len(d['results']))")"
+        check "sort=$sort: firms without a count are last" "$(q "SELECT COUNT(*) FROM firm WHERE (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) IS NULL")" \
+            "$(json "$TMP/so.json" "len(d['results']) - next((i for i, r in enumerate(d['results']) if r['size']['kind'] == 'firm' and r['advisers'] is None), len(d['results']))")"
         walked=""
         for page in 1 2 3 4 5; do
             curl -s -o "$TMP/sp.json" "$B/api/search?sort=$sort&page=$page&page_size=10"

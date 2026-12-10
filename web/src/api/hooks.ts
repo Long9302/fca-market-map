@@ -35,6 +35,14 @@ export function useFirm(frn: string) {
   })
 }
 
+export function usePerson(irn: string) {
+  return useQuery({
+    queryKey: ['person', irn],
+    queryFn: ({ signal }) => api.person(irn, signal),
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
+  })
+}
+
 /** Placed firms for the map (filters only; search text doesn't apply). */
 export function useMapData(filters: Filters) {
   const params = toParams('', filters)

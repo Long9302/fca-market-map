@@ -11,6 +11,7 @@ expression: "s.json(\"/api/firms/900002\").await"
     "list": [],
     "source": "none"
   },
+  "authorised_since": null,
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -27,6 +28,7 @@ expression: "s.json(\"/api/firms/900002\").await"
     }
   ],
   "data_issues": [],
+  "disciplinary": [],
   "district": "Birmingham",
   "district_code": "E08000025",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900002",
@@ -70,6 +72,9 @@ expression: "s.json(\"/api/firms/900002\").await"
   },
   "name": "Testnet Partners Ltd",
   "network": null,
+  "network_history": [],
+  "people": null,
+  "permissions": [],
   "postcode": "ZZ2 2BB",
   "region": "West Midlands",
   "seed_estimates": {
@@ -85,8 +90,16 @@ expression: "s.json(\"/api/firms/900002\").await"
     "Mortgages",
     "RETIREMENT_PLANNING"
   ],
+  "size": {
+    "kind": "network",
+    "member_advisers": null,
+    "members": 2,
+    "secondary": null,
+    "text": "2 member firms"
+  },
   "source": "gtm_seed",
   "status": "Authorised",
   "status_label": "Authorised",
+  "trading_names": [],
   "type": "Network"
 }

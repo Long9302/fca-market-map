@@ -79,7 +79,7 @@ impl Reply {
     }
 }
 
-fn is_blank(v: &Value) -> bool {
+pub fn is_blank(v: &Value) -> bool {
     match v {
         Value::Null => true,
         Value::String(s) => s.trim().is_empty(),

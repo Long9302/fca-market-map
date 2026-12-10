@@ -18,7 +18,7 @@ export function MembersSection({ members }: { members: NonNullable<Firm['members
               <Link href={firmPath(m.frn)}>{m.name ?? `FRN ${m.frn}`}</Link>
               <span className="mono muted small">{m.frn}</span>
               {m.active_state !== 'active' && <StatusDot label={null} state={m.active_state} />}
-              {m.link_source !== 'seed_frn' && (
+              {m.link_source !== 'seed_frn' && m.link_source !== 'fca_ar' && (
                 <span className="small">
                   <Dot tone="warn">{m.link_label}</Dot>
                 </span>

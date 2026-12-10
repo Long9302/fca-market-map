@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::{ApiError, AppState, with_db};
 use crate::build::LINK_SEED_FRN;
+use crate::build::register::LINK_FCA_AR;
 use crate::geo::{bounding_box, haversine_miles};
 
 /// A firm's type, whether it is placed, and its coordinates.
@@ -139,7 +140,7 @@ pub async fn nearby(
                         "SELECT m.network_frn, n.name FROM current_network_member m
                          LEFT JOIN firm n ON n.frn = m.network_frn
                          WHERE m.member_frn = ?1
-                         ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn LIMIT 1"
+                         ORDER BY m.link_source = '{LINK_FCA_AR}' DESC, m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn LIMIT 1"
                     ),
                     [&frn],
                     |r| Ok((r.get(0)?, r.get(1)?)),

@@ -99,24 +99,24 @@ beforeEach(() => localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 describe('with adviser data', () => {
-  it('Advisers column by default; "Advisers: high to low" sorts, goes in the URL, starts at page 1', async () => {
+  it('Advisers column by default; "Size: largest first" sorts, goes in the URL, starts at page 1', async () => {
     draw('/?page=2', 12)
-    await waitFor(() => expect(screen.getByRole('columnheader', { name: /Advisers/ })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('columnheader', { name: /Size/ })).toBeInTheDocument())
     expect(sortBy()).toHaveValue('name')
     fireEvent.change(sortBy(), { target: { value: 'advisers_desc' } })
     expect(here()).toBe('/?sort=advisers_desc')
     await waitFor(() => expect(firstRow()).toHaveTextContent(TOP.name!))
     expect(requests('/api/search').at(-1)).toContain('sort=advisers_desc')
-    expect(screen.getByRole('columnheader', { name: /Advisers/ })).toHaveAttribute('aria-sort', 'descending')
+    expect(screen.getByRole('columnheader', { name: /Size/ })).toHaveAttribute('aria-sort', 'descending')
   })
 
   it('clicking the Advisers header toggles high to low / low to high', async () => {
     draw('/', 12)
-    const header = await screen.findByRole('columnheader', { name: /Advisers/ })
+    const header = await screen.findByRole('columnheader', { name: /Size/ })
     fireEvent.click(within(header).getByRole('button'))
     expect(here()).toBe('/?sort=advisers_desc')
     await waitFor(() => expect(firstRow()).toHaveTextContent(TOP.name!))
-    fireEvent.click(within(screen.getByRole('columnheader', { name: /Advisers/ })).getByRole('button'))
+    fireEvent.click(within(screen.getByRole('columnheader', { name: /Size/ })).getByRole('button'))
     expect(here()).toBe('/?sort=advisers_asc')
     await waitFor(() => expect(sortBy()).toHaveValue('advisers_asc'))
   })
@@ -163,22 +163,22 @@ describe('without adviser data (the real database today)', () => {
     draw('/', 0)
     await waitFor(() => expect(requests('/api/meta').length).toBeGreaterThan(0))
     await screen.findByRole('grid')
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Advisers: high to low' })).toBeDisabled())
-    for (const name of ['Advisers: high to low', 'Advisers: low to high']) {
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Size: largest first' })).toBeDisabled())
+    for (const name of ['Size: largest first', 'Size: smallest first']) {
       const option = screen.getByRole('option', { name })
       expect(option).toBeDisabled()
       expect(option).toHaveAttribute('title', ADVISERS_LATER)
     }
-    expect(screen.queryByRole('columnheader', { name: /Advisers/ })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: /Size/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
-    expect(screen.queryByRole('checkbox', { name: /Advisers/ })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /Size/ })).toBeNull()
   })
 
   it('a shared link with Advisers in cols drops the column', async () => {
     draw('/?cols=advisers,phone', 0)
     await screen.findByRole('grid')
     await waitFor(() => expect(requests('/api/meta').length).toBeGreaterThan(0))
-    expect(screen.queryByRole('columnheader', { name: /Advisers/ })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: /Size/ })).toBeNull()
     expect(screen.getByRole('columnheader', { name: 'Phone' })).toBeInTheDocument()
   })
 })

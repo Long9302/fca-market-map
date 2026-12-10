@@ -237,3 +237,51 @@ fn individual_with_workplace() {
     assert_eq!(p.workplace_firm.as_deref(), Some("Acme Wealth Ltd"));
     assert_eq!(p.workplace_location.as_deref(), Some("London"));
 }
+
+/// Every sample in tests/fixtures/fca parses: the wrapper, string-only
+/// values, and Data as an array or (AR, permissions) an object.
+#[test]
+fn every_fixture_parses() {
+    let dir = format!("{}/tests/fixtures/fca", env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 9);
+    for name in &names {
+        let r = reply(name);
+        assert!(
+            r.status
+                .as_deref()
+                .is_some_and(|s| s.starts_with("FSR-API-")),
+            "{name}"
+        );
+        assert!(r.message.is_some(), "{name}");
+        assert_eq!(r.info.page, Some(1), "{name}");
+        let object = name.starts_with("firm-ar-") || name.starts_with("firm-permissions");
+        assert_eq!(r.object().is_some(), object, "{name}");
+        assert_eq!(r.data.is_array(), !object, "{name}");
+    }
+}
+
+#[test]
+fn search_samples() {
+    for name in ["search-01.json", "search-02.json"] {
+        let r = reply(name);
+        assert_eq!(r.info.total_count, Some(1), "{name}");
+        let rec = &r.records()[0];
+        for key in [
+            "URL",
+            "Status",
+            "Reference Number",
+            "Type of business or Individual",
+            "Name",
+        ] {
+            assert!(rec.get(key).is_some(), "{name}: {key}");
+        }
+        assert!(field(rec, "Reference Number").is_some(), "{name}");
+        assert_eq!(r.next_path(), None, "{name}: one page");
+    }
+}

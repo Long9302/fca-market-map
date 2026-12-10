@@ -268,7 +268,7 @@ describe('sales snapshot', () => {
 
   it('AR on the real data: advisers awaiting FCA, buys through its network, no size row', () => {
     render(<FirmDetails firm={firm({ advisers: { count: null, source: 'awaiting_fca_register', list: [] } })} />)
-    expect(val('Advisers')).toHaveTextContent('Awaiting FCA Register')
+    expect(val('Advisers')).toHaveTextContent('Advisers: awaiting FCA Register')
     expect(val('Who decides')).toHaveTextContent('Buys through Example Network Ltd')
     expect(within(val('Who decides')).getByRole('link')).toHaveAttribute('href', '/firm/195351')
     expect(within(snap()).queryByText('Size')).toBeNull()
@@ -325,11 +325,146 @@ describe('sales snapshot', () => {
         })}
       />,
     )
-    expect(val('Advisers')).toHaveTextContent('2 advisers (client-facing, FCA Register)')
+    expect(val('Advisers')).toHaveTextContent(/^2 advisers$/)
     const list = within(snap()).getByRole('list', { name: 'Advisers' })
     expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
       'Ada Example · CF30 Customer',
       'DEMO0002 · CF30 Customer, SMF16 Compliance Oversight',
     ])
+  })
+})
+
+describe('FCA Register details', () => {
+  const register = firm({
+    type: 'Directly authorised',
+    network: null,
+    source: 'fca_register',
+    companies_house_number: '04567890',
+    authorised_since: '2019-04-17',
+    trading_names: [
+      { name: '1 FS Wealth', type: 'Trading', effective_from: '2004-09-27' },
+      { name: '1 FS Mortgages', type: 'Trading', effective_from: null },
+    ],
+    size: { kind: 'firm', advisers: 6, source: 'workplace_location (unconfirmed)', source_label: 'unconfirmed', text: '6 advisers' },
+    contacts: [
+      contact({ address_type: 'Complaints Contact', address_lines: '1 Back Lane', town: 'Leeds', phone: '0113 000 0001' }),
+      contact({ address_type: 'Principal Place of Business', address_lines: '2 High St', town: 'Leeds', phone: '0113 000 0002', website: 'www.1fs.example' }),
+    ],
+    permissions: [
+      {
+        plain: 'Advising on investments',
+        name: 'Advising on investments (except on Pension Transfers and Pension Opt Outs)',
+        status: null,
+        effective_from: null,
+        customer_types: ['Retail', 'Professional'],
+        investment_types: ['Units'],
+      },
+      { plain: 'Advising on mortgages', name: 'Advising on regulated mortgage contracts', status: null, effective_from: null, customer_types: [], investment_types: [] },
+    ],
+    people: {
+      listed: 9,
+      approved: 7,
+      customer_facing: 6,
+      customer_facing_label: 'customer-facing (from workplace location, unconfirmed)',
+      customer_facing_source: 'workplace_location (unconfirmed)',
+    },
+  })
+
+  it('header: other trading names, size with its source, Companies House number, authorised since', () => {
+    render(<FirmDetails firm={register} />)
+    const header = document.querySelector('.sheet-header') as HTMLElement
+    expect(header).toHaveTextContent('Also trades as 1 FS Wealth · 1 FS Mortgages')
+    expect(within(header).getByLabelText('Size')).toHaveTextContent(/^6 advisers \(unconfirmed\)$/)
+    expect(header).toHaveTextContent('FRN 467720 · Companies House 04567890 · Authorised since 17 April 2019')
+  })
+
+  it('every address under its type, principal place of business first, with its phone and website', () => {
+    render(<FirmDetails firm={register} />)
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    const ppob = titles.indexOf('Principal place of business')
+    expect(ppob).toBeGreaterThan(-1)
+    expect(titles[ppob + 1]).toBe('Complaints contact')
+    expect(titles).not.toContain('Contact')
+    const section = screen.getByRole('heading', { name: 'Principal place of business' }).closest('section') as HTMLElement
+    expect(section).toHaveTextContent('0113 000 0002')
+    expect(section).toHaveTextContent('1fs.example')
+  })
+
+  it('permissions in plain words with customer types; people approved and customer-facing', () => {
+    render(<FirmDetails firm={register} />)
+    const list = screen.getByRole('list', { name: 'Permissions' })
+    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Advising on investments · Retail, Professional customers',
+      'Advising on mortgages',
+    ])
+    expect(value('Approved people')).toHaveTextContent('7 · 9 listed on the register')
+    expect(value('Customer-facing')).toHaveTextContent('6 customer-facing (from workplace location, unconfirmed)')
+    expect(screen.queryByText('Permissions', { selector: 'dt' })).toBeNull()
+  })
+
+  it('a network: member firms, with advisers across members when counted', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          is_network: true,
+          network: null,
+          size: { kind: 'network', members: 801, member_advisers: 4321, text: '801 member firms', secondary: null },
+        })}
+      />,
+    )
+    expect(screen.getByLabelText('Size')).toHaveTextContent(/^801 member firms \(~4,321 advisers across members\)$/)
+    expect(value('Size')).toHaveTextContent('801 member firms~4,321 advisers across members')
+  })
+
+  it('the seed version hides what it lacks: no permissions list, names or dates; advisers awaiting', () => {
+    render(<FirmDetails firm={firm()} />)
+    expect(screen.queryByRole('list', { name: 'Permissions' })).toBeNull()
+    expect(screen.queryByText(/Also trades as/)).toBeNull()
+    expect(screen.queryByText(/Authorised since/)).toBeNull()
+    expect(screen.getByLabelText('Size')).toHaveTextContent(/^Advisers: awaiting FCA Register$/)
+    expect(screen.getByRole('heading', { name: 'Contact' })).toBeInTheDocument()
+  })
+})
+
+describe('FCA Register links and people without roles', () => {
+  it('a network link from the FCA AR list is confirmed: no amber warning', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          network: { frn: '195351', name: 'Example Network Ltd', link_source: 'fca_ar', confirmed: true, label: "on the network's appointed representatives list (FCA Register)", member_count: 800 },
+        })}
+      />,
+    )
+    const network = value('Network')
+    expect(network).toHaveTextContent("on the network's appointed representatives list (FCA Register)")
+    expect(network.querySelector('.dot-warn')).toBeNull()
+  })
+
+  it('members from the FCA AR list carry no warning', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          is_network: true,
+          network: null,
+          members: {
+            count: 1,
+            list: [{ frn: '433338', name: 'FLM', type: 'Appointed Representative', status: null, active_state: 'active', link_source: 'fca_ar', link_label: 'x' }],
+          },
+        })}
+      />,
+    )
+    expect(document.querySelector('.sheet-members .dot-warn')).toBeNull()
+  })
+
+  it('an adviser with no role names shows just the name', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          advisers: { count: 1, source: 'workplace_location (unconfirmed)', list: [{ irn: 'EXM05675', name: 'Amelia Scott', roles: [null] }] },
+        })}
+      />,
+    )
+    const list = screen.getByRole('list', { name: 'Advisers' })
+    expect(list.querySelector('li')?.textContent).toBe('Amelia Scott')
   })
 })

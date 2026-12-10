@@ -1,7 +1,7 @@
 import type { Firm } from '../api/types'
 import { Link } from '../components/Link'
 import { firmPath } from '../router'
-import { fmt } from '../text'
+import { SizeValue, sizeOf } from '../size'
 import { NotKnown, Row, Rows, Section } from './Section'
 
 /** What a salesperson needs first: how many advisers, who decides, what
@@ -10,6 +10,7 @@ import { NotKnown, Row, Rows, Section } from './Section'
  *  firm's full services list is in the Business section. */
 export function SalesSnapshot({ firm }: { firm: Firm }) {
   const advisers = firm.advisers
+  const size = sizeOf(firm.size, firm.advisers?.count ?? firm.client_facing_count)
   const has = (k: 'phone' | 'website') => firm.contacts.some((c) => c[k]?.trim())
   const reach = [
     { label: 'Phone', ok: has('phone') },
@@ -21,15 +22,8 @@ export function SalesSnapshot({ firm }: { firm: Firm }) {
     <Section title="Sales snapshot">
       <div className="snapshot">
         <Rows>
-          <Row label="Advisers">
-            {advisers && advisers.count !== null ? (
-              <span>
-                {fmt(advisers.count)} {advisers.count === 1 ? 'adviser' : 'advisers'}{' '}
-                <span className="muted small">(client-facing, FCA Register)</span>
-              </span>
-            ) : (
-              <span className="muted">Awaiting FCA Register</span>
-            )}
+          <Row label={size.kind === 'network' ? 'Size' : 'Advisers'}>
+            <SizeValue size={size} />
           </Row>
           <Row label="Who decides">
             <WhoDecides firm={firm} />
@@ -50,7 +44,8 @@ export function SalesSnapshot({ firm }: { firm: Firm }) {
               <ul className="adviser-list" aria-label="Advisers">
                 {advisers.list.map((a) => (
                   <li key={a.irn}>
-                    {a.name ?? a.irn} <span className="muted small">· {a.roles.join(', ')}</span>
+                    {a.name ?? a.irn}
+                    {a.roles.some(Boolean) && <span className="muted small"> · {a.roles.filter(Boolean).join(', ')}</span>}
                   </li>
                 ))}
               </ul>

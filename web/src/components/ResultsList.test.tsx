@@ -172,7 +172,7 @@ describe('optional columns', () => {
 
   it('appear between Type and Status in menu order', () => {
     draw([result()], { columns: ALL })
-    expect(headers()).toEqual(['Name', 'Location', 'Type', 'Advisers', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
+    expect(headers()).toEqual(['Name', 'Location', 'Type', 'Size', 'Postcode', 'Region', 'District', 'Phone', 'Status'])
   })
 
   it('919991 (11.2 Financial Planning Ltd): every optional column has a value', () => {
@@ -196,14 +196,34 @@ describe('optional columns', () => {
       { columns: ALL },
     )
     const tds = [...rows()[0].querySelectorAll('td')].map((td) => td.textContent)
-    expect(tds.slice(3, 8)).toEqual(['3', 'BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
+    expect(tds.slice(3, 8)).toEqual(['3 advisers', 'BS32 4UB', 'South West', 'South Gloucestershire', '+44 1454 000000'])
     // The FRN sits under the name and the network in the Type column.
     expect(tds[0]).toBe('11.2 Financial Planning Ltd919991')
     expect(tds[2]).toBe('AR · Sense Network')
     expect(tds).not.toContain('—')
   })
 
-  it.each(OPTIONAL_COLUMNS.map((c) => [c.id, c.field] as const))(
+  it('the Size column: advisers for a firm, member firms for a network, or awaiting', () => {
+    const { unmount } = draw([result({ advisers: 12 })], { columns: ['advisers'] })
+    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('12 advisers')
+    unmount()
+    const net = draw(
+      [result({ size: { kind: 'network', members: 801, member_advisers: 4321, text: '801 member firms', secondary: null } })],
+      { columns: ['advisers'] },
+    )
+    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('801 member firms~4,321 advisers across members')
+    net.unmount()
+    const cf = draw(
+      [result({ size: { kind: 'firm', advisers: 6, source: 'workplace_location (unconfirmed)', source_label: 'unconfirmed', text: '6 advisers' } })],
+      { columns: ['advisers'] },
+    )
+    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('6 advisersunconfirmed')
+    cf.unmount()
+    draw([result({ advisers: null })], { columns: ['advisers'] })
+    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('Advisers: awaiting FCA Register')
+  })
+
+  it.each(OPTIONAL_COLUMNS.filter((c) => c.id !== 'advisers').map((c) => [c.id, c.field] as const))(
     'column %s shows API field %s (and "—" when it is null)',
     (id, field) => {
       const r = result()
@@ -270,22 +290,22 @@ describe('sorting from the headers', () => {
   it('Advisers toggles high to low / low to high, starting high to low', () => {
     const onSort = vi.fn()
     const { rerender } = render(list({ onSort, sort: null }))
-    expect(header(/Advisers/)).toHaveAttribute('aria-sort', 'none')
-    fireEvent.click(within(header(/Advisers/)).getByRole('button'))
+    expect(header(/Size/)).toHaveAttribute('aria-sort', 'none')
+    fireEvent.click(within(header(/Size/)).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith('advisers_desc')
 
     rerender(list({ onSort, sort: 'advisers_desc' }))
-    expect(header(/Advisers/)).toHaveAttribute('aria-sort', 'descending')
-    expect(header(/Advisers/)).toHaveTextContent('Advisers▼')
+    expect(header(/Size/)).toHaveAttribute('aria-sort', 'descending')
+    expect(header(/Size/)).toHaveTextContent('Size▼')
     expect(header(/Name/)).toHaveAttribute('aria-sort', 'none')
-    expect(within(header(/Advisers/)).getByRole('button')).toHaveAttribute('title', 'Sort: low to high')
-    fireEvent.click(within(header(/Advisers/)).getByRole('button'))
+    expect(within(header(/Size/)).getByRole('button')).toHaveAttribute('title', 'Sort: low to high')
+    fireEvent.click(within(header(/Size/)).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith('advisers_asc')
 
     rerender(list({ onSort, sort: 'advisers_asc' }))
-    expect(header(/Advisers/)).toHaveAttribute('aria-sort', 'ascending')
-    expect(header(/Advisers/)).toHaveTextContent('Advisers▲')
-    fireEvent.click(within(header(/Advisers/)).getByRole('button'))
+    expect(header(/Size/)).toHaveAttribute('aria-sort', 'ascending')
+    expect(header(/Size/)).toHaveTextContent('Size▲')
+    fireEvent.click(within(header(/Size/)).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith('advisers_desc')
   })
 
@@ -302,7 +322,7 @@ describe('sorting from the headers', () => {
   it('only name, location and advisers sort', () => {
     render(list({ onSort: () => {}, columns: ['advisers', 'region', 'phone'] }))
     const sortable = within(screen.getByRole('grid')).getAllByRole('columnheader').filter((h) => h.querySelector('button'))
-    expect(sortable.map((h) => h.textContent?.replace(/[▲▼]/g, ''))).toEqual(['Name', 'Location', 'Advisers'])
+    expect(sortable.map((h) => h.textContent?.replace(/[▲▼]/g, ''))).toEqual(['Name', 'Location', 'Size'])
   })
 })
 
@@ -318,8 +338,8 @@ describe('Sort by', () => {
     expect(options()).toEqual([
       ['Relevance', false, null],
       ['Name A–Z', false, null],
-      ['Advisers: high to low', false, null],
-      ['Advisers: low to high', false, null],
+      ['Size: largest first', false, null],
+      ['Size: smallest first', false, null],
     ])
     fireEvent.change(select(), { target: { value: 'advisers_desc' } })
     expect(onSort).toHaveBeenLastCalledWith('advisers_desc')
@@ -334,8 +354,8 @@ describe('Sort by', () => {
     expect(options()).toEqual([
       ['Relevance', true, 'Applies when searching'],
       ['Name A–Z', false, null],
-      ['Advisers: high to low', true, ADVISERS_LATER],
-      ['Advisers: low to high', true, ADVISERS_LATER],
+      ['Size: largest first', true, ADVISERS_LATER],
+      ['Size: smallest first', true, ADVISERS_LATER],
     ])
   })
 
@@ -377,11 +397,11 @@ describe('Columns menu', () => {
     render(<ColumnsMenu columns={['advisers']} density="comfortable" onColumns={onColumns} onDensity={() => {}} hasAdvisers />)
     fireEvent.click(screen.getByRole('button', { name: /Columns/ }))
     expect(screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
-      'Advisers (FCA Register)', 'Postcode', 'Region', 'District', 'Phone',
+      'Size (member firms or advisers)', 'Postcode', 'Region', 'District', 'Phone',
     ])
-    expect(screen.getByRole('checkbox', { name: 'Advisers (FCA Register)' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Size (member firms or advisers)' })).toBeChecked()
     expect(screen.getByRole('button', { name: 'Reset to default' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Advisers (FCA Register)' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Size (member firms or advisers)' }))
     expect(onColumns).toHaveBeenLastCalledWith([])
   })
 

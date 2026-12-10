@@ -20,6 +20,7 @@ Never copied: phone numbers (made up from Ofcom's drama ranges), people
 
 import argparse
 import collections
+import datetime
 import hashlib
 import json
 import os
@@ -28,7 +29,7 @@ import re
 import shutil
 import sys
 
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 DEFAULT_RANDOM_SEED = 20251201
 BASE = "https://register.fca.org.uk/services/V0.1"
 # Fixed so output never depends on the day it ran.
@@ -43,6 +44,9 @@ LIST_PAGE = 20  # firm-individuals-05.json, search-01.json
 # Made-up previous appointed representatives get FRNs from 9900001 up:
 # beyond any real FRN today, so they never name a real firm's number.
 FAKE_FRN_START = 9900001
+# Recent network moves are dated up to this day (just before the
+# System Timestamp), so "the last 6/12 months" has something in it.
+AS_AT = datetime.date(2026, 11, 30)
 
 # Ofcom numbers reserved for drama: area code, local prefix, then 0000-0999.
 PHONE_RANGES = [
@@ -133,6 +137,16 @@ def later_date(rng, after):
     """A date after `after` (dd/MM/yyyy), up to 2025."""
     y = date_key(after)[0]
     return date(rng, min(y + 1, 2025), 2025)
+
+
+def days_before(rng, lo, hi):
+    """AS_AT minus lo..hi days, as dd/MM/yyyy."""
+    return (AS_AT - datetime.timedelta(days=between(rng, lo, hi))).strftime("%d/%m/%Y")
+
+
+def days_after(d, n):
+    dd, mm, yy = (int(x) for x in d.split("/"))
+    return min(datetime.date(yy, mm, dd) + datetime.timedelta(days=n), AS_AT).strftime("%d/%m/%Y")
 
 
 def reply(data, total, message, page=1, per_page=None, next_url=None, status=OK, ar_order=False):
@@ -302,6 +316,27 @@ def build(args):
             members[nfrn][key].append(frn)
     name_only = sum(1 for f in firms.values() if (f.get("network") or {}).get("name") and not clean((f.get("network") or {}).get("regulatoryNumber")))
 
+    # Made-up recent moves of current members (their own random streams, so
+    # nothing else changes):
+    # - about 3% switched: they left another network (Termination Date in
+    #   the last 12 months) and joined this one a few days later;
+    # - about 2% more joined in the last 6 months, from no network.
+    # The other network lists them as previous appointed representatives.
+    joined_on = {}  # member FRN -> Effective Date of its current row
+    moved_from = collections.defaultdict(list)  # other network -> [(member, eff, term)]
+    with_lists = sorted(n for n, m in members.items() if n in firms and (m["current"] or m["previous"]))
+    for nfrn in with_lists:
+        for a in members[nfrn]["current"]:
+            r = rng_for(seed_rng, "move", a)
+            x = r.random()
+            if x < 0.03 and len(with_lists) > 1:
+                other = pick(r, [n for n in with_lists if n != nfrn])
+                term = days_before(r, 10, 360)
+                moved_from[other].append((a, date(r, 2008, 2020), term))
+                joined_on[a] = days_after(term, between(r, 1, 30))
+            elif x < 0.05:
+                joined_on[a] = days_before(r, 0, 180)
+
     fake_frn = FAKE_FRN_START
     made_up_previous = 0
     for frn, f in firms.items():
@@ -401,10 +436,10 @@ def build(args):
         # AR: the network's seed members, plus a few made-up previous ones.
         m = members.get(frn)
         if m and (m["current"] or m["previous"]):
-            def ar_row(afrn, aname, eff, ins, term=None):
+            def ar_row(afrn, aname, eff, ins, term=None, rr=r):
                 row = {"EEA Tied Agent": "false", "Effective Date": eff, "FRN": afrn, "Name": aname,
                        "Principal FRN": frn, "Principal Firm Name": name,
-                       "RecordSubType": "Full" if r.random() < 0.9 else "Introducer"}
+                       "RecordSubType": "Full" if rr.random() < 0.9 else "Introducer"}
                 if term:
                     row["Termination Date"] = term
                 row["Tied Agent"] = "false"
@@ -413,6 +448,8 @@ def build(args):
                 return row
             current = [ar_row(a, clean(firms[a].get("name")), date(r),
                               "INSURANCE" in set(firms[a].get("services") or [])) for a in m["current"]]
+            for row in current:  # after the draws above, so they stay the same
+                row["Effective Date"] = joined_on.get(row["FRN"], row["Effective Date"])
             previous = []
             for a in m["previous"]:
                 eff = date(r, 2002, 2018)
@@ -424,6 +461,10 @@ def build(args):
                                        r.random() < 0.6, later_date(r, eff)))
                 fake_frn += 1
                 made_up_previous += 1
+            mr = rng_for(seed_rng, "moved-from", frn)
+            for a, eff, term in moved_from.get(frn, []):
+                previous.append(ar_row(a, clean(firms[a].get("name")), eff,
+                                       "INSURANCE" in set(firms[a].get("services") or []), term, rr=mr))
             pages = max(-(-len(current) // AR_PAGE), -(-len(previous) // AR_PAGE), 1)
             for n in range(1, pages + 1):
                 cur = current[(n - 1) * AR_PAGE: n * AR_PAGE]
@@ -553,6 +594,9 @@ def build(args):
         ("appointed_representatives_current", sum(len(m["current"]) for m in members.values())),
         ("appointed_representatives_previous_from_seed", sum(len(m["previous"]) for m in members.values())),
         ("appointed_representatives_previous_made_up", made_up_previous),
+        ("appointed_representatives_switched_network", sum(len(v) for v in moved_from.values())),
+        ("appointed_representatives_joined_recently", len(joined_on)),
+        ("network_moves_as_at", AS_AT.isoformat()),
         ("people", len(people)),
         ("people_at_two_firms", sum(1 for q in people if len(q["firms"]) > 1)),
         ("search_queries", dict(search_counts)),
@@ -618,6 +662,11 @@ seed; everything else is invented. Don't commit it.
 
 - Networks named in the seed **without an FRN** (`manifest.json` →
   `network_links_by_name_only_not_listed`) aren't in any `/AR` list.
+- **Recent network moves are made up**: about 3% of current members are
+  shown as having switched from another network (left in the 12 months to
+  `network_moves_as_at`, joined their seed network days later), and about
+  2% as having joined in the last 6 months. The seed has no such history;
+  these exist only so "recent changes" can be tested.
 - Made-up previous appointed representatives use FRNs from `9900001` up
   (beyond any real FRN) and have no firm record: looking one up gives
   `"Data": null`.

@@ -11,6 +11,7 @@ expression: "s.json(\"/api/firms/900003\").await"
     "list": [],
     "source": "none"
   },
+  "authorised_since": null,
   "client_facing_count": null,
   "client_facing_source": "none",
   "companies_house_number": null,
@@ -27,6 +28,7 @@ expression: "s.json(\"/api/firms/900003\").await"
     }
   ],
   "data_issues": [],
+  "disciplinary": [],
   "district": "Manchester",
   "district_code": "E08000003",
   "fca_url": "https://register.fca.org.uk/s/firm?id=FAKE900003",
@@ -55,6 +57,9 @@ expression: "s.json(\"/api/firms/900003\").await"
     "member_count": 2,
     "name": "Testnet Partners Ltd"
   },
+  "network_history": [],
+  "people": null,
+  "permissions": [],
   "postcode": "ZZ3 3CC",
   "region": "North West",
   "seed_estimates": {
@@ -70,8 +75,16 @@ expression: "s.json(\"/api/firms/900003\").await"
     "Pensions",
     "RETIREMENT_PLANNING"
   ],
+  "size": {
+    "advisers": null,
+    "kind": "firm",
+    "source": null,
+    "source_label": null,
+    "text": "Advisers: awaiting FCA Register"
+  },
   "source": "gtm_seed",
   "status": "Appointed Representative",
   "status_label": "Appointed Representative",
+  "trading_names": [],
   "type": "Appointed Representative"
 }

@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 use super::filters::{self, ApiQuery, Facet, Filters, status_label_sql};
 use super::people;
+use super::size::{self, SIZE_SQL, Size, plain_permission, size_columns, size_sql};
 use super::{ApiError, AppState, with_db};
+use crate::build::register::LINK_FCA_AR;
 use crate::build::{ISSUE_SELF_REFERENCE, LINK_NAME_INFERRED, LINK_SEED_FRN};
 use crate::search::{self, MatchKind};
 
@@ -25,7 +27,7 @@ pub const NETWORK_UNKNOWN: &str = "Network unknown (data issue)";
 pub const NETWORK_UNLINKED: &str = "Named in seed but not linked to a network FRN (data issue)";
 pub const SEED_NOTE: &str = "From third-party seed data, not from the FCA Register.";
 
-type Pairs = Query<Vec<(String, String)>>;
+pub(super) type Pairs = Query<Vec<(String, String)>>;
 
 pub(super) fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, ApiError> {
     filters::parse(pairs).map_err(ApiError::BadRequest)
@@ -42,6 +44,7 @@ pub fn active_state(is_active: Option<bool>) -> &'static str {
 
 fn link_label(link_source: &str) -> &'static str {
     match link_source {
+        LINK_FCA_AR => "on the network's appointed representatives list (FCA Register)",
         LINK_SEED_FRN => "network FRN given in the seed",
         LINK_NAME_INFERRED => "inferred from name, unconfirmed",
         _ => "unknown link source",
@@ -54,7 +57,7 @@ fn link_join() -> String {
     format!(
         "LEFT JOIN current_network_member m ON m.member_frn = f.frn AND m.network_frn = (
              SELECT x.network_frn FROM current_network_member x WHERE x.member_frn = f.frn
-             ORDER BY x.link_source = '{LINK_SEED_FRN}' DESC, x.network_frn LIMIT 1)
+             ORDER BY x.link_source = '{LINK_FCA_AR}' DESC, x.link_source = '{LINK_SEED_FRN}' DESC, x.network_frn LIMIT 1)
          LEFT JOIN firm n ON n.frn = m.network_frn"
     )
 }
@@ -84,7 +87,12 @@ pub fn formula_safe(s: String) -> String {
 }
 
 /// Export columns written exactly as stored (never given the formula guard).
-pub const NUMERIC_EXPORT_COLUMNS: [&str; 3] = ["latitude", "longitude", "client_facing_count"];
+pub const NUMERIC_EXPORT_COLUMNS: [&str; 4] = [
+    "latitude",
+    "longitude",
+    "client_facing_count",
+    "member_firms",
+];
 
 fn csv_cell(v: Sql) -> String {
     match v {
@@ -124,6 +132,8 @@ pub struct SearchResult {
     phone: Option<String>,
     /// Client-facing advisers from the FCA Register; null until counted.
     advisers: Option<i64>,
+    /// Size by firm type: member firms for a network, else advisers.
+    size: Size,
     /// "pure" or "mixed"; null for network stubs.
     advice_focus: Option<String>,
     /// "Pure advice" or "Advice + accountancy and legal" etc.
@@ -136,8 +146,9 @@ fn result_select() -> String {
     format!(
         "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active,
                 n.name, m.network_frn, m.link_source, f.region, f.district, c.phone,
-                f.client_facing_count, f.advice_focus, f.advice_label
+                f.client_facing_count, f.advice_focus, f.advice_label, {size}
          FROM firm f {CONTACT_JOIN} {links}",
+        size = size_columns(),
         status = status_label_sql(),
         links = link_join()
     )
@@ -167,6 +178,7 @@ fn result_row(
         advisers: r.get(13)?,
         advice_focus: r.get(14)?,
         advice_label: r.get(15)?,
+        size: Size::read(r, 16)?,
     })
 }
 
@@ -214,7 +226,8 @@ impl SortKey {
             SortKey::Name => "NULLIF(TRIM(f.name), '')",
             SortKey::Town => "NULLIF(TRIM(c.town), '')",
             SortKey::Network => "n.name",
-            SortKey::Advisers => "f.client_facing_count",
+            // Networks by member firms, other firms by advisers.
+            SortKey::Advisers => SIZE_SQL,
         }
     }
 
@@ -242,9 +255,10 @@ fn network_names(conn: &Connection) -> rusqlite::Result<HashMap<String, Option<S
         .collect()
 }
 
-/// Every firm's adviser count, for sorting search hits by advisers.
+/// Every firm's size (members for networks, else advisers), for sorting
+/// search hits by size.
 fn adviser_counts(conn: &Connection) -> rusqlite::Result<HashMap<String, Option<i64>>> {
-    let mut stmt = conn.prepare("SELECT frn, client_facing_count FROM firm")?;
+    let mut stmt = conn.prepare(&format!("SELECT f.frn, {} FROM firm f", size_sql()))?;
     stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect()
 }
@@ -270,6 +284,7 @@ fn match_name(kind: MatchKind) -> &'static str {
         MatchKind::ExactPostcode => "postcode",
         MatchKind::ExactTown => "town",
         MatchKind::WordStart => "word",
+        MatchKind::OtherName => "other_name",
         MatchKind::Text => "text",
     }
 }
@@ -450,6 +465,12 @@ pub async fn search(
                 (allowed.len(), results)
             }
         };
+        // People matching the text (FCA Register), apart from the firms;
+        // none without register data or a query.
+        let (people_total, people) = match &q {
+            Some(q) => super::person::search_people(conn, q)?,
+            None => (0, Vec::new()),
+        };
         Ok(Json(json!({
             "query": q,
             "total": total,
@@ -457,6 +478,8 @@ pub async fn search(
             "page_size": paging.size,
             "page_count": total.div_ceil(paging.size),
             "results": results,
+            "people": people,
+            "people_total": people_total,
         })))
     })
     .await
@@ -486,9 +509,11 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 f.companies_house_number, f.is_network, f.is_directly_authorised,
                 f.is_active, f.client_facing_count, f.client_facing_source, f.postcode,
                 f.latitude, f.longitude, f.region, f.has_location, f.location_source,
-                f.fca_url, f.source, f.last_checked, f.district, f.district_code
+                f.fca_url, f.source, f.last_checked, f.district, f.district_code,
+                f.authorised_since, {size}
          FROM firm f WHERE f.frn = ?1",
-        status = status_label_sql()
+        status = status_label_sql(),
+        size = size_columns()
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query([frn])?;
@@ -523,6 +548,8 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         "fca_url": r.get::<_, Option<String>>(18)?,
         "source": r.get::<_, String>(19)?,
         "last_checked": r.get::<_, Option<String>>(20)?,
+        "authorised_since": r.get::<_, Option<String>>(23)?,
+        "size": Size::read(r, 24)?.json(),
     });
     drop(rows);
     drop(stmt);
@@ -530,7 +557,8 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     let contacts = rows_json(
         conn,
         "SELECT address_type, address_lines, town, postcode, phone, email, website, contact_name
-         FROM firm_contact WHERE frn = ?1 ORDER BY rowid",
+         FROM firm_contact WHERE frn = ?1
+         ORDER BY address_type = 'Principal Place of Business' DESC, rowid",
         frn,
     )?;
     let services: Vec<String> = conn
@@ -552,7 +580,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
              FROM current_network_member m
              LEFT JOIN firm n ON n.frn = m.network_frn
              WHERE m.member_frn = ?1
-             ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn"
+             ORDER BY m.link_source = '{LINK_FCA_AR}' DESC, m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn"
         ))?
         .query_map([frn], |r| {
             let source: String = r.get(2)?;
@@ -560,7 +588,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
                 "frn": r.get::<_, String>(0)?,
                 "name": r.get::<_, Option<String>>(1)?,
                 "link_source": source,
-                "confirmed": source == LINK_SEED_FRN,
+                "confirmed": source == LINK_SEED_FRN || source == LINK_FCA_AR,
                 "label": link_label(&source),
                 // Same count as the network's own members list.
                 "member_count": r.get::<_, i64>(3)?,
@@ -620,7 +648,11 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     })
     .unwrap_or(Value::Null);
 
+    let register = register_details(conn, frn, firm["name"].as_str())?;
     let obj = firm.as_object_mut().expect("object");
+    for (k, v) in register {
+        obj.insert(k.into(), v);
+    }
     obj.insert("contacts".into(), contacts.into());
     obj.insert("services".into(), services.into());
     obj.insert("network".into(), network);
@@ -631,6 +663,152 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         obj.insert(k.into(), v);
     }
     Ok(firm)
+}
+
+/// What the FCA Register adds to the firm page; each is empty (or null)
+/// without register data, so the seed version hides those sections:
+/// - `trading_names`: current names other than the firm's own;
+/// - `permissions`: each in plain words with its customer types;
+/// - `people`: approved people and customer-facing people.
+fn register_details(
+    conn: &Connection,
+    frn: &str,
+    name: Option<&str>,
+) -> rusqlite::Result<Vec<(&'static str, Value)>> {
+    let own = name.map(|n| n.trim().to_lowercase()).unwrap_or_default();
+    let trading_names: Vec<Value> = conn
+        .prepare(
+            "SELECT name, name_type, effective_from FROM firm_name
+             WHERE frn = ?1 AND effective_to IS NULL
+             ORDER BY name_type = 'Registered' DESC, effective_from, name",
+        )?
+        .query_map([frn], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(n, _, _)| n.trim().to_lowercase() != own)
+        .map(|(n, t, from)| json!({ "name": n, "type": t, "effective_from": from }))
+        .collect();
+
+    let permissions: Vec<Value> = conn
+        .prepare(
+            "SELECT permission, status, effective_from, detail FROM firm_permission
+             WHERE frn = ?1 ORDER BY rowid",
+        )?
+        .query_map([frn], |r| {
+            let name: String = r.get(0)?;
+            let detail: Option<String> = r.get(3)?;
+            let detail: Value = detail
+                .and_then(|d| serde_json::from_str(&d).ok())
+                .unwrap_or(Value::Null);
+            let list = |k: &str| detail.get(k).cloned().unwrap_or_else(|| json!([]));
+            Ok(json!({
+                "plain": plain_permission(&name),
+                "name": name,
+                "status": r.get::<_, Option<String>>(1)?,
+                "effective_from": r.get::<_, Option<String>>(2)?,
+                "customer_types": list("customer_types"),
+                "investment_types": list("investment_types"),
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+
+    // People listed for the firm on the register (current roles).
+    let (listed, approved): (i64, i64) = conn.query_row(
+        "SELECT COUNT(DISTINCT irn),
+                COUNT(DISTINCT CASE WHEN status = 'Approved by regulator' THEN irn END)
+         FROM person_role WHERE frn = ?1 AND effective_to IS NULL",
+        [frn],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (cf, source): (Option<i64>, Option<String>) = conn.query_row(
+        "SELECT client_facing_count, client_facing_source FROM firm WHERE frn = ?1",
+        [frn],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let people = if listed == 0 {
+        Value::Null
+    } else {
+        let label = match size::source_label(source.as_deref()) {
+            Some(_) => "customer-facing (from workplace location, unconfirmed)",
+            None => "customer-facing",
+        };
+        json!({
+            "listed": listed,
+            "approved": approved,
+            "customer_facing": cf,
+            "customer_facing_label": label,
+            "customer_facing_source": source,
+        })
+    };
+    // Network history from the AR lists (dates from /AR): current and
+    // previous, newest first. Seed links have no dates and aren't listed.
+    let network_history: Vec<Value> = conn
+        .prepare(&format!(
+            "SELECT m.network_frn, COALESCE(n.name, m.network_frn), m.status, m.effective_from,
+                    m.effective_to, n.frn IS NOT NULL
+             FROM network_member m LEFT JOIN firm n ON n.frn = m.network_frn
+             WHERE m.member_frn = ?1 AND m.link_source = '{LINK_FCA_AR}'
+             ORDER BY m.effective_to IS NOT NULL, m.effective_to DESC, m.effective_from DESC"
+        ))?
+        .query_map([frn], |r| {
+            let to: Option<String> = r.get(4)?;
+            Ok(json!({
+                "network_frn": r.get::<_, String>(0)?,
+                "network_name": r.get::<_, String>(1)?,
+                "status": r.get::<_, Option<String>>(2)?,
+                "effective_from": r.get::<_, Option<String>>(3)?,
+                "effective_to": to,
+                "current": to.is_none(),
+                "loaded": r.get::<_, bool>(5)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+
+    // Each person listed at the firm once: name, status, IRN, whether
+    // customer-facing (from workplace location).
+    let people_list: Vec<Value> = conn
+        .prepare(
+            "SELECT r.irn, p.name, r.status, MAX(r.is_client_facing), MIN(r.effective_to IS NULL)
+             FROM person_role r LEFT JOIN person p ON p.irn = r.irn
+             WHERE r.frn = ?1 AND r.effective_to IS NULL
+             GROUP BY r.irn ORDER BY p.name IS NULL, p.name, r.irn",
+        )?
+        .query_map([frn], |r| {
+            Ok(json!({
+                "irn": r.get::<_, String>(0)?,
+                "name": r.get::<_, Option<String>>(1)?,
+                "status": r.get::<_, Option<String>>(2)?,
+                "customer_facing": r.get::<_, bool>(3)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let people = match people {
+        Value::Object(mut o) => {
+            o.insert("list".into(), people_list.into());
+            Value::Object(o)
+        }
+        other => other,
+    };
+
+    let disciplinary: Vec<Value> = conn
+        .prepare("SELECT detail FROM firm_disciplinary WHERE frn = ?1 ORDER BY rowid")?
+        .query_map([frn], |r| r.get::<_, String>(0))?
+        .filter_map(|d| d.ok().and_then(|d| serde_json::from_str(&d).ok()))
+        .collect();
+
+    Ok(vec![
+        ("trading_names", trading_names.into()),
+        ("permissions", permissions.into()),
+        ("people", people),
+        ("network_history", network_history.into()),
+        ("disciplinary", disciplinary.into()),
+    ])
 }
 
 /// Rows as JSON objects keyed by column name; one `?1` parameter.
@@ -658,17 +836,19 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
         let (cond, params) = filters.sql();
         let sql = format!(
             "SELECT f.frn, f.name, f.type, f.is_active, m.network_frn,
-                    f.longitude, f.latitude, c.town, f.region, f.district_code
+                    f.longitude, f.latitude, c.town, f.region, f.district_code, {size}
              FROM firm f {links} {CONTACT_JOIN}
              WHERE {cond} AND f.has_location = 1
                AND f.latitude IS NOT NULL AND f.longitude IS NOT NULL
              ORDER BY f.frn",
-            links = link_join()
+            links = link_join(),
+            size = size_columns()
         );
         let mut stmt = conn.prepare(&sql)?;
         let features: Vec<Value> = stmt
             .query_map(params_from_iter(params), |r| {
                 let is_active: Option<bool> = r.get(3)?;
+                let size = Size::read(r, 10)?;
                 Ok(json!({
                     "type": "Feature",
                     "geometry": {
@@ -685,6 +865,9 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
                         "network_frn": r.get::<_, Option<String>>(4)?,
                         "region": r.get::<_, Option<String>>(8)?,
                         "district_code": r.get::<_, Option<String>>(9)?,
+                        // The hover's size line, e.g. "6 advisers (unconfirmed)".
+                        "size": size.line(),
+                        "size_value": size.value(),
                     },
                 }))
             })?
@@ -915,6 +1098,7 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
         "total": total,
         "firm_size": people::firm_size(&rows)?,
         "best_prospects": people::best_prospects(&rows, people::has_adviser_data(conn)?, 1)?,
+        "network_changes": super::changes::network_changes(conn, &rows)?,
         "by_type": labelled("type", by_type),
         "network_concentration": { "linked_ars": linked_ars, "top": concentration },
         "region_by_type": region_by_type,
@@ -1054,7 +1238,7 @@ pub fn facet_counts(
 
 // ---------- /api/export.csv ----------
 
-pub const EXPORT_COLUMNS: [&str; 22] = [
+pub const EXPORT_COLUMNS: [&str; 24] = [
     "frn",
     "name",
     "status",
@@ -1075,6 +1259,8 @@ pub const EXPORT_COLUMNS: [&str; 22] = [
     "business",
     "client_facing_count",
     "client_facing_source",
+    "member_firms",
+    "size",
     "source",
     "fca_url",
 ];
@@ -1106,12 +1292,15 @@ pub async fn export_csv(
                     c.address_lines, c.town, f.postcode, f.region, f.latitude, f.longitude,
                     c.phone, c.email, c.website, f.advice_label,
                     f.client_facing_count, f.client_facing_source,
-                    f.source, f.fca_url
+                    CASE WHEN f.is_network = 1 THEN {members} END, NULL,
+                    f.source, f.fca_url, {size}
              FROM firm f {links} {CONTACT_JOIN}
              WHERE {cond}
              ORDER BY {order}",
             status = status_label_sql(),
-            links = link_join()
+            links = link_join(),
+            members = size::MEMBERS_SQL,
+            size = size_columns()
         );
         let mut out = csv::Writer::from_writer(Vec::new());
         out.write_record(EXPORT_COLUMNS)
@@ -1123,7 +1312,11 @@ pub async fn export_csv(
                 .iter()
                 .enumerate()
                 .map(|(i, col)| {
-                    let cell = csv_cell(r.get(i)?);
+                    let cell = if *col == "size" {
+                        Size::read(r, EXPORT_COLUMNS.len())?.line()
+                    } else {
+                        csv_cell(r.get(i)?)
+                    };
                     Ok(if NUMERIC_EXPORT_COLUMNS.contains(col) {
                         cell
                     } else {

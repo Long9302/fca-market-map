@@ -119,6 +119,15 @@ CREATE TABLE firm_name (
 );
 CREATE INDEX firm_name_frn ON firm_name(frn);
 
+-- Disciplinary history from the FCA Register (collect --extras); one row
+-- per record, the register's fields as JSON. No rows: none listed, or not
+-- collected (build_stat disciplinary_collected says which).
+CREATE TABLE firm_disciplinary (
+    frn    TEXT NOT NULL REFERENCES firm(frn),
+    detail TEXT NOT NULL
+);
+CREATE INDEX firm_disciplinary_frn ON firm_disciplinary(frn);
+
 CREATE TABLE firm_permission (
     frn            TEXT NOT NULL REFERENCES firm(frn),
     permission     TEXT NOT NULL,

@@ -1,9 +1,10 @@
 import type { Firm } from '../api/types'
 import { BriefActions } from './BriefActions'
-import { BusinessSection } from './BusinessSection'
+import { BusinessSection, PermissionsSection } from './BusinessSection'
 import { ContactSection } from './ContactSection'
 import { FirmHeader } from './FirmHeader'
 import { IssuesSection } from './IssuesSection'
+import { DisciplinarySection, NetworkHistorySection, PeopleSection } from './RegisterSections'
 import { LocationSection } from './LocationSection'
 import { MembersSection } from './MembersSection'
 import { NearbySection } from './NearbySection'
@@ -26,6 +27,10 @@ export function FirmDetails({ firm, nearby = false }: { firm: Firm; nearby?: boo
       <LocationSection firm={firm} />
       {nearby && <NearbySection firm={firm} />}
       <BusinessSection firm={firm} />
+      <PermissionsSection permissions={firm.permissions} />
+      <NetworkHistorySection firm={firm} />
+      <PeopleSection firm={firm} />
+      <DisciplinarySection firm={firm} />
       <SeedEstimatesSection seed={firm.seed_estimates} firmName={firm.name} />
       <IssuesSection issues={firm.data_issues} />
       {firm.members && <MembersSection members={firm.members} />}

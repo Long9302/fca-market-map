@@ -1372,7 +1372,7 @@ fn register_replies_fill_the_data_model() {
     let address = |kind: &str, line: &str, phone: &str| {
         serde_json::json!({ "Address Type": kind, "Address Line 1": line, "Address Line 2": "",
             "Address Line 3": "", "Address Line 4": "", "Town": "Leeds", "County": "",
-            "Postcode": "ls1 1aa", "Country": "United Kingdom", "Phone Number": phone,
+            "Postcode": "ls1 1aa; LS2 2BB", "Country": "United Kingdom", "Phone Number": phone,
             "Website Address": "www.example-ar.co.uk" })
     };
     save(
@@ -1438,10 +1438,32 @@ fn register_replies_fill_the_data_model() {
         "Individuals/EXM00002",
         person("EXM00002", "Bob Example", "Example Network Ltd"),
     );
+    // Disciplinary history (collect --extras): one record for 900003, an
+    // empty list for 900002.
+    save(
+        "Firm/900003/DisciplinaryHistory",
+        reply(serde_json::json!([{ "Action": "Final Notice", "Date": "01/02/2020" }])),
+    );
+    save(
+        "Firm/900002/DisciplinaryHistory",
+        reply(serde_json::Value::Null),
+    );
     drop(store);
 
     let (mut conn, _) = sample_db();
     let mut s = register::apply(&mut conn, &raw).unwrap();
+    assert_eq!(s.disciplinary, 1);
+    assert_eq!(
+        one::<String>(&conn, "SELECT frn || ':' || detail FROM firm_disciplinary"),
+        r#"900003:{"Action":"Final Notice","Date":"01/02/2020"}"#
+    );
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT value FROM build_stat WHERE key = 'disciplinary_collected'"
+        ),
+        2
+    );
     people::process(&conn, "2026-12-10", people::SNAPSHOT_FROM_ROLES, Ok(())).unwrap();
     register::finish(&conn, &mut s).unwrap();
 

@@ -212,10 +212,10 @@ describe('who to call', () => {
     expect([...rows[0].querySelectorAll('td')].map((td) => td.textContent)).toEqual([
       'Oak Wealth Ltd',
       'Leeds, Yorkshire and The Humber',
-      '9',
+      '9 advisers',
       '0113 496 0000',
     ])
-    expect(panel).toHaveTextContent('Most advisers first')
+    expect(panel).toHaveTextContent('Largest first (advisers; networks by member firms)')
   })
 
   it('"Export call list" exports exactly the prospects, with the current filters', async () => {

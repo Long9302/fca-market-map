@@ -19,7 +19,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
-use super::geocode::{is_plausible_postcode, normalise_postcode};
+use super::geocode::{is_plausible_postcode, pick_postcode};
 use super::people::COUNTED_FROM_ROLES;
 use super::{Result, firm_type, is_active};
 use crate::fca::{self, reply};
@@ -50,6 +50,8 @@ pub struct RegisterSummary {
     pub firms_placed_by_register: usize,
     pub names: usize,
     pub permissions: usize,
+    /// Disciplinary history records (collect --extras only).
+    pub disciplinary: usize,
     pub networks_with_ar: usize,
     pub links_current: usize,
     pub links_previous: usize,
@@ -118,6 +120,7 @@ struct Replies {
     address: BTreeMap<String, String>,
     permissions: BTreeMap<String, String>,
     names: BTreeMap<String, String>,
+    disciplinary: BTreeMap<String, String>,
     /// frn -> page number -> body.
     individuals: BTreeMap<String, BTreeMap<u32, String>>,
     ar: BTreeMap<String, BTreeMap<u32, String>>,
@@ -176,6 +179,9 @@ fn read(raw: &Path) -> Result<Replies> {
             }
             ["Firm", frn, "Names"] => {
                 out.names.insert(frn.to_string(), body);
+            }
+            ["Firm", frn, "DisciplinaryHistory"] => {
+                out.disciplinary.insert(frn.to_string(), body);
             }
             ["Firm", frn, "Individuals"] => {
                 out.individuals
@@ -337,7 +343,8 @@ pub fn apply(conn: &mut Connection, raw: &Path) -> Result<RegisterSummary> {
                 .find(|a| a.address_type.as_deref() == Some(reply::PRINCIPAL_PLACE));
             if let Some(pc) = principal
                 .and_then(|a| a.postcode.as_deref())
-                .and_then(normalise_postcode)
+                // "AB1 2CD; EF3 4GH": the first valid one, as for the seed.
+                .and_then(|pc| pick_postcode(pc).postcode)
                 .filter(|pc| is_plausible_postcode(pc))
             {
                 set_postcode.execute(params![frn, pc])?;
@@ -398,6 +405,28 @@ pub fn apply(conn: &mut Connection, raw: &Path) -> Result<RegisterSummary> {
                 s.permissions += 1;
             }
         }
+
+        // ---- disciplinary history (only with collect --extras) ----
+        let mut ins_disc =
+            tx.prepare("INSERT INTO firm_disciplinary (frn, detail) VALUES (?1, ?2)")?;
+        for (frn, body) in &replies.disciplinary {
+            if !on_register.contains(frn) {
+                continue;
+            }
+            for rec in parsed(body)
+                .map(|r| r.records().to_vec())
+                .unwrap_or_default()
+            {
+                if !reply::is_blank(&rec) {
+                    ins_disc.execute(params![frn, rec.to_string()])?;
+                    s.disciplinary += 1;
+                }
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO build_stat (key, value) VALUES ('disciplinary_collected', ?1)",
+            [i64::try_from(replies.disciplinary.len()).unwrap_or(i64::MAX)],
+        )?;
 
         // ---- network links from the AR lists ----
         let mut del_network = tx.prepare("DELETE FROM network_member WHERE network_frn = ?1")?;

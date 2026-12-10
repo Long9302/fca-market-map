@@ -6,6 +6,26 @@ import type { FeatureCollection, Point } from 'geojson'
  *  network stubs, whose status isn't in the seed. */
 export type ActiveState = 'active' | 'unknown'
 
+/** Size by firm type: a network by member firms (current appointed
+ *  representatives in the data), any other firm by advisers. */
+export type Size =
+  | {
+      kind: 'network'
+      members: number
+      /** Advisers counted across the members; null when none is. */
+      member_advisers: number | null
+      text: string
+      secondary: string | null
+    }
+  | {
+      kind: 'firm'
+      advisers: number | null
+      source: string | null
+      /** "unconfirmed" while the count comes from workplace location. */
+      source_label: string | null
+      text: string
+    }
+
 export interface SearchResult {
   frn: string
   name: string | null
@@ -16,7 +36,7 @@ export interface SearchResult {
   is_active: boolean | null
   active_state: ActiveState
   /** Why it matched; null when browsing by filters only. */
-  match: 'frn' | 'name' | 'postcode' | 'town' | 'word' | 'text' | null
+  match: 'frn' | 'name' | 'postcode' | 'town' | 'other_name' | 'word' | 'text' | null
   /** The linked network (as on the firm page); null when none is linked. */
   network_name: string | null
   network_frn: string | null
@@ -28,6 +48,8 @@ export interface SearchResult {
   phone: string | null
   /** Client-facing advisers from the FCA Register; null until counted. */
   advisers: number | null
+  /** Size by firm type; missing from older servers. */
+  size?: Size
   /** "pure" or "mixed"; null for network stubs. */
   advice_focus?: 'pure' | 'mixed' | null
   /** "Pure advice", "Advice + accountancy and legal", ... */
@@ -44,6 +66,10 @@ export interface SearchResponse {
   /** 0 when there are no matches. */
   page_count: number
   results: SearchResult[]
+  /** People matching the text (FCA Register): at most 10. Missing from
+   *  older servers; empty without register data or a query. */
+  people?: PersonHit[]
+  people_total?: number
 }
 
 export interface NetworkOption {
@@ -93,7 +119,7 @@ export interface NetworkLink {
   /** Null when the network is unknown or not linked (see label). */
   frn: string | null
   name: string | null
-  link_source: 'seed_frn' | 'seed_name_inferred' | null
+  link_source: 'fca_ar' | 'seed_frn' | 'seed_name_inferred' | null
   confirmed: boolean
   /** Shown as given, e.g. "inferred from name, unconfirmed". */
   label: string
@@ -163,12 +189,93 @@ export interface Firm {
    *  has no role data (never the seed headcount). */
   advisers?: { count: number | null; source: string; list: Adviser[] }
   is_demo?: boolean
+  /** The rest are missing from older servers; empty or null without FCA
+   *  Register data (the seed version), so their sections hide. */
+  size?: Size
+  /** ISO date. */
+  authorised_since?: string | null
+  /** Current names other than the firm's own. */
+  trading_names?: { name: string; type: string | null; effective_from: string | null }[]
+  permissions?: Permission[]
+  people?: FirmPeople | null
+  /** Network links from the AR lists, with their dates; empty on the seed. */
+  network_history?: NetworkHistory[]
+  /** FCA Register disciplinary records (collect --extras); empty when none. */
+  disciplinary?: Record<string, unknown>[]
+}
+
+export interface NetworkHistory {
+  network_frn: string
+  network_name: string
+  status: string | null
+  effective_from: string | null
+  effective_to: string | null
+  current: boolean
+  /** False: the network isn't a firm in the data (no page). */
+  loaded: boolean
+}
+
+// ---------- /api/people/{irn} ----------
+
+export interface PersonFirm {
+  frn: string
+  name: string | null
+  type: string | null
+  status: string | null
+  customer_facing: boolean
+  effective_from: string | null
+  effective_to: string | null
+  current: boolean
+  /** False: the firm is outside the map's scope (no firm page). */
+  loaded: boolean
+}
+
+export interface Person {
+  irn: string
+  name: string | null
+  status: string | null
+  workplace_firm: string | null
+  workplace_location: string | null
+  firms: PersonFirm[]
+}
+
+/** A person in search results. */
+export interface PersonHit {
+  irn: string
+  name: string | null
+  status: string | null
+  firms: { frn: string; name: string | null; current: boolean }[]
+}
+
+export interface Permission {
+  /** In plain words, e.g. "Advising on investments". */
+  plain: string
+  /** As on the register. */
+  name: string
+  status: string | null
+  effective_from: string | null
+  customer_types: string[]
+  investment_types: string[]
+}
+
+export interface FirmPeople {
+  /** People listed for the firm on the register. */
+  listed: number
+  /** Each person once; missing from older servers. */
+  list?: { irn: string; name: string | null; status: string | null; customer_facing: boolean }[]
+  /** Of those, "Approved by regulator". */
+  approved: number
+  customer_facing: number | null
+  /** "customer-facing (from workplace location, unconfirmed)". */
+  customer_facing_label: string
+  customer_facing_source: string | null
 }
 
 export interface Adviser {
   irn: string
   name: string | null
-  roles: string[]
+  /** Null entries when the register gives no role name (the mock). */
+  roles: (string | null)[]
 }
 
 // ---------- /api/meta ----------
@@ -198,6 +305,9 @@ export interface MapFirmProps {
   region: string | null
   /** ONS local authority district code, e.g. "E09000033". */
   district_code: string | null
+  /** "6 advisers (unconfirmed)", "12 member firms"; missing from older servers. */
+  size?: string
+  size_value?: number | null
 }
 
 export type MapResponse = FeatureCollection<Point, MapFirmProps>
@@ -226,6 +336,8 @@ export interface Prospect {
   /** FCA adviser count; null until the FCA Register is collected. */
   advisers: number | null
   phone: string | null
+  /** Missing from older servers. */
+  size?: Size
 }
 
 /** Best prospects: directly authorised with a phone; plus 2 or
@@ -257,8 +369,30 @@ export interface FirmSize {
   by_network?: { network_frn: string; name: string | null; firms: number; known: number; sum: number }[]
 }
 
+export interface NetworkChangeBlock {
+  /** Firms in the selection; equals the list with `filter` added. */
+  count: number
+  months: number
+  /** The window: after `since`, up to `until` (the latest date of its
+   *  kind in the AR lists). ISO dates. */
+  since: string | null
+  until: string | null
+  examples: { frn: string; name: string | null; network_frn: string; network_name: string; date: string | null }[]
+  /** On the AR lists in the window but not loaded firms: not counted. */
+  not_loaded: number
+  filter: { network_change: string }
+}
+
+export interface NetworkChanges {
+  available: boolean
+  joined?: NetworkChangeBlock
+  left?: NetworkChangeBlock
+}
+
 export interface OverviewResponse {
   is_demo?: boolean
+  /** Missing from older servers; `available: false` without AR lists. */
+  network_changes?: NetworkChanges
   firm_size?: FirmSize
   best_prospects?: BestProspects
   total: number

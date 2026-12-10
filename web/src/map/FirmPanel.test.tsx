@@ -168,3 +168,21 @@ describe('hover panel state', () => {
     expect([result.current.content, result.current.pinned]).toEqual([null, false])
   })
 })
+
+describe('size on hover', () => {
+  it('shows each firm’s size line from the map data, muted when awaiting', () => {
+    renderPanel([
+      firm(1, { size: '6 advisers (unconfirmed)', size_value: 6 }),
+      firm(2, { size: '801 member firms (~4,321 advisers across members)', size_value: 801 }),
+      firm(3, { size: 'Advisers: awaiting FCA Register', size_value: null }),
+    ])
+    expect(screen.getByText('6 advisers (unconfirmed)')).not.toHaveClass('muted')
+    expect(screen.getByText('801 member firms (~4,321 advisers across members)')).toBeInTheDocument()
+    expect(screen.getByText('Advisers: awaiting FCA Register')).toHaveClass('muted')
+  })
+
+  it('an older server without size shows no size line', () => {
+    const { container } = renderPanel([firm(1)])
+    expect(container.querySelector('.firm-panel-size')).toBeNull()
+  })
+})

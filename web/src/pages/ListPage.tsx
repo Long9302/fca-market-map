@@ -15,6 +15,7 @@ import {
 } from '../components/columns'
 import { Pager } from '../components/Pager'
 import { FilterPanel } from '../components/FilterPanel'
+import { PeopleResults } from '../components/PeopleResults'
 import { ResultsList } from '../components/ResultsList'
 import type { ListNav } from '../components/SearchBox'
 import { OverviewTab } from '../overview/OverviewTab'
@@ -130,6 +131,9 @@ function ListTab({ q, filters, page, onFilters, onPage, view, onView, nav }: Omi
           <ColumnsMenu columns={columns} density={density} onColumns={setColumns} onDensity={changeDensity} hasAdvisers={hasAdvisers} />
         </div>
       </div>
+      {search.data.page === 1 && (
+        <PeopleResults q={q} people={search.data.people} total={search.data.people_total ?? 0} />
+      )}
       {!q && total > 0 && (
         <p className="muted small hint">
           Type a firm name, FRN, postcode or location to search. ↑/↓ to move, Enter to open, PageUp/PageDown to change page.

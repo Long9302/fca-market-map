@@ -13,7 +13,8 @@ export type ColumnId = 'advisers' | 'postcode' | 'region' | 'district' | 'phone'
  *  the API sends: `search_hits_carry_every_column_field` (Rust) and
  *  scripts/check.sh check that against this list. */
 export const OPTIONAL_COLUMNS: { id: ColumnId; label: string; header: string; field: keyof SearchResult }[] = [
-  { id: 'advisers', label: 'Advisers (FCA Register)', header: 'Advisers', field: 'advisers' },
+  // Size by firm type: member firms for a network, advisers otherwise.
+  { id: 'advisers', label: 'Size (member firms or advisers)', header: 'Size', field: 'advisers' },
   { id: 'postcode', label: 'Postcode', header: 'Postcode', field: 'postcode' },
   { id: 'region', label: 'Region', header: 'Region', field: 'region' },
   { id: 'district', label: 'District', header: 'District', field: 'district' },

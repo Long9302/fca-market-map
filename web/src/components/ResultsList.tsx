@@ -1,3 +1,4 @@
+import { SizeValue, sizeOf } from '../size'
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { SearchResponse, SearchResult } from '../api/types'
 import { effectiveSort } from '../filters'
@@ -151,7 +152,7 @@ function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
     case 'phone':
       return <Clip text={r.phone} />
     case 'advisers':
-      return r.advisers === null ? <span className="muted" title="Awaiting FCA Register">—</span> : r.advisers.toLocaleString('en-GB')
+      return <SizeValue size={sizeOf(r.size, r.advisers)} />
   }
 }
 

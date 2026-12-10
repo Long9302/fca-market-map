@@ -545,15 +545,25 @@ PY
     fields="$(sed -n "s/.*field: '\([a-z_]*\)'.*/\1/p" web/src/components/columns.ts | paste -sd, -)"
     check "Columns menu fields all in the search hit for 919991 (${fields})" "ok" \
         "$(json "$TMP/s11.json" "(lambda r, fs: 'ok' if len(fs) >= 5 and all(f in r and (f == 'advisers' or r[f] not in (None, '')) for f in fs) else 'missing: ' + ','.join(f for f in fs if f not in r or (f != 'advisers' and r[f] in (None, ''))))(d['results'][0], '${fields}'.split(','))")"
-    # No adviser counts on the real database: the list offers no adviser
-    # sorts (meta says 0 counted); the API accepts them and falls back to
-    # name order, as every firm ties.
-    check "adviser sorts off on the real database: 0 counted; advisers_desc = advisers_asc = name order" "0 same same" \
-        "$(json "$TMP/meta.json" "d['firms_with_advisers_counted']") $(for s in advisers_desc advisers_asc; do
-            fetch "/api/search?sort=$s&page=3" "$TMP/sa.json" >/dev/null
-            fetch "/api/search?sort=name&page=3" "$TMP/sn.json" >/dev/null
-            python3 -c "import json; a, b = (json.load(open(f))['results'] for f in ('$TMP/sa.json', '$TMP/sn.json')); print('same' if [r['frn'] for r in a] == [r['frn'] for r in b] and a and all(r['advisers'] is None for r in a) else 'differs')"
-        done | paste -sd' ' -)"
+    # No adviser counts on the real database: the list offers no size
+    # sorts (meta says 0 counted). The API still sorts by size: networks by
+    # member firms first, then every other firm (no count yet) by name.
+    size_order() { # $1 = DESC or ASC, $2 = offset
+        q "SELECT frn FROM firm ORDER BY (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) IS NULL, (CASE WHEN is_network = 1 THEN (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = firm.frn) ELSE client_facing_count END) $1,
+             NULLIF(TRIM(name), '') IS NULL, LOWER(TRIM(name)), frn LIMIT 50 OFFSET $2" | paste -sd, -
+    }
+    check "size sorts on the real database: 0 advisers counted" "0" "$(json "$TMP/meta.json" "d['firms_with_advisers_counted']")"
+    for s in advisers_desc advisers_asc; do
+        dir=$( [ $s = advisers_desc ] && echo DESC || echo ASC)
+        for page in 1 5; do
+            fetch "/api/search?sort=$s&page=$page" "$TMP/sa.json" >/dev/null
+            check "sort=$s page $page: networks by member firms, then firms by name" \
+                "$(size_order $dir $(( (page - 1) * 50 )))" \
+                "$(json "$TMP/sa.json" "','.join(r['frn'] for r in d['results'])")"
+        done
+    done
+    check "sort=advisers_desc page 5: firms awaiting the register, none a network" "50 0" \
+        "$(json "$TMP/sa.json" "sum(r['size']['kind'] == 'firm' and r['advisers'] is None for r in d['results']), sum(r['size']['kind'] == 'network' for r in d['results'])" | tr -d '(),')"
     # A 50-row page stays small and fast, with and without a query or sort.
     for u in "/api/search" "/api/search?q=financial" \
         "/api/search?q=financial&sort=network" "/api/search?sort=-town" \

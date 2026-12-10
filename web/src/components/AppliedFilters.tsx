@@ -1,5 +1,5 @@
 import { useFilterOptions } from '../api/hooks'
-import { BUSINESS_LABELS, DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
+import { BUSINESS_LABELS, NETWORK_CHANGES, DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
 import { networkLabel, networkOptions } from '../facets/networks'
 import { serviceLabel } from '../text'
 
@@ -60,6 +60,13 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
       key: 'prospects',
       text: 'Best prospects',
       remove: () => ({ ...filters, prospects: false }),
+    })
+  }
+  for (const v of filters.network_change ?? []) {
+    chips.push({
+      key: `network_change=${v}`,
+      text: NETWORK_CHANGES[v] ?? v,
+      remove: () => ({ ...filters, network_change: (filters.network_change ?? []).filter((x) => x !== v) }),
     })
   }
   if (filters.has_location !== null) {

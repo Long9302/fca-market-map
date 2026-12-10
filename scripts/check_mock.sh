@@ -29,7 +29,12 @@ EXP_PEOPLE_TWO_PLUS=641
 EXP_CF_FIRMS=3491
 EXP_CF_TOTAL=16083
 EXP_CURRENT_LINKS=1490
-EXP_PREVIOUS_LINKS=367
+EXP_PREVIOUS_LINKS=404
+# Made-up recent moves (gen_mock.py, as at 2026-11-30): firms on the map that
+# switched network, and the overview's recent-change counts.
+EXP_SWITCHED=36
+EXP_JOINED_6M=49
+EXP_LEFT_12M=36
 EXP_MEMBERS="195351=800 440703=100 461598=103"
 EXP_PLACED=3298
 PORT=3920
@@ -59,10 +64,9 @@ done
 
 # ---------- 1. collection ----------
 section "1. Collection ($RAW)"
-check "requests in the last run" "$EXP_REQUESTS" \
-    "$(r "SELECT requests_made FROM collection_run ORDER BY run_id DESC LIMIT 1")"
-check "errors in the last run" "0" \
-    "$(r "SELECT errors FROM collection_run ORDER BY run_id DESC LIMIT 1")"
+# Across runs: a rerun after a complete collection makes 0 requests.
+check "requests made (all runs)" "$EXP_REQUESTS" "$(r "SELECT SUM(requests_made) FROM collection_run")"
+check "errors (all runs)" "0" "$(r "SELECT SUM(errors) FROM collection_run")"
 check "last run finished" "yes" \
     "$(r "SELECT CASE WHEN finished_at IS NOT NULL THEN 'yes' ELSE 'no' END FROM collection_run ORDER BY run_id DESC LIMIT 1")"
 check "replies saved" "$EXP_REPLIES" "$(r "SELECT COUNT(*) FROM raw_response")"
@@ -108,6 +112,8 @@ check "firms with a registered name" "$EXP_FIRMS" "$(q "SELECT COUNT(DISTINCT fr
 check "current network links (shown)" "$EXP_CURRENT_LINKS" "$(q "SELECT COUNT(*) FROM current_network_member")"
 check "previous AR links (with effective_to)" "$EXP_PREVIOUS_LINKS" \
     "$(q "SELECT COUNT(*) FROM network_member WHERE effective_to IS NOT NULL")"
+check "firms on the map that switched network" "$EXP_SWITCHED" \
+    "$(q "SELECT COUNT(*) FROM (SELECT m.member_frn FROM network_member m JOIN firm f ON f.frn = m.member_frn GROUP BY m.member_frn HAVING COUNT(DISTINCT m.network_frn) > 1)")"
 check "links not from the AR lists" "0" "$(q "SELECT COUNT(*) FROM network_member WHERE link_source <> 'fca_ar'")"
 for pair in $EXP_MEMBERS; do
     check "current members of ${pair%%=*}" "${pair#*=}" \
@@ -159,6 +165,33 @@ else
     check "/api/meta is_mock" "True" "$(field is_mock)"
     check "/api/meta is_demo" "False" "$(field is_demo)"
     check "/api/meta people" "$EXP_PEOPLE" "$(field people)"
+    j() { curl -s "$B$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print($2)"; }
+    # People: the export has one row per person-to-firm link.
+    check "/api/people.csv rows = person-firm links" "$(q "SELECT COUNT(*) FROM person_role")" \
+        "$(curl -s "$B/api/people.csv" | python3 -c "import csv,sys; print(sum(1 for _ in csv.reader(sys.stdin)) - 1)")"
+    check "IRNs listed twice within a firm (role rows)" "0" \
+        "$(q "SELECT COUNT(*) FROM (SELECT irn, frn FROM person_role GROUP BY irn, frn HAVING COUNT(*) > 1)")"
+    bbt="$(q "SELECT frn FROM firm WHERE name = 'BBT Group Ltd'")"
+    check "BBT Group ($bbt) people list: no IRN twice; two different Amelia Kings" "18 18 EXM01765,EXM01767" \
+        "$(j "/api/firms/$bbt" "len(d['people']['list']), len({p['irn'] for p in d['people']['list']}), ','.join(p['irn'] for p in d['people']['list'] if p['name'] == 'Amelia King')" | tr -d "()'" | sed 's/, / /g')"
+    irn="$(q "SELECT MIN(irn) FROM person")"
+    check "search for an IRN ($irn): that person first" "$irn" "$(j "/api/search?q=$irn" "d['people'][0]['irn']")"
+    multi="$(q "SELECT irn FROM person_role GROUP BY irn HAVING COUNT(DISTINCT frn) >= 2 ORDER BY irn LIMIT 1")"
+    check "person $multi: every firm listed" "$(q "SELECT COUNT(*) FROM person_role WHERE irn = '$multi'")" \
+        "$(j "/api/people/$multi" "len(d['firms'])")"
+    check "unknown IRN: 404" "404" "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/people/NOPE123")"
+    tn="$(q "SELECT n.frn || '|' || n.name FROM firm_name n JOIN firm f ON f.frn = n.frn WHERE n.name_type = 'Trading' AND n.effective_to IS NULL ORDER BY n.frn LIMIT 1")"
+    check "search for a trading name finds its firm first (${tn#*|})" "${tn%%|*} other_name" \
+        "$(j "/api/search?q=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "${tn#*|}")" "d['results'][0]['frn'], d['results'][0]['match']" | tr -d "(),'")"
+    # Network changes: the overview's counts equal the list filters.
+    check "network changes: joined in 6 months, left in 12" "$EXP_JOINED_6M $EXP_LEFT_12M" \
+        "$(j "/api/overview" "d['network_changes']['joined']['count'], d['network_changes']['left']['count']" | tr -d '(),')"
+    for v in joined_6m left_12m; do
+        k=$( [ $v = joined_6m ] && echo joined || echo left)
+        check "network change $v: panel count = filter count" \
+            "$(j "/api/overview" "d['network_changes']['$k']['count']")" \
+            "$(j "/api/search?network_change=$v&page_size=1" "d['total']")"
+    done
     kill "$SERVER" 2>/dev/null
     wait "$SERVER" 2>/dev/null
 fi
