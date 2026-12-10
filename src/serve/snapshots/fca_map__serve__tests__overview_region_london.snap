@@ -192,13 +192,6 @@ expression: "s.json(\"/api/overview?region=London\").await"
       "total": 2
     }
   ],
-  "top_networks": [
-    {
-      "members": 1,
-      "name": "Testnet Partners Ltd",
-      "network_frn": "900002"
-    }
-  ],
   "total": 2,
   "win_back": {
     "by_advisers": false,

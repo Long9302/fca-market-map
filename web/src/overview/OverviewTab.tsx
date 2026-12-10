@@ -91,10 +91,6 @@ export function OverviewTab({ filters, onFilters }: Props) {
         <ByRegion o={o} size={size} {...shared} />
       </div>
 
-      {head('Networks')}
-      <div className="overview-charts">
-        <ByNetwork o={o} {...shared} />
-      </div>
 
       <p className="note">
         Figures from the internal GTM seed (December 2025), IFA-only and skewed towards St. James's Place. Adviser
@@ -447,26 +443,6 @@ function ByRegion({ o, size, filters, onFilters }: FilterProps & { o: OverviewRe
             onSelect: region === null ? undefined : () => onFilters({ ...filters, region: [region] }),
           }
         })}
-    />
-  )
-}
-
-/** Member firms per network (top 10). */
-function ByNetwork({ o, filters, onFilters }: FilterProps & { o: OverviewResponse }) {
-  return (
-    <Bars
-      title="Member firms by network (top 10)"
-      subtitle="Firms linked to each network"
-      actionHint="Show only this network's members"
-      empty="No network members for these filters."
-      bars={o.top_networks.map((n) => ({
-        key: n.network_frn,
-        label: n.name ?? `FRN ${n.network_frn}`,
-        value: n.members,
-        valueText: plural(n.members, 'firm'),
-        selected: filters.network.length === 1 && filters.network[0] === n.network_frn,
-        onSelect: () => onFilters({ ...filters, network: [n.network_frn] }),
-      }))}
     />
   )
 }

@@ -46,7 +46,6 @@ function draw(url: string) {
         total: 100,
         by_type: [],
         by_status: [],
-        top_networks: [],
         by_region: [],
         placement: { placed: 0, not_placed: 100 },
         contact_fill: {

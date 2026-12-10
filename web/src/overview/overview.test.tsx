@@ -51,10 +51,6 @@ function overview(advisers: boolean, over: Partial<OverviewResponse> = {}): Over
       { type: 'Network', count: 5 },
     ],
     by_status: [],
-    top_networks: [
-      { network_frn: '195351', name: "St. James's Place", members: 30 },
-      { network_frn: '465124', name: 'Sense Network', members: 20 },
-    ],
     // Not in bar order: the chart sorts by firms, no region last.
     by_region: [
       { region: null, count: 50 },
@@ -146,7 +142,7 @@ afterEach(() => {
 })
 
 describe('sections', () => {
-  it('headline tiles, then who to call, firm size, where and networks, in that order', async () => {
+  it('headline tiles, then who to call, firm size and where, in that order (no Networks section)', async () => {
     draw()
     await screen.findByText('Best prospects')
     expect(screen.getByLabelText('Headline figures')).toBeInTheDocument()
@@ -154,7 +150,6 @@ describe('sections', () => {
       'Who to call',
       'Firm size',
       'Where',
-      'Networks',
     ])
   })
 
@@ -293,12 +288,11 @@ describe('where and networks: firm counts', () => {
     expect(bars('Firms by region')).toEqual(['London: 40 firms · 80 advisers', 'Wales: 10 firms · 40 advisers'])
   })
 
-  it('networks: member firms per network', async () => {
-    const { onFilters } = draw()
-    await screen.findByText('Member firms by network (top 10)')
-    expect(bars('Member firms by network (top 10)')).toEqual(["St. James's Place: 30 firms", 'Sense Network: 20 firms'])
-    fireEvent.click(within(chart('Member firms by network (top 10)')).getByRole('button', { name: /^Sense Network/ }))
-    expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, network: ['465124'] })
+  it('no repeated Networks section: no member-firms-by-network chart', async () => {
+    draw()
+    await screen.findByText('Firms by region')
+    expect(screen.queryByText('Member firms by network (top 10)')).toBeNull()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Networks' })).toBeNull()
   })
 })
 

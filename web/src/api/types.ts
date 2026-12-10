@@ -457,7 +457,6 @@ export interface OverviewResponse {
   total: number
   by_type: { type: string | null; count: number }[]
   by_status: { status: string | null; count: number }[]
-  top_networks: { network_frn: string; name: string | null; members: number }[]
   by_region: { region: string | null; count: number }[]
   placement: { placed: number; not_placed: number }
   contact_fill: { phone: Fill; email: Fill; website: Fill; postcode: Fill }

@@ -655,6 +655,8 @@ PY
     check "customers and firms signing up never in best prospects" "0 0" \
         "$(fetch "/api/search?prospects=true&obsidian=customer&page_size=1" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']") $(fetch "/api/search?prospects=true&obsidian=signing_up&page_size=1" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']")"
     fetch "/api/overview" "$TMP/o.json" >/dev/null
+    check "overview: no repeated networks list (coverage by network stays)" "False True" \
+        "$(json "$TMP/o.json" "'top_networks' in d, 'coverage_by_network' in d['obsidian']" | tr -d "(),")"
     # (With no list there are no statuses to count, only coverage of 0.)
     check "Obsidian coverage adds up: firms, by status, by region (firms, customers)" "yes" \
         "$(json "$TMP/o.json" "'yes' if (lambda ob, t: ob['firms'] == t and (sum(x['count'] for x in ob['by_status']) == t or not ob['available']) and sum(r['firms'] for r in ob['coverage_by_region']) == t and sum(r['customers'] for r in ob['coverage_by_region']) == ob['customers'])(d['obsidian'], d['total']) else 'no'")"

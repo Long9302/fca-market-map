@@ -1037,22 +1037,6 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
     ))?;
     let by_region = counts("SELECT region, COUNT(*) FROM sel GROUP BY 1 ORDER BY 2 DESC, 1")?;
 
-    let mut stmt = conn.prepare(&format!(
-        "{cte} SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn)
-         FROM sel f JOIN current_network_member m ON m.member_frn = f.frn
-         LEFT JOIN firm n ON n.frn = m.network_frn
-         GROUP BY m.network_frn ORDER BY 3 DESC, n.name, m.network_frn LIMIT 10"
-    ))?;
-    let top_networks: Vec<Value> = stmt
-        .query_map(params_from_iter(params.iter()), |r| {
-            Ok(json!({
-                "network_frn": r.get::<_, String>(0)?,
-                "name": r.get::<_, Option<String>>(1)?,
-                "members": r.get::<_, i64>(2)?,
-            }))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-
     let (placed, phone, email, website, postcode): (i64, i64, i64, i64, i64) = conn.query_row(
         &format!(
             "{cte} SELECT
@@ -1142,7 +1126,6 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
         "network_concentration": { "linked_ars": linked_ars, "top": concentration },
         "region_by_type": region_by_type,
         "by_status": labelled("status", by_status),
-        "top_networks": top_networks,
         "by_region": labelled("region", by_region),
         "placement": { "placed": placed, "not_placed": total - placed },
         "contact_fill": {
