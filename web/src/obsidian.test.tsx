@@ -142,3 +142,12 @@ describe('firm page strip', () => {
     }
   })
 })
+
+describe('regulatory status filter dropped', () => {
+  it("old links' status= is ignored; type and obsidian still apply", () => {
+    const { filters } = fromSearch('?status=Authorised&type=Directly%20authorised&obsidian=customer')
+    expect(filters).not.toHaveProperty('status')
+    expect(filters.type).toEqual(['Directly authorised'])
+    expect(toParams('', filters).toString()).toBe('type=Directly+authorised&obsidian=customer')
+  })
+})

@@ -23,11 +23,10 @@ function response(url: string): FilterOptions {
   const net = ni ? NI_COUNTS : ALL_COUNTS
   return {
     query: null,
-    counts: { total: ni ? 7 : 1000, network: net, region: { 'Northern Ireland': 7, London: 993 }, type: {}, status: {}, service: {}, business: { pure: ni ? 5 : 900, mixed: ni ? 2 : 100 } },
+    counts: { total: ni ? 7 : 1000, network: net, region: { 'Northern Ireland': 7, London: 993 }, type: {}, service: {}, business: { pure: ni ? 5 : 900, mixed: ni ? 2 : 100 } },
     network: NETWORKS,
     region: ['London', 'Northern Ireland'],
     type: [],
-    status: [],
     service: [],
     business: [
       { value: 'pure', label: 'Pure advice' },

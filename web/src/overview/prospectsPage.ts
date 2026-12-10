@@ -37,5 +37,21 @@ export function withProspectsTab(search: string, tab: ProspectsTab): string {
   return p.size ? `?${p}` : ''
 }
 
+/** Best prospects narrowed to DA or AR firms (`prospects_type=da`). */
+export const PROSPECTS_TYPE_KEY = 'prospects_type'
+
+export function prospectsTypeOf(search: string): 'da' | 'ar' | null {
+  const t = new URLSearchParams(search).get(PROSPECTS_TYPE_KEY)
+  return t === 'da' || t === 'ar' ? t : null
+}
+
+/** The query string with the type set (left out for all) and the page reset. */
+export function withProspectsType(search: string, t: 'da' | 'ar' | null): string {
+  const p = new URLSearchParams(withProspectsPage(search, 1))
+  p.delete(PROSPECTS_TYPE_KEY)
+  if (t) p.set(PROSPECTS_TYPE_KEY, t)
+  return p.size ? `?${p}` : ''
+}
+
 /** The query string without the prospects page or tab. */
-export const stripProspectsPage = (search: string) => withProspectsTab(search, 'true')
+export const stripProspectsPage = (search: string) => withProspectsType(withProspectsTab(search, 'true'), null)

@@ -5,6 +5,10 @@ expression: "s.json(\"/api/overview?region=London\").await"
 {
   "best_prospects": {
     "by_advisers": false,
+    "by_type": {
+      "ar": 0,
+      "da": 1
+    },
     "count": 1,
     "customers_excluded": false,
     "filter": {
@@ -16,8 +20,9 @@ expression: "s.json(\"/api/overview?region=London\").await"
     "page": 1,
     "page_count": 1,
     "page_size": 20,
+    "prospect_type": null,
     "rules": [
-      "Directly authorised: decides for itself, not through a network",
+      "Appointed representative or directly authorised (not a network)",
       "Pure advice: no accountancy, legal or software services",
       "Has a phone number"
     ],
@@ -26,6 +31,7 @@ expression: "s.json(\"/api/overview?region=London\").await"
         "advisers": null,
         "frn": "900001",
         "name": "Acme Wealth Ltd",
+        "network": null,
         "phone": "01234 567890",
         "region": "London",
         "size": {
@@ -35,7 +41,8 @@ expression: "s.json(\"/api/overview?region=London\").await"
           "source_label": null,
           "text": "Advisers: awaiting FCA Register"
         },
-        "town": "Testville"
+        "town": "Testville",
+        "type": "DA"
       }
     ]
   },
@@ -85,6 +92,10 @@ expression: "s.json(\"/api/overview?region=London\").await"
   },
   "expand": {
     "by_advisers": false,
+    "by_type": {
+      "ar": 0,
+      "da": 0
+    },
     "count": 0,
     "customers_excluded": false,
     "filter": {
@@ -96,6 +107,7 @@ expression: "s.json(\"/api/overview?region=London\").await"
     "page": 1,
     "page_count": 0,
     "page_size": 20,
+    "prospect_type": null,
     "rules": [
       "Obsidian customer",
       "More advisers on the FCA Register than active on Obsidian"
@@ -190,6 +202,10 @@ expression: "s.json(\"/api/overview?region=London\").await"
   "total": 2,
   "win_back": {
     "by_advisers": false,
+    "by_type": {
+      "ar": 0,
+      "da": 0
+    },
     "count": 0,
     "customers_excluded": false,
     "filter": {
@@ -201,6 +217,7 @@ expression: "s.json(\"/api/overview?region=London\").await"
     "page": 1,
     "page_count": 0,
     "page_size": 20,
+    "prospect_type": null,
     "rules": [
       "Former Obsidian customer: stopped using it"
     ],

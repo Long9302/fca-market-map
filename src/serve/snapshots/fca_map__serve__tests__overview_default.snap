@@ -5,19 +5,24 @@ expression: "s.json(\"/api/overview\").await"
 {
   "best_prospects": {
     "by_advisers": false,
-    "count": 1,
+    "by_type": {
+      "ar": 2,
+      "da": 1
+    },
+    "count": 3,
     "customers_excluded": false,
     "filter": {
       "prospects": true
     },
     "kind": "true",
-    "listed": 1,
+    "listed": 3,
     "offset": 0,
     "page": 1,
     "page_count": 1,
     "page_size": 20,
+    "prospect_type": null,
     "rules": [
-      "Directly authorised: decides for itself, not through a network",
+      "Appointed representative or directly authorised (not a network)",
       "Pure advice: no accountancy, legal or software services",
       "Has a phone number"
     ],
@@ -26,6 +31,7 @@ expression: "s.json(\"/api/overview\").await"
         "advisers": null,
         "frn": "900001",
         "name": "Acme Wealth Ltd",
+        "network": null,
         "phone": "01234 567890",
         "region": "London",
         "size": {
@@ -35,7 +41,48 @@ expression: "s.json(\"/api/overview\").await"
           "source_label": null,
           "text": "Advisers: awaiting FCA Register"
         },
-        "town": "Testville"
+        "town": "Testville",
+        "type": "DA"
+      },
+      {
+        "advisers": null,
+        "frn": "900003",
+        "name": "Bramble Advice Ltd",
+        "network": {
+          "frn": "900002",
+          "name": "Testnet Partners Ltd"
+        },
+        "phone": "01234 000003",
+        "region": "North West",
+        "size": {
+          "advisers": null,
+          "kind": "firm",
+          "source": null,
+          "source_label": null,
+          "text": "Advisers: awaiting FCA Register"
+        },
+        "town": "Stubton",
+        "type": "AR"
+      },
+      {
+        "advisers": null,
+        "frn": "900004",
+        "name": "Cobble Financial Planning",
+        "network": {
+          "frn": "999999",
+          "name": "Phantom Network Ltd"
+        },
+        "phone": "01234 000004",
+        "region": null,
+        "size": {
+          "advisers": null,
+          "kind": "firm",
+          "source": null,
+          "source_label": null,
+          "text": "Advisers: awaiting FCA Register"
+        },
+        "town": "Nowhere",
+        "type": "AR"
       }
     ]
   },
@@ -109,6 +156,10 @@ expression: "s.json(\"/api/overview\").await"
   },
   "expand": {
     "by_advisers": false,
+    "by_type": {
+      "ar": 0,
+      "da": 0
+    },
     "count": 0,
     "customers_excluded": false,
     "filter": {
@@ -120,6 +171,7 @@ expression: "s.json(\"/api/overview\").await"
     "page": 1,
     "page_count": 0,
     "page_size": 20,
+    "prospect_type": null,
     "rules": [
       "Obsidian customer",
       "More advisers on the FCA Register than active on Obsidian"
@@ -307,6 +359,10 @@ expression: "s.json(\"/api/overview\").await"
   "total": 14,
   "win_back": {
     "by_advisers": false,
+    "by_type": {
+      "ar": 0,
+      "da": 0
+    },
     "count": 0,
     "customers_excluded": false,
     "filter": {
@@ -318,6 +374,7 @@ expression: "s.json(\"/api/overview\").await"
     "page": 1,
     "page_count": 0,
     "page_size": 20,
+    "prospect_type": null,
     "rules": [
       "Former Obsidian customer: stopped using it"
     ],

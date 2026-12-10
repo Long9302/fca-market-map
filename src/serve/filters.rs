@@ -9,11 +9,10 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 12] = [
+pub const FILTER_KEYS: [&str; 11] = [
     "network",
     "region",
     "type",
-    "status",
     "service",
     "business",
     "has_location",
@@ -50,9 +49,6 @@ pub struct Filters {
     pub network: Vec<String>,
     pub region: Vec<String>,
     pub firm_type: Vec<String>,
-    /// Status labels, as /api/filters lists them ("Unknown (not in seed)"
-    /// matches network stubs).
-    pub status: Vec<String>,
     pub service: Vec<String>,
     /// Advice focus: "pure" (Pure advice) or "mixed" (Advice + other services).
     pub business: Vec<String>,
@@ -110,7 +106,8 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             }
             "region" => f.region.push(value.to_string()),
             "type" => f.firm_type.push(value.to_string()),
-            "status" => f.status.push(value.to_string()),
+            // The regulatory status filter was dropped; old links still work.
+            "status" => {}
             "service" => f.service.push(value.to_string()),
             "business" => match value {
                 "pure" | "mixed" => f.business.push(value.to_string()),
@@ -189,18 +186,16 @@ pub enum Facet {
     Network,
     Region,
     Type,
-    Status,
     Service,
     Business,
     Obsidian,
 }
 
 impl Facet {
-    pub const ALL: [Facet; 7] = [
+    pub const ALL: [Facet; 6] = [
         Facet::Network,
         Facet::Region,
         Facet::Type,
-        Facet::Status,
         Facet::Service,
         Facet::Business,
         Facet::Obsidian,
@@ -212,7 +207,6 @@ impl Facet {
             Facet::Network => "network",
             Facet::Region => "region",
             Facet::Type => "type",
-            Facet::Status => "status",
             Facet::Service => "service",
             Facet::Business => "business",
             Facet::Obsidian => "obsidian",
@@ -231,7 +225,6 @@ impl Filters {
             Facet::Network => f.network.clear(),
             Facet::Region => f.region.clear(),
             Facet::Type => f.firm_type.clear(),
-            Facet::Status => f.status.clear(),
             Facet::Service => f.service.clear(),
             Facet::Business => f.business.clear(),
             Facet::Obsidian => f.obsidian.clear(),
@@ -260,8 +253,6 @@ impl Filters {
         list(&mut conds, "f.region IN ({})", &self.region);
         list(&mut conds, "f.type IN ({})", &self.firm_type);
         list(&mut conds, "f.advice_focus IN ({})", &self.business);
-        let status = format!("{} IN ({{}})", status_label_sql());
-        list(&mut conds, &status, &self.status);
         list(
             &mut conds,
             "EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service IN ({}))",

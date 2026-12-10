@@ -717,6 +717,12 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
   display: inline-block; width: 10px; height: 10px; border-radius: 50%;
   border: 2.5px solid; background: transparent; flex: none;
 }
+/* best prospects: All / DA / AR */
+.prospect-types { display: inline-flex; gap: 0; margin: 0 0 8px; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.prospect-type { background: none; border: 0; padding: 3px 10px; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.prospect-type + .prospect-type { border-left: 1px solid var(--border-strong); }
+.prospect-type.on { background: var(--accent-soft); color: var(--text); }
+.prospect-type:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* who to call: Best prospects / Win back / Expand */
 .prospect-tabs { display: flex; gap: 4px; margin: -2px 0 8px; border-bottom: 1px solid var(--border); }
 .prospect-tab {

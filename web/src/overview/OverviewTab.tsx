@@ -11,7 +11,7 @@ import { TAB_PATHS, firmPath, navigate, useLocation } from '../router'
 import { fmt, longDate, titleCase } from '../text'
 import { Bars } from './Bars'
 import { NetworkChanges } from './NetworkChanges'
-import { type ProspectsTab, prospectsPageOf, prospectsTabOf, withProspectsPage, withProspectsTab } from './prospectsPage'
+import { type ProspectsTab, prospectsPageOf, prospectsTabOf, prospectsTypeOf, withProspectsPage, withProspectsTab, withProspectsType } from './prospectsPage'
 import { ObsidianSource, ObsidianStaleNote, UNKNOWN_WARNING, obsidianKnown } from '../obsidian'
 
 interface Props {
@@ -135,9 +135,12 @@ function Prospects({
   const kind: ProspectsTab = tabs.some((t) => t.kind === wanted) ? wanted : 'true'
   const first = (lists[kind] ?? lists.true)!
   const page = prospectsPageOf(search)
-  const paged = useProspects(filters, page, kind)
+  // All / DA / AR (best prospects only).
+  const only = kind === 'true' ? prospectsTypeOf(search) : null
+  const paged = useProspects(filters, page, kind, only)
   // Until the page arrives: the overview's first page (or the last one shown).
-  const bp = paged.data && (paged.data.kind ?? 'true') === kind ? paged.data : first
+  const bp = paged.data && (paged.data.kind ?? 'true') === kind && (paged.data.prospect_type ?? null) === only ? paged.data : first
+  const byType = (paged.data?.kind ?? 'true') === 'true' ? (paged.data?.by_type ?? lists.true?.by_type) : lists.true?.by_type
   const pageSize = bp.page_size ?? 20
   const pageCount = bp.page_count ?? Math.ceil(bp.count / pageSize)
   const shownPage = bp.page ?? 1
@@ -146,7 +149,11 @@ function Prospects({
   useEffect(() => {
     if (paged.data && !paged.isPlaceholderData && pageCount > 0 && page > pageCount) goTo(pageCount)
   })
-  const callList: Filters = { ...filters, prospects: kind === 'true' ? true : kind }
+  const callList: Filters = {
+    ...filters,
+    prospects: kind === 'true' ? true : kind,
+    ...(only ? { type: [only === 'da' ? 'Directly authorised' : 'Appointed Representative'] } : {}),
+  }
   const listHref = TAB_PATHS.list + listSearch('', callList)
   const title = TABS.find((t) => t.kind === kind)!.title
   const what = kind === 'true' ? 'to call' : kind === 'winback' ? 'to win back' : 'to expand'
@@ -191,6 +198,29 @@ function Prospects({
         </p>
       )}
       <ObsidianStaleNote obsidian={obsidian} small />
+      {kind === 'true' && byType && (
+        <div className="prospect-types" role="radiogroup" aria-label="Firm type">
+          {(
+            [
+              [null, 'All', byType.da + byType.ar],
+              ['da', 'DA', byType.da],
+              ['ar', 'AR', byType.ar],
+            ] as const
+          ).map(([t, label, n]) => (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={only === t}
+              className={only === t ? 'prospect-type on' : 'prospect-type'}
+              title={t === 'da' ? 'Directly authorised' : t === 'ar' ? 'Appointed representatives' : 'Both'}
+              onClick={() => navigate(pathname + withProspectsType(search, t), { replace: true })}
+            >
+              {label} <span className="facet-count">{fmt(n)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <ul className="prospect-rules" aria-label="Rules">
         {bp.rules.map((r) => (
           <li key={r}>{r}</li>
@@ -207,7 +237,7 @@ function Prospects({
               {kind === 'expand'
                 ? 'Biggest gap first (register advisers minus active on Obsidian)'
                 : bp.by_advisers
-                  ? 'Largest first (advisers; networks by member firms)'
+                  ? 'Largest first (advisers)'
                   : 'By name'}
             </span>
             <Link href={listHref} className="prospects-all">
@@ -219,6 +249,14 @@ function Prospects({
             <thead>
               <tr>
                 <th scope="col">Firm</th>
+                {kind === 'true' && (
+                  <>
+                    <th scope="col" title="DA: directly authorised. AR: appointed representative.">
+                      Type
+                    </th>
+                    <th scope="col">Network</th>
+                  </>
+                )}
                 <th scope="col">Location</th>
                 {bp.by_advisers && kind !== 'expand' && (
                   <th scope="col" className="num">
@@ -248,6 +286,12 @@ function Prospects({
                   <td>
                     <Link href={firmPath(p.frn)}>{p.name ?? `FRN ${p.frn}`}</Link>
                   </td>
+                  {kind === 'true' && (
+                    <>
+                      <td>{p.type ?? ''}</td>
+                      <td>{p.network ? <Link href={firmPath(p.network.frn)}>{p.network.name ?? `FRN ${p.network.frn}`}</Link> : null}</td>
+                    </>
+                  )}
                   <td>{[p.town && titleCase(p.town), p.region].filter(Boolean).join(', ') || <span className="muted">Not known</span>}</td>
                   {bp.by_advisers && kind !== 'expand' && (
                     <td className="num">

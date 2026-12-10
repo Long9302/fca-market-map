@@ -82,7 +82,10 @@ EXP_NETWORK_MEMBERS=835
 # Best prospects: directly authorised, pure advice, a phone number (plus 2+
 # advisers once the FCA Register has adviser counts; the real data has none).
 # Was 1187 while the rule also needed 2+ staff by the seed's headcount.
-EXP_PROSPECTS=1442
+# Best prospects: ARs and DAs (not networks); 1,442 DA + 1,108 AR.
+EXP_PROSPECTS=2550
+EXP_PROSPECTS_DA=1442
+EXP_PROSPECTS_AR=1108
 # A firm with both a seed headcount and a year founded stored (seed_extra),
 # neither of which the API may return.
 SEED_EXTRA_FRN=1000611
@@ -360,8 +363,10 @@ else
     check "old links' active_only=false is ignored: search/overview/export/map" "$EXP_DEFAULT" "$(counts "active_only=false")"
     check "filters list no active_only option" "False" \
         "$(fetch "/api/filters" "$TMP/fo0.json" >/dev/null; json "$TMP/fo0.json" "'active_only' in d")"
-    check "status filter options: no removed statuses" "Appointed Representative,Authorised,Unknown (not in seed)" \
-        "$(json "$TMP/fo0.json" "','.join(d['status'])")"
+    # The regulatory status filter is gone; old links' status= is ignored.
+    check "no status filter (options, counts)" "False False" \
+        "$(json "$TMP/fo0.json" "'status' in d, 'status' in d['counts']" | tr -d "(),")"
+    check "old links' status=Authorised is ignored: search/overview/export/map" "$EXP_DEFAULT" "$(counts "status=Authorised")"
     check "network=$NETWORK_FRN: search/overview/export/map" "$EXP_NETWORK" "$(counts "network=$NETWORK_FRN")"
     check "overview placed = map (network=$NETWORK_FRN)" "$(json "$TMP/m.json" "len(d['features'])")" \
         "$(json "$TMP/o.json" "d['placement']['placed']")"
@@ -372,10 +377,15 @@ else
     check "best prospects: overview = call-list export = old-link export = database" \
         "$EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS" \
         "$(fetch "/api/overview" "$TMP/bp.json" >/dev/null; json "$TMP/bp.json" "d['best_prospects']['count']") $(fetch "/api/export.csv?prospects=true" "$TMP/bp.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp.csv')))) - 1)") $(fetch "/api/export.csv?prospects=headcount" "$TMP/bp2.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp2.csv')))) - 1)") $(q "SELECT COUNT(*) FROM firm f
-            WHERE f.type = 'Directly authorised' AND f.advice_focus = 'pure'
+            WHERE f.type IN ('Directly authorised', 'Appointed Representative') AND f.is_network = 0 AND f.advice_focus = 'pure'
               AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(COALESCE(c.phone, '')) <> '')")"
+    check "best prospects by type: DA, AR (overview counts; DA-only and AR-only lists)" \
+        "$EXP_PROSPECTS_DA $EXP_PROSPECTS_AR $EXP_PROSPECTS_DA $EXP_PROSPECTS_AR" \
+        "$(json "$TMP/bp.json" "d['best_prospects']['by_type']['da'], d['best_prospects']['by_type']['ar']" | tr -d "(),") $(fetch "/api/prospects?prospect_type=da" "$TMP/pda.json" >/dev/null; json "$TMP/pda.json" "d['count']") $(fetch "/api/prospects?prospect_type=ar" "$TMP/par.json" >/dev/null; json "$TMP/par.json" "d['count']")"
+    check "best prospects: only ARs and DAs in the call list; every AR row names its network, no DA row does" "0 yes" \
+        "$(python3 -c "import csv; print(sum(1 for r in csv.DictReader(open('$TMP/bp.csv')) if r['type'] not in ('Directly authorised', 'Appointed Representative')))") $(json "$TMP/par.json" "'yes' if all(r['type'] == 'AR' and r['network'] for r in d['top']) and all(r['type'] == 'DA' and not r['network'] for r in json.load(open('$TMP/pda.json'))['top']) else 'no'")"
     check "best prospects: 3 rules, no size rule while there are no adviser counts" \
-        "Directly authorised: decides for itself, not through a network|Pure advice: no accountancy, legal or software services|Has a phone number" \
+        "Appointed representative or directly authorised (not a network)|Pure advice: no accountancy, legal or software services|Has a phone number" \
         "$(json "$TMP/bp.json" "'|'.join(d['best_prospects']['rules'])")"
     # Paging (/api/prospects, 20 a page): every page in turn joins up to the
     # call-list export's firms, each once; the last page ends at the total.

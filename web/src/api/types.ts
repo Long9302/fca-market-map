@@ -86,7 +86,6 @@ export interface FacetCounts {
   network: Record<string, number>
   region: Record<string, number>
   type: Record<string, number>
-  status: Record<string, number>
   service: Record<string, number>
   business: Record<string, number>
   /** customer, signing_up, former, none, unknown. Missing from older servers. */
@@ -99,7 +98,6 @@ export interface FilterOptions {
   network: NetworkOption[]
   region: string[]
   type: string[]
-  status: string[]
   service: string[]
   /** Advice focus options: pure / mixed with their labels. */
   business: { value: string; label: string }[]
@@ -379,6 +377,9 @@ export interface Prospect {
   gap?: number
   /** Win back: when it first signed up. */
   first_signed_up?: string | null
+  /** Best prospects: DA or AR, and an AR's network. */
+  type?: 'DA' | 'AR' | null
+  network?: { frn: string; name: string | null } | null
 }
 
 /** Which prospect list: best prospects, win back or expand. */
@@ -386,6 +387,9 @@ export type ProspectKind = 'true' | 'winback' | 'expand'
 
 /** Best prospects: directly authorised with a phone; plus 2 or
  *  more advisers once adviser data exists (`by_advisers`). */
+/** Best prospects narrowed to directly authorised firms or ARs. */
+export type ProspectType = 'da' | 'ar'
+
 export interface BestProspects {
   count: number
   rules: string[]
@@ -396,6 +400,10 @@ export interface BestProspects {
   /** Known Obsidian customers are left out (the list was loaded). */
   customers_excluded?: boolean
   kind?: ProspectKind
+  /** The All / DA / AR switch: which type is shown (null: all), and how
+   *  many of each pass the rules. */
+  prospect_type?: ProspectType | null
+  by_type?: { da: number; ar: number }
   /** This page (1-based) of `page_size`; `offset` firms come before it.
    *  Missing from older servers. */
   page?: number

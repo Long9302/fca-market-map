@@ -7,7 +7,7 @@ import { NO_ADVISERS_YET, OverviewTab } from './OverviewTab'
 import { prospectsPageOf, stripProspectsPage, withProspectsPage } from './prospectsPage'
 
 const RULES = [
-  'Directly authorised: decides for itself, not through a network',
+  'Appointed representative or directly authorised (not a network)',
   'Has a phone number',
 ]
 
@@ -18,10 +18,12 @@ function prospects(advisers: boolean): BestProspects {
     listed: 2,
     by_advisers: advisers,
     top: [
-      { frn: '111', name: 'Oak Wealth Ltd', town: 'LEEDS', region: 'Yorkshire and The Humber', advisers: advisers ? 9 : null, phone: '0113 496 0000' },
-      { frn: '222', name: 'Ash Planning', town: null, region: null, advisers: advisers ? 2 : null, phone: '020 7946 0000' },
+      { frn: '111', name: 'Oak Wealth Ltd', town: 'LEEDS', region: 'Yorkshire and The Humber', advisers: advisers ? 9 : null, phone: '0113 496 0000', type: 'DA', network: null },
+      { frn: '222', name: 'Ash Planning', town: null, region: null, advisers: advisers ? 2 : null, phone: '020 7946 0000', type: 'AR', network: { frn: '195351', name: "St. James's Place" } },
     ],
     filter: { prospects: true },
+    by_type: { da: 15, ar: 10 },
+    prospect_type: null,
   }
 }
 
@@ -179,7 +181,8 @@ describe('sections', () => {
     const { container, requested } = draw({ advisers })
     await screen.findByText('Best prospects')
     expect(container.textContent).not.toMatch(/headcount|staff|founded|seed estimate/i)
-    expect(screen.queryByRole('radiogroup')).toBeNull()
+    // No measure switch (the only radio group is best prospects' firm type).
+    expect(screen.queryAllByRole('radiogroup').map((g) => g.getAttribute('aria-label'))).toEqual(['Firm type'])
     expect(requested().every((u) => !u.includes('measure'))).toBe(true)
   })
 })
@@ -191,15 +194,16 @@ describe('who to call', () => {
     expect(panel).toHaveTextContent('25 firms to call')
     const rules = within(panel).getByRole('list', { name: 'Rules' })
     expect([...rules.querySelectorAll('li')].map((l) => l.textContent)).toEqual([
-      'Directly authorised: decides for itself, not through a network',
+      'Appointed representative or directly authorised (not a network)',
       'Has a phone number',
     ])
-    expect(within(panel).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Firm', 'Location', 'Phone'])
+    expect(within(panel).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Firm', 'Type', 'Network', 'Location', 'Phone'])
     const rows = within(panel).getAllByRole('row').slice(1)
     expect(rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
-      ['Oak Wealth Ltd', 'Leeds, Yorkshire and The Humber', '0113 496 0000'],
-      ['Ash Planning', 'Not known', '020 7946 0000'],
+      ['Oak Wealth Ltd', 'DA', '', 'Leeds, Yorkshire and The Humber', '0113 496 0000'],
+      ['Ash Planning', 'AR', "St. James's Place", 'Not known', '020 7946 0000'],
     ])
+    expect(within(rows[1]).getByRole('link', { name: "St. James's Place" })).toHaveAttribute('href', '/firm/195351')
     expect(within(rows[0]).getByRole('link', { name: 'Oak Wealth Ltd' })).toHaveAttribute('href', '/firm/111')
     expect(within(rows[0]).getByRole('link', { name: '0113 496 0000' })).toHaveAttribute('href', 'tel:01134960000')
     expect(panel).toHaveTextContent('By name')
@@ -213,11 +217,28 @@ describe('who to call', () => {
     const rows = within(panel).getAllByRole('row').slice(1)
     expect([...rows[0].querySelectorAll('td')].map((td) => td.textContent)).toEqual([
       'Oak Wealth Ltd',
+      'DA',
+      '',
       'Leeds, Yorkshire and The Humber',
       '9 advisers',
       '0113 496 0000',
     ])
-    expect(panel).toHaveTextContent('Largest first (advisers; networks by member firms)')
+    expect(panel).toHaveTextContent('Largest first (advisers)')
+  })
+
+  it('All / DA / AR switch: counts, the URL, the API request and the call list', async () => {
+    const { fetch } = draw()
+    const panel = await prospectsPanel()
+    const group = within(panel).getByRole('radiogroup', { name: 'Firm type' })
+    expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['All 25', 'DA 15', 'AR 10'])
+    expect(within(group).getByRole('radio', { name: /All/ })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(within(group).getByRole('radio', { name: /AR/ }))
+    expect(window.location.search).toBe('?prospects_type=ar')
+    await waitFor(() => expect(fetch.mock.calls.some((c) => String(c[0]).includes('prospect_type=ar'))).toBe(true))
+    expect(within(panel).getByRole('link', { name: 'View all in list' })).toHaveAttribute(
+      'href',
+      '/?type=Appointed+Representative&prospects=true',
+    )
   })
 
   it('"Export call list" exports exactly the prospects, with the current filters', async () => {

@@ -226,6 +226,10 @@ else
         "$(j /api/map "sum(1 for f in d['features'] if f['properties']['obsidian'] == 'customer')")"
     check "customers and firms signing up never in best prospects (list, overview page 1)" "0 0 0" \
         "$(j '/api/search?prospects=true&obsidian=customer&page_size=1' "d['total']") $(j '/api/search?prospects=true&obsidian=signing_up&page_size=1' "d['total']") $(j /api/overview "sum(1 for t in d['best_prospects']['top'] if t['frn'] in set('$(q "SELECT group_concat(frn, ' ') FROM obsidian_status WHERE status IN ('CUSTOMER', 'SIGNING_UP')")'.split()))")"
+    check "best prospects (AR + DA) = by type DA + AR = DA-only + AR-only lists" "yes" \
+        "$(j /api/overview "'yes' if d['best_prospects']['count'] == d['best_prospects']['by_type']['da'] + d['best_prospects']['by_type']['ar'] == $(j '/api/prospects?prospect_type=da' "d['count']") + $(j '/api/prospects?prospect_type=ar' "d['count']") else 'no'")"
+    check "no status filter; old links' status= ignored" "False $EXP_FIRMS" \
+        "$(j /api/filters "'status' in d['counts']") $(j '/api/search?status=Authorised&page_size=1' "d['total']")"
     check "win back = former customers; expand = customers with an adviser gap" "$EXP_OB_WIN_BACK $EXP_OB_EXPAND" \
         "$(j /api/overview "d['win_back']['count'], d['expand']['count']" | tr -d '(),')"
     check "expand: biggest gap first" "yes" \

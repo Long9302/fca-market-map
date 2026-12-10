@@ -960,9 +960,12 @@ pub async fn prospects(
 ) -> Result<Json<Value>, ApiError> {
     let mut page = 1;
     let mut kind = super::filters::ProspectKind::Best;
+    let mut only = None;
     let mut rest = Vec::new();
     for (k, v) in pairs {
-        if k == "kind" {
+        if k == "prospect_type" {
+            only = super::obsidian::ProspectType::parse(&v).map_err(ApiError::BadRequest)?;
+        } else if k == "kind" {
             kind = super::filters::ProspectKind::parse(&v)
                 .map_err(|e| ApiError::BadRequest(e.replace("prospects", "kind")))?
                 .ok_or_else(|| {
@@ -996,6 +999,7 @@ pub async fn prospects(
         Ok(Json(people::prospect_list(
             &rows,
             kind,
+            only,
             people::has_adviser_data(conn)?,
             super::obsidian::customers_known(conn)?,
             page,
@@ -1123,7 +1127,7 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
     );
     let lists = super::obsidian::ProspectKind::ALL
         .iter()
-        .map(|k| people::prospect_list(&rows, *k, advisers, known, 1))
+        .map(|k| people::prospect_list(&rows, *k, None, advisers, known, 1))
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({
         "is_demo": people::is_demo(conn)?,
@@ -1197,10 +1201,6 @@ pub async fn filter_options(
             "network": networks,
             "region": distinct("SELECT DISTINCT region FROM firm WHERE region IS NOT NULL ORDER BY 1")?,
             "type": distinct("SELECT DISTINCT type FROM firm WHERE type IS NOT NULL ORDER BY 1")?,
-            "status": distinct(&format!(
-                "SELECT DISTINCT {} AS s FROM firm f WHERE s IS NOT NULL ORDER BY 1",
-                status_label_sql()
-            ))?,
             "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?,
             // Advice focus: Pure advice / Advice + other services.
             "business": [
@@ -1240,7 +1240,6 @@ pub fn facet_counts(
         .count();
     out.insert("total".into(), total.into());
 
-    let status = status_label_sql();
     for facet in Facet::ALL {
         let (key, join) = match facet {
             Facet::Network => (
@@ -1249,7 +1248,6 @@ pub fn facet_counts(
             ),
             Facet::Region => ("f.region", ""),
             Facet::Type => ("f.type", ""),
-            Facet::Status => (status.as_str(), ""),
             Facet::Service => ("s.service", "JOIN firm_service s ON s.frn = f.frn"),
             Facet::Business => ("f.advice_focus", ""),
             Facet::Obsidian => (

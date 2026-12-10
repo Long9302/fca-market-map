@@ -42,9 +42,12 @@ export function sizeLine(s: Size): string {
 }
 
 /** Size as main text with its secondary line smaller (`inline`: on the
- *  same line, in brackets). */
-export function SizeValue({ size, inline = false }: { size: Size; inline?: boolean }) {
-  const { main, secondary, known } = sizeParts(size)
+ *  same line, in brackets). `noSource`: a firm's count without its source
+ *  ("unconfirmed"), where a column heading explains it once. */
+export function SizeValue({ size, inline = false, noSource = false }: { size: Size; inline?: boolean; noSource?: boolean }) {
+  const parts = sizeParts(size)
+  const { main, known } = parts
+  const secondary = noSource && size.kind !== 'network' ? null : parts.secondary
   return (
     <span className="size-value">
       <span className={known ? undefined : 'muted'}>{main}</span>

@@ -249,6 +249,8 @@ export default function MapTab({ filters }: { filters: Filters }) {
     const point = e.features?.find((f) => f.layer.id === 'firm-points')
     const frn = (point?.properties as MapFirmProps | undefined)?.frn
     if (frn) navigate(firmPath(frn), { state: firmState() })
+    // A click on the map away from any firm closes the panel.
+    else panel.close()
   }
 
   // New data (filters changed): cluster ids no longer mean the same firms.
@@ -417,7 +419,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
           firms={panelView?.firms ?? []}
           pinned={panel.pinned}
           onClose={panel.close}
-          onPointerEnter={panel.hold}
+          onPointerEnter={panel.leave}
           onPointerLeave={panel.leave}
           firmState={firmState}
           onZoom={zoomTarget ? () => {

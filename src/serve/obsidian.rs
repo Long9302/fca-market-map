@@ -111,12 +111,13 @@ impl ProspectKind {
     pub fn sql(self) -> String {
         match self {
             Self::Best => format!(
-                "f.type = 'Directly authorised' AND f.advice_focus = 'pure'
+                "f.type IN ('{DA}', '{AR}') AND f.is_network = 0 AND f.advice_focus = 'pure'
                  AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')
-                 AND (f.is_network = 1 OR NOT {HAS_ADVISER_DATA_SQL}
-                      OR f.client_facing_count >= {PROSPECT_MIN})
+                 AND (NOT {HAS_ADVISER_DATA_SQL} OR f.client_facing_count >= {PROSPECT_MIN})
                  AND NOT EXISTS (SELECT 1 FROM obsidian_status os
-                                 WHERE os.frn = f.frn AND os.status IN ('CUSTOMER', 'SIGNING_UP'))"
+                                 WHERE os.frn = f.frn AND os.status IN ('CUSTOMER', 'SIGNING_UP'))",
+                DA = ProspectType::Da.firm_type(),
+                AR = ProspectType::Ar.firm_type(),
             ),
             Self::WinBack => "EXISTS (SELECT 1 FROM obsidian_status os
                                       WHERE os.frn = f.frn AND os.status = 'FORMER')"
@@ -133,14 +134,12 @@ impl ProspectKind {
         match self {
             Self::Best => {
                 let mut r = vec![
-                    "Directly authorised: decides for itself, not through a network".to_string(),
+                    "Appointed representative or directly authorised (not a network)".to_string(),
                     "Pure advice: no accountancy, legal or software services".to_string(),
                     "Has a phone number".to_string(),
                 ];
                 if advisers {
-                    r.push(format!(
-                        "{PROSPECT_MIN} or more advisers (FCA Register; firms only, not networks)"
-                    ));
+                    r.push(format!("{PROSPECT_MIN} or more advisers (FCA Register)"));
                 }
                 if customers_known {
                     r.push("Not an Obsidian customer and not signing up".to_string());
@@ -152,6 +151,41 @@ impl ProspectKind {
                 "Obsidian customer".to_string(),
                 "More advisers on the FCA Register than active on Obsidian".to_string(),
             ],
+        }
+    }
+}
+
+/// Best prospects narrowed to one firm type (`prospect_type=da|ar`); the
+/// panel's All / DA / AR switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProspectType {
+    Da,
+    Ar,
+}
+
+impl ProspectType {
+    /// `None` for "all" (or empty).
+    pub fn parse(value: &str) -> Result<Option<ProspectType>, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "all" => Ok(None),
+            "da" => Ok(Some(Self::Da)),
+            "ar" => Ok(Some(Self::Ar)),
+            _ => Err(format!(
+                "prospect_type must be all, da or ar, got {value:?}"
+            )),
+        }
+    }
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Da => "da",
+            Self::Ar => "ar",
+        }
+    }
+    /// firm.type, which the list's Type filter also uses.
+    pub fn firm_type(self) -> &'static str {
+        match self {
+            Self::Da => "Directly authorised",
+            Self::Ar => "Appointed Representative",
         }
     }
 }

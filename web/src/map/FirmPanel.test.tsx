@@ -5,7 +5,7 @@ import type { MapFirmProps } from '../api/types'
 import { readFileSync } from 'node:fs'
 import { FirmPanel } from './FirmPanel'
 import { panelRows } from './panelRows'
-import { CLOSE_DELAY_MS, OPEN_DELAY_MS, useHoverPanel } from './useHoverPanel'
+import { OPEN_DELAY_MS, useHoverPanel } from './useHoverPanel'
 
 function firm(i: number, over: Partial<MapFirmProps> = {}): MapFirmProps {
   return {
@@ -144,16 +144,36 @@ describe('hover panel state', () => {
     expect(result.current.content).toBe('c')
   })
 
-  it('closes after leaving, unless the pointer moves into the panel', () => {
+  it('sticky: leaving a firm or cluster keeps it until another is hovered', () => {
     const { result } = renderHook(() => useHoverPanel<string>())
     act(() => result.current.hover('a', 'a'))
     act(() => vi.advanceTimersByTime(OPEN_DELAY_MS))
     act(() => result.current.leave())
-    act(() => result.current.hold())
-    act(() => vi.advanceTimersByTime(CLOSE_DELAY_MS * 2))
+    act(() => vi.advanceTimersByTime(60_000))
     expect(result.current.content).toBe('a')
+    // Passing over another firm on the way out (no pause) doesn't change it.
+    act(() => result.current.hover('b', 'b'))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS / 2))
     act(() => result.current.leave())
-    act(() => vi.advanceTimersByTime(CLOSE_DELAY_MS))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS * 2))
+    expect(result.current.content).toBe('a')
+    // Resting on another one does.
+    act(() => result.current.hover('c', 'c'))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS))
+    expect(result.current.content).toBe('c')
+  })
+
+  it('unpinned: Escape or close (a click elsewhere) closes it', () => {
+    const { result } = renderHook(() => useHoverPanel<string>())
+    act(() => result.current.hover('a', 'a'))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS))
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    })
+    expect(result.current.content).toBeNull()
+    act(() => result.current.hover('b', 'b'))
+    act(() => vi.advanceTimersByTime(OPEN_DELAY_MS))
+    act(() => result.current.close())
     expect(result.current.content).toBeNull()
   })
 

@@ -13,9 +13,12 @@ use serde_json::{Value, json};
 
 use super::api::{parse, split_paging};
 use super::filters::ProspectKind;
+use super::obsidian::ProspectType;
 use super::{ApiError, AppState, with_db};
+use crate::build::LINK_SEED_FRN;
 use crate::build::STAT_IS_DEMO;
 use crate::build::people::{JOINED, LEFT, MOVED};
+use crate::build::register::LINK_FCA_AR;
 
 type Pairs = Query<Vec<(String, String)>>;
 
@@ -606,11 +609,23 @@ pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
 pub fn prospect_list(
     rows: Rows,
     kind: ProspectKind,
+    only: Option<ProspectType>,
     advisers: bool,
     customers_known: bool,
     page: usize,
 ) -> rusqlite::Result<Value> {
-    let cond = kind.sql();
+    let all = kind.sql();
+    // DA and AR counts for the All / DA / AR switch (whichever is chosen).
+    let by_type = rows(&format!(
+        "SELECT COALESCE(SUM(f.type = '{da}'), 0), COALESCE(SUM(f.type = '{ar}'), 0)
+         FROM sel f WHERE {all}",
+        da = ProspectType::Da.firm_type(),
+        ar = ProspectType::Ar.firm_type()
+    ))?;
+    let cond = match only {
+        Some(t) => format!("{all} AND f.type = '{}'", t.firm_type()),
+        None => all,
+    };
     let count = rows(&format!("SELECT COUNT(*) FROM sel f WHERE {cond}"))?[0][0]
         .as_i64()
         .unwrap_or(0);
@@ -620,12 +635,17 @@ pub fn prospect_list(
         "SELECT f.frn, f.name, c.town, f.region, f.client_facing_count,
                 (SELECT pc.phone FROM firm_contact pc
                  WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1),
-                {size}, os.status, os.active_adviser_count, os.first_signed_up
+                {size}, os.status, os.active_adviser_count, os.first_signed_up,
+                f.type, n.frn, n.name
          FROM sel f LEFT JOIN firm_contact c
            ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
          LEFT JOIN obsidian_status os ON os.frn = f.frn
+         LEFT JOIN firm n ON f.type = '{ar}' AND n.frn = (
+           SELECT m.network_frn FROM current_network_member m WHERE m.member_frn = f.frn
+           ORDER BY m.link_source = '{LINK_FCA_AR}' DESC, m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn LIMIT 1)
          WHERE {cond} ORDER BY {order} LIMIT {PROSPECTS_LISTED} OFFSET {offset}",
-        size = super::size::size_columns()
+        size = super::size::size_columns(),
+        ar = ProspectType::Ar.firm_type()
     ))?
     .into_iter()
     .map(|r| {
@@ -637,7 +657,13 @@ pub fn prospect_list(
             r[10].as_str().map(String::from),
         );
         let mut v = json!({ "frn": r[0], "name": r[1], "town": r[2], "region": r[3],
-                            "advisers": r[4], "phone": r[5], "size": size.json() });
+                            "advisers": r[4], "phone": r[5], "size": size.json(),
+                            "type": match r[14].as_str() {
+                                Some(t) if t == ProspectType::Da.firm_type() => json!("DA"),
+                                Some(t) if t == ProspectType::Ar.firm_type() => json!("AR"),
+                                _ => Value::Null,
+                            },
+                            "network": if r[15].is_null() { Value::Null } else { json!({ "frn": r[15], "name": r[16] }) } });
         match kind {
             ProspectKind::Expand => {
                 let (reg, active) = (r[4].as_i64().unwrap_or(0), r[12].as_i64().unwrap_or(0));
@@ -656,6 +682,8 @@ pub fn prospect_list(
                "page": page.max(1), "page_size": PROSPECTS_LISTED, "offset": offset,
                "page_count": (count.max(0) as usize).div_ceil(PROSPECTS_LISTED),
                "by_advisers": advisers, "customers_excluded": kind == ProspectKind::Best && customers_known,
+               "prospect_type": only.map(|t| t.value()),
+               "by_type": { "da": by_type[0][0], "ar": by_type[0][1] },
                "filter": { "prospects": if kind == ProspectKind::Best { json!(true) } else { json!(kind.value()) } } }),
     )
 }

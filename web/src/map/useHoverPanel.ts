@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-/** Delay before a hover opens or changes the panel, and before leaving closes it. */
+/** Delay before a hover opens or changes the panel. */
 export const OPEN_DELAY_MS = 120
-export const CLOSE_DELAY_MS = 250
 
-type Pending = { kind: 'open'; key: string } | { kind: 'close' } | null
+type Pending = { kind: 'open'; key: string } | null
 
 /**
  * The map's side panel: debounced on hover (so sweeping the mouse across the
- * map doesn't flicker), pinned on click until Escape or close.
+ * map doesn't flicker), and sticky: leaving a firm or cluster keeps it
+ * shown until another one is hovered, the map is clicked elsewhere, the
+ * panel is closed or Escape is pressed. A click pins it (hovering then
+ * doesn't change it) until Escape or close.
  *
  * Pointer moves repeat the same request many times a second; a repeat of a
  * pending request (same key) doesn't restart its timer.
@@ -41,7 +43,7 @@ export function useHoverPanel<T>() {
       const p = pending.current
       if (p?.kind === 'open' && p.key === key) return
       if (shownKey.current === key) {
-        if (p?.kind === 'close') cancel()
+        if (p) cancel()
         return
       }
       schedule({ kind: 'open', key }, OPEN_DELAY_MS, () => {
@@ -51,22 +53,10 @@ export function useHoverPanel<T>() {
     },
     [cancel, schedule],
   )
-  /** Pointer left it: close after a pause, so moving into the panel keeps it. */
+  /** Pointer left it: a hover that hadn't opened yet is dropped; what's
+   *  shown stays (sticky). */
   const leave = useCallback(() => {
-    if (pinnedRef.current) return
-    if (pending.current?.kind === 'close') return
-    if (shownKey.current === null) {
-      cancel()
-      return
-    }
-    schedule({ kind: 'close' }, CLOSE_DELAY_MS, () => {
-      shownKey.current = null
-      setContent(null)
-    })
-  }, [cancel, schedule])
-  /** Pointer is over the panel itself: keep it open. */
-  const hold = useCallback(() => {
-    if (pending.current?.kind === 'close') cancel()
+    if (pending.current) cancel()
   }, [cancel])
 
   const pin = useCallback(
@@ -87,17 +77,18 @@ export function useHoverPanel<T>() {
     setContent(null)
   }, [cancel])
 
-  // Escape unpins (and closes).
+  // Escape closes (and unpins).
+  const open = content !== null
   useEffect(() => {
-    if (!pinned) return
+    if (!open) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pinned, close])
+  }, [open, close])
 
   useEffect(() => () => clearTimeout(timer.current), [])
 
-  return { content, pinned, hover, leave, hold, pin, close }
+  return { content, pinned, hover, leave, pin, close }
 }

@@ -685,16 +685,9 @@ async fn filter_options() {
         v["region"],
         serde_json::json!(["London", "North West", "West Midlands"])
     );
-    // Only current statuses, plus the stubs' unknown one.
-    assert_eq!(
-        v["status"],
-        serde_json::json!([
-            "Appointed Representative",
-            "Appointed Representative - Introducer",
-            "Authorised",
-            "Unknown (not in seed)"
-        ])
-    );
+    // The regulatory status filter is gone (Type and Obsidian remain).
+    assert!(v.get("status").is_none());
+    assert!(v["counts"].get("status").is_none());
     assert!(v.get("active_only").is_none());
     assert_eq!(
         v["service"],
@@ -769,7 +762,8 @@ async fn same_filters_same_firms_everywhere() {
         "region=London",
         "region=London&region=North%20West",
         "type=Appointed%20Representative",
-        "status=Unknown%20(not%20in%20seed)",
+        "type=Appointed%20Representative",
+        // Old links' status= is ignored.
         "status=Authorised",
         "service=Pensions",
         "service=Pensions&service=Mortgages",
@@ -814,12 +808,13 @@ async fn same_filters_same_firms_everywhere() {
     let count = |v: Value| v["total"].as_u64().unwrap();
     assert_eq!(count(s.json("/api/overview").await), 14);
     assert_eq!(count(s.json("/api/overview?network=900002").await), 2);
+    // Old links' status= is ignored.
     assert_eq!(
         count(
             s.json("/api/overview?status=Unknown%20(not%20in%20seed)")
                 .await
         ),
-        4
+        14
     );
     assert_eq!(count(s.json("/api/overview?has_location=true").await), 5);
 }
@@ -975,7 +970,7 @@ async fn facet_counts_match_search_totals() {
         let counts = &v["counts"];
         let total = s.json(&format!("/api/search?{case}")).await["total"].clone();
         assert_eq!(counts["total"], total, "total: {case:?}");
-        for key in ["network", "region", "type", "status", "service"] {
+        for key in ["network", "region", "type", "service", "obsidian"] {
             // The case's other parameters, minus this facet's own.
             let rest: Vec<&str> = case
                 .split('&')
@@ -1407,24 +1402,69 @@ async fn overview_firm_size_and_prospects_by_advisers() {
         assert!(fs["by_network"].as_array().unwrap().len() <= 10);
         let rules = v["best_prospects"]["rules"].as_array().unwrap();
         assert_eq!(rules.len(), 4, "{q}");
-        assert_eq!(
-            rules[3], "2 or more advisers (FCA Register; firms only, not networks)",
-            "{q}"
-        );
+        assert_eq!(rules[3], "2 or more advisers (FCA Register)", "{q}");
     }
 
-    // Best prospects with adviser data: directly authorised, pure, a phone,
-    // 2+ advisers; most advisers first.
+    // Best prospects with adviser data: AR or DA (not a network), pure, a
+    // phone, 2+ advisers; most advisers first.
     let v = s.json("/api/overview").await;
-    let expected: i64 = query_one(
-        &s.db,
-        "SELECT COUNT(*) FROM firm f
-         WHERE type = 'Directly authorised' AND advice_focus = 'pure' AND client_facing_count >= 2
-           AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
+    let count_type = |types: &str| -> i64 {
+        query_one(
+            &s.db,
+            &format!(
+                "SELECT COUNT(*) FROM firm f
+                 WHERE type IN ({types}) AND is_network = 0 AND advice_focus = 'pure' AND client_facing_count >= 2
+                   AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')"
+            ),
+        )
+    };
+    let (da, ar) = (
+        count_type("'Directly authorised'"),
+        count_type("'Appointed Representative'"),
     );
+    let expected = da + ar;
     let bp = &v["best_prospects"];
-    assert!(expected > 0);
+    assert!(da > 0 && ar > 0, "fixture has both: {da} DA, {ar} AR");
     assert_eq!(bp["count"], expected);
+    assert_eq!(bp["by_type"], serde_json::json!({ "da": da, "ar": ar }));
+    // The switch: only DAs or only ARs, with the type and an AR's network.
+    for (t, n, label) in [("da", da, "DA"), ("ar", ar, "AR")] {
+        let p = s.json(&format!("/api/prospects?prospect_type={t}")).await;
+        assert_eq!(p["count"], n, "{t}");
+        assert_eq!(p["prospect_type"], t);
+        assert!(
+            p["top"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["type"] == label),
+            "{t}"
+        );
+        assert_eq!(
+            p["by_type"], bp["by_type"],
+            "{t}: counts don't depend on the switch"
+        );
+    }
+    let ars = s.json("/api/prospects?prospect_type=ar").await;
+    assert!(
+        ars["top"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["network"]["frn"].is_string())
+    );
+    assert!(
+        bp["top"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["type"] == "DA")
+            .all(|r| r["network"].is_null())
+    );
+    assert_eq!(
+        s.get("/api/prospects?prospect_type=network").await.status(),
+        400
+    );
     assert_eq!(bp["by_advisers"], true);
     assert_eq!(bp["filter"], serde_json::json!({ "prospects": true }));
     let top = bp["top"].as_array().unwrap();
@@ -1467,7 +1507,7 @@ async fn overview_firm_size_and_prospects_by_advisers() {
     assert_eq!(
         bp["rules"],
         serde_json::json!([
-            "Directly authorised: decides for itself, not through a network",
+            "Appointed representative or directly authorised (not a network)",
             "Pure advice: no accountancy, legal or software services",
             "Has a phone number",
         ])
@@ -1475,7 +1515,9 @@ async fn overview_firm_size_and_prospects_by_advisers() {
     assert_eq!(bp["by_advisers"], false);
     let expected: i64 = query_one(
         &real.db,
-        "SELECT COUNT(*) FROM firm f WHERE type = 'Directly authorised' AND advice_focus = 'pure'
+        "SELECT COUNT(*) FROM firm f
+         WHERE type IN ('Directly authorised', 'Appointed Representative') AND is_network = 0
+           AND advice_focus = 'pure'
            AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(c.phone) <> '')",
     );
     assert!(expected > 0);

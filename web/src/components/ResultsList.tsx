@@ -44,7 +44,7 @@ function Clip({ text, className }: { text: string | null | undefined; className?
  *  Name and Advisers toggle between their two directions (Advisers starts
  *  high to low); Location cycles A–Z → Z–A → default order. aria-sort says
  *  the current state. */
-function SortHeader({ label, asc, desc, words, first = 'asc', cycle = false, sort, onSort, className }: {
+function SortHeader({ label, asc, desc, words, first = 'asc', cycle = false, sort, onSort, className, tip }: {
   label: string
   /** The sort values for each direction, e.g. "name" / "-name". */
   asc: string
@@ -57,16 +57,23 @@ function SortHeader({ label, asc, desc, words, first = 'asc', cycle = false, sor
   sort: string
   onSort?: (s: string | null) => void
   className?: string
+  /** Hover text explaining the column. */
+  tip?: string
 }) {
   const dir = sort === asc ? 'ascending' : sort === desc ? 'descending' : null
-  if (!onSort) return <th scope="col" className={className}>{label}</th>
+  if (!onSort)
+    return (
+      <th scope="col" className={className} title={tip}>
+        {label}
+      </th>
+    )
   const start = first === 'asc' ? asc : desc
   const next =
     dir === null ? start : cycle ? (dir === 'ascending' ? desc : null) : dir === 'ascending' ? desc : asc
   const hint = next === null ? 'default order' : next === asc ? words[0] : words[1]
   return (
     <th scope="col" className={className} aria-sort={dir ?? 'none'}>
-      <button type="button" className="sort-button" onClick={() => onSort(next)} title={`Sort: ${hint}`}>
+      <button type="button" className="sort-button" onClick={() => onSort(next)} title={tip ? `${tip}\nSort: ${hint}` : `Sort: ${hint}`}>
         {label}
         <span className="sort-arrow" aria-hidden="true">
           {dir === 'ascending' ? '▲' : dir === 'descending' ? '▼' : ''}
@@ -77,6 +84,10 @@ function SortHeader({ label, asc, desc, words, first = 'asc', cycle = false, sor
 }
 
 const INFERRED = 'seed_name_inferred'
+
+/** The Advisers heading's hover text: why counts are unconfirmed, said once
+ *  rather than in every cell. */
+export const ADVISERS_TIP = 'Counted from people with a customer-facing workplace on the FCA Register.'
 
 /** The firm's network as a link (or plain text without an FRN), with a small
  *  "inferred" marker when the link was matched by name; null if none. */
@@ -152,7 +163,7 @@ function optionalCell(id: ColumnId, r: SearchResult): ReactNode {
     case 'phone':
       return <Clip text={r.phone} />
     case 'advisers':
-      return <SizeValue size={sizeOf(r.size, r.advisers)} />
+      return <SizeValue size={sizeOf(r.size, r.advisers)} noSource />
   }
 }
 
@@ -224,6 +235,7 @@ export function ResultsList({ data, nav, search, onPageStep, columns = [], densi
                     sort={current}
                     onSort={hasAdvisers ? onSort : undefined}
                     className="col-advisers"
+                    tip={ADVISERS_TIP}
                   />
                 ) : (
                   <th key={c.id} scope="col" className={`col-${c.id}`} title={c.label}>

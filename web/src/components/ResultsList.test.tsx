@@ -218,7 +218,12 @@ describe('optional columns', () => {
       [result({ size: { kind: 'firm', advisers: 6, source: 'workplace_location (unconfirmed)', source_label: 'unconfirmed', text: '6 advisers' } })],
       { columns: ['advisers'] },
     )
-    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('6 advisersunconfirmed')
+    // Just the count: the heading's tooltip says where counts come from.
+    expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('6 advisers')
+    const sizeHead = screen.getByRole('columnheader', { name: /Size/ })
+    expect(sizeHead.querySelector('[title]')?.getAttribute('title') ?? sizeHead.getAttribute('title')).toContain(
+      'Counted from people with a customer-facing workplace on the FCA Register.',
+    )
     cf.unmount()
     draw([result({ advisers: null })], { columns: ['advisers'] })
     expect(rows()[0].querySelectorAll('td')[3].textContent).toBe('Advisers: awaiting FCA Register')
@@ -299,7 +304,10 @@ describe('sorting from the headers', () => {
     expect(header(/Size/)).toHaveAttribute('aria-sort', 'descending')
     expect(header(/Size/)).toHaveTextContent('Size▼')
     expect(header(/Name/)).toHaveAttribute('aria-sort', 'none')
-    expect(within(header(/Size/)).getByRole('button')).toHaveAttribute('title', 'Sort: low to high')
+    expect(within(header(/Size/)).getByRole('button')).toHaveAttribute(
+      'title',
+      'Counted from people with a customer-facing workplace on the FCA Register.\nSort: low to high',
+    )
     fireEvent.click(within(header(/Size/)).getByRole('button'))
     expect(onSort).toHaveBeenLastCalledWith('advisers_asc')
 

@@ -13,7 +13,6 @@ const TITLES: Record<ListKey, string> = {
   network: 'Network',
   region: 'Region',
   type: 'Type',
-  status: 'Status',
   service: 'Service',
   business: 'Business',
 }

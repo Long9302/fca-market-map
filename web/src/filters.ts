@@ -5,7 +5,6 @@ export interface Filters {
   network: string[]
   region: string[]
   type: string[]
-  status: string[]
   service: string[]
   /** Advice focus: "pure" (Pure advice) or "mixed" (Advice + other services). */
   business: string[]
@@ -57,8 +56,8 @@ export const SIZE_BANDS = ['1', '2-5', '6-10', '11-50', '50+']
 /** A band label as the API gives it ("2–5") to its filter value ("2-5"). */
 export const bandValue = (band: string) => band.replace('–', '-')
 
-export type ListKey = 'network' | 'region' | 'type' | 'status' | 'service' | 'business'
-export const LIST_KEYS: ListKey[] = ['network', 'region', 'type', 'status', 'service', 'business']
+export type ListKey = 'network' | 'region' | 'type' | 'service' | 'business'
+export const LIST_KEYS: ListKey[] = ['network', 'region', 'type', 'service', 'business']
 
 /** The Business filter's options, as /api/filters lists them. */
 export const BUSINESS_LABELS: Record<string, string> = { pure: 'Pure advice', mixed: 'Advice + other services' }
@@ -67,7 +66,6 @@ export const DEFAULT_FILTERS: Filters = {
   network: [],
   region: [],
   type: [],
-  status: [],
   service: [],
   business: [],
   has_location: null,
@@ -153,7 +151,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       network: list('network').filter((v) => /^(\d+|DEMO-[A-Z0-9]+)$/i.test(v)),
       region: list('region'),
       type: list('type'),
-      status: list('status'),
+      // The regulatory status filter was dropped: old links' status= is ignored.
       service: list('service'),
       business: list('business').filter((v) => v in BUSINESS_LABELS),
       has_location: parseBool(p.get('has_location')),

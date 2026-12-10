@@ -19,7 +19,7 @@ function bp(page: number) {
   const top = LIST.slice((page - 1) * 20, page * 20)
   return {
     count: LIST.length,
-    rules: ['Directly authorised: decides for itself, not through a network', 'Has a phone number'],
+    rules: ['Appointed representative or directly authorised (not a network)', 'Has a phone number'],
     listed: top.length,
     top,
     page,
@@ -64,11 +64,10 @@ function draw(url: string) {
     if (u.pathname === '/api/filters') {
       return json({
         query: null,
-        counts: { total: 100, network: {}, region: { London: 100 }, type: {}, status: {}, service: {}, business: {} },
+        counts: { total: 100, network: {}, region: { London: 100 }, type: {}, service: {}, business: {} },
         network: [],
         region: ['London'],
         type: [],
-        status: [],
         service: [],
         business: [],
         has_location: { values: [true, false], default: null },
