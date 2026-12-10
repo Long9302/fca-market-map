@@ -674,6 +674,9 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 .overview-section-head .overview-section { margin: 0; }
 .prospects { margin-bottom: 8px; }
 .prospects-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.prospects-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 6px; }
+.prospects-tools .pager { margin-left: auto; }
+.prospects-all { font-size: 12.5px; }
 .prospects-count { margin: 0; color: var(--muted); }
 .prospects-count .tile-value { color: var(--text); margin-right: 4px; }
 .prospect-rules { margin: 8px 0 10px; padding-left: 18px; color: var(--muted); font-size: 12.5px; columns: 2 280px; }

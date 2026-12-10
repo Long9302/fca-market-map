@@ -66,6 +66,17 @@ export function useOverview(filters: Filters, enabled = true) {
   })
 }
 
+/** One page (20) of the overview's best prospects for the filters. */
+export function useProspects(filters: Filters, page: number) {
+  const params = toParams('', filters)
+  if (page > 1) params.set('page', String(page))
+  return useQuery({
+    queryKey: ['prospects', params.toString()],
+    queryFn: ({ signal }) => api.prospects(params, signal),
+    placeholderData: keepPreviousData,
+  })
+}
+
 /** Firms passing the filters (no search text): what export and the map use. */
 export function useFilteredTotal(filters: Filters): number | undefined {
   return useFilterOptions('', filters).data?.counts.total

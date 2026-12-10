@@ -235,6 +235,12 @@ export interface BestProspects {
   top: Prospect[]
   by_advisers: boolean
   filter: { prospects: true }
+  /** This page (1-based) of `page_size`; `offset` firms come before it.
+   *  Missing from older servers. */
+  page?: number
+  page_size?: number
+  offset?: number
+  page_count?: number
 }
 
 /** Size by advisers (FCA client-facing count); `available: false` and

@@ -10,6 +10,10 @@ expression: "s.json(\"/api/overview?region=London\").await"
       "prospects": true
     },
     "listed": 1,
+    "offset": 0,
+    "page": 1,
+    "page_count": 1,
+    "page_size": 20,
     "rules": [
       "Directly authorised: decides for itself, not through a network",
       "Pure advice: no accountancy, legal or software services",

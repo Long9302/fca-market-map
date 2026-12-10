@@ -47,6 +47,7 @@ pub fn router(db: PathBuf, static_dir: Option<&Path>, movement_enabled: bool) ->
         .route("/api/map", get(api::map))
         .route("/api/areas", get(api::areas))
         .route("/api/overview", get(api::overview))
+        .route("/api/prospects", get(api::prospects))
         .route("/api/filters", get(api::filter_options))
         .route("/api/export.csv", get(api::export_csv))
         .route("/api/movements", get(people::movements))

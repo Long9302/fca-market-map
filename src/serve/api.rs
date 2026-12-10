@@ -753,6 +753,50 @@ pub async fn overview(
     with_db(&st, move |conn| overview_json(conn, &filters).map(Json)).await
 }
 
+/// `GET /api/prospects?filters&page=N`: one page (20, 1-based) of the
+/// overview's best prospects for the filters, as `best_prospects` in
+/// /api/overview, with `page`, `page_size`, `offset` and `page_count`.
+pub async fn prospects(
+    State(st): State<AppState>,
+    Query(pairs): Pairs,
+) -> Result<Json<Value>, ApiError> {
+    let mut page = 1;
+    let mut rest = Vec::new();
+    for (k, v) in pairs {
+        if k == "page" {
+            page = match v.trim().parse::<usize>() {
+                Ok(n) if n >= 1 => n,
+                _ => {
+                    return Err(ApiError::BadRequest(format!(
+                        "page must be a whole number from 1, got {v:?}"
+                    )));
+                }
+            };
+        } else {
+            rest.push((k, v));
+        }
+    }
+    let ApiQuery { filters, .. } = parse(&rest)?;
+    with_db(&st, move |conn| {
+        let (cond, params) = filters.sql();
+        let cte = format!("WITH sel AS (SELECT f.* FROM firm f WHERE {cond})");
+        let rows = |sql: &str| -> rusqlite::Result<Vec<Vec<Value>>> {
+            let mut stmt = conn.prepare(&format!("{cte} {sql}"))?;
+            let n = stmt.column_count();
+            stmt.query_map(params_from_iter(params.iter()), |r| {
+                (0..n).map(|i| Ok(json_value(r.get(i)?))).collect()
+            })?
+            .collect()
+        };
+        Ok(Json(people::best_prospects(
+            &rows,
+            people::has_adviser_data(conn)?,
+            page,
+        )?))
+    })
+    .await
+}
+
 fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError> {
     let (cond, params) = filters.sql();
     let cte = format!("WITH sel AS (SELECT f.* FROM firm f WHERE {cond})");
@@ -870,7 +914,7 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
         "is_demo": people::is_demo(conn)?,
         "total": total,
         "firm_size": people::firm_size(&rows)?,
-        "best_prospects": people::best_prospects(&rows, people::has_adviser_data(conn)?)?,
+        "best_prospects": people::best_prospects(&rows, people::has_adviser_data(conn)?, 1)?,
         "by_type": labelled("type", by_type),
         "network_concentration": { "linked_ars": linked_ars, "top": concentration },
         "region_by_type": region_by_type,

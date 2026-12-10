@@ -1,13 +1,15 @@
-import type { ReactNode } from 'react'
-import { useMeta, useOverview } from '../api/hooks'
+import { type ReactNode, useEffect } from 'react'
+import { useMeta, useOverview, useProspects } from '../api/hooks'
 import type { BestProspects, FirmSize, OverviewResponse } from '../api/types'
 import { ExportButton } from '../components/ExportButton'
+import { Pager } from '../components/Pager'
 import { Link } from '../components/Link'
 import { StatTiles } from '../components/StatTiles'
-import { type Filters, bandValue } from '../filters'
-import { firmPath } from '../router'
+import { type Filters, bandValue, listSearch } from '../filters'
+import { TAB_PATHS, firmPath, navigate, useLocation } from '../router'
 import { fmt, titleCase } from '../text'
 import { Bars } from './Bars'
+import { prospectsPageOf, withProspectsPage } from './prospectsPage'
 
 interface Props {
   filters: Filters
@@ -95,8 +97,24 @@ interface FilterProps {
   onFilters: (f: Filters) => void
 }
 
-function Prospects({ bp, filters }: { bp: BestProspects; filters: Filters }) {
+/** Best prospects, 20 per page. The page is in the URL (`prospects_page`);
+ *  page 1 comes with the overview, later ones from /api/prospects. */
+function Prospects({ bp: first, filters }: { bp: BestProspects; filters: Filters }) {
+  const { pathname, search } = useLocation()
+  const page = prospectsPageOf(search)
+  const paged = useProspects(filters, page)
+  // Until the page arrives: the overview's first page (or the last one shown).
+  const bp = paged.data ?? first
+  const pageSize = bp.page_size ?? 20
+  const pageCount = bp.page_count ?? Math.ceil(bp.count / pageSize)
+  const shownPage = bp.page ?? 1
+  const goTo = (p: number) => navigate(pathname + withProspectsPage(search, p), { replace: true })
+  // A page past the end (an old link, fewer prospects now): the last page.
+  useEffect(() => {
+    if (paged.data && !paged.isPlaceholderData && pageCount > 0 && page > pageCount) goTo(pageCount)
+  })
   const callList: Filters = { ...filters, prospects: true }
+  const listHref = TAB_PATHS.list + listSearch('', callList)
   return (
     <section className="panel prospects" aria-labelledby="prospects-title">
       <div className="prospects-head">
@@ -120,15 +138,18 @@ function Prospects({ bp, filters }: { bp: BestProspects; filters: Filters }) {
           <li key={r}>{r}</li>
         ))}
       </ul>
-      {bp.top.length === 0 ? (
+      {bp.count === 0 ? (
         <p className="muted small">No firms meet all {bp.rules.length} rules with these filters.</p>
       ) : (
-        <div className="table-scroll">
-          <table className="prospect-table">
-            <caption className="muted small">
-              {bp.count > bp.listed ? `First ${bp.listed} of ${fmt(bp.count)}, ` : ''}
-              {bp.by_advisers ? 'most advisers first' : 'by name'}
-            </caption>
+        <div className={paged.isPlaceholderData ? 'table-scroll stale' : 'table-scroll'}>
+          <div className="prospects-tools">
+            <span className="muted small">{bp.by_advisers ? 'Most advisers first' : 'By name'}</span>
+            <Link href={listHref} className="prospects-all">
+              View all in list
+            </Link>
+            <Pager page={shownPage} pageCount={pageCount} pageSize={pageSize} total={bp.count} onPage={goTo} what="prospects" />
+          </div>
+          <table className="prospect-table" aria-label="Best prospects">
             <thead>
               <tr>
                 <th scope="col">Firm</th>

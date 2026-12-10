@@ -1893,3 +1893,93 @@ async fn business_filter_counts_labels_and_export() {
     assert!(rows.iter().all(|r| r[col].starts_with("Advice + ")));
     assert!(rows.iter().any(|r| r[col] == "Advice + accountancy"));
 }
+
+/// Best prospects page by 20 in the overview's order: pages 1 and 2 don't
+/// overlap, every page joins up to the whole list, and the last page ends
+/// at the total. With adviser data (demo) and without (fixture).
+#[tokio::test]
+async fn prospects_pages_join_up() {
+    // The fixture plus 45 more prospects (some sharing a name, so FRN has to
+    // break ties), enough for three pages; and the demo, with adviser data.
+    let extra = Server::start().await;
+    {
+        let conn = Connection::open(&extra.db).unwrap();
+        for i in 0..45 {
+            let frn = format!("{}", 800_000 + i);
+            let name = format!("Prospect {:02}", i / 3);
+            conn.execute(
+                "INSERT INTO firm (frn, name, type, advice_focus, advice_label, source)
+                 VALUES (?1, ?2, 'Directly authorised', 'pure', 'Pure advice', 'gtm_seed')",
+                rusqlite::params![frn, name],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO firm_contact (frn, address_type, phone) VALUES (?1, 'Principal', '01632 960000')",
+                [&frn],
+            )
+            .unwrap();
+        }
+    }
+    let first = extra.json("/api/prospects").await;
+    assert!(first["count"].as_u64().unwrap() > 40, "{}", first["count"]);
+    for s in [extra, Server::start_demo().await] {
+        let first = s.json("/api/prospects").await;
+        assert_eq!(first, s.json("/api/prospects?page=1").await);
+        assert_eq!(
+            first["count"],
+            s.json("/api/overview").await["best_prospects"]["count"]
+        );
+        let count = first["count"].as_u64().unwrap() as usize;
+        let pages = first["page_count"].as_u64().unwrap() as usize;
+        assert_eq!(pages, count.div_ceil(20));
+        let mut walked: Vec<String> = Vec::new();
+        for page in 1..=pages {
+            let v = s.json(&format!("/api/prospects?page={page}")).await;
+            assert_eq!(v["page"], page as u64);
+            assert_eq!(v["offset"], ((page - 1) * 20) as u64);
+            let got = frns(&v, "top", "frn");
+            let want = if page < pages {
+                20
+            } else {
+                count - 20 * (pages - 1)
+            };
+            assert_eq!(got.len(), want, "page {page}");
+            if page == 2 {
+                assert!(
+                    got.iter().all(|f| !walked.contains(f)),
+                    "pages 1 and 2 overlap"
+                );
+            }
+            walked.extend(got);
+        }
+        // The last page ends at the total: every prospect once, none skipped.
+        assert_eq!(walked.len(), count);
+        let unique: HashSet<&String> = walked.iter().collect();
+        assert_eq!(unique.len(), count);
+        let mut all = frns(
+            &s.json("/api/search?prospects=true&page_size=200").await,
+            "results",
+            "frn",
+        );
+        let mut sorted = walked.clone();
+        all.sort();
+        sorted.sort();
+        if count <= 200 {
+            assert_eq!(sorted, all);
+        }
+        // Past the end: empty, same count. A bad page is a 400.
+        let past = s.json(&format!("/api/prospects?page={}", pages + 1)).await;
+        assert_eq!(frns(&past, "top", "frn").len(), 0);
+        assert_eq!(past["count"], count as u64);
+        for bad in ["page=0", "page=x", "bogus=1"] {
+            assert_eq!(
+                s.get(&format!("/api/prospects?{bad}")).await.status(),
+                400,
+                "{bad}"
+            );
+        }
+        // Filters apply.
+        let london = s.json("/api/prospects?region=London").await;
+        assert!(london["count"].as_u64().unwrap() <= count as u64);
+    }
+}

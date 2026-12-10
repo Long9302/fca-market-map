@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BestProspects, FirmSize, Meta, OverviewResponse } from '../api/types'
+import type { BestProspects, FirmSize, Meta, OverviewResponse, Prospect } from '../api/types'
 import { DEFAULT_FILTERS, type Filters } from '../filters'
 import { NO_ADVISERS_YET, OverviewTab } from './OverviewTab'
+import { prospectsPageOf, stripProspectsPage, withProspectsPage } from './prospectsPage'
 
 const RULES = [
   'Directly authorised: decides for itself, not through a network',
@@ -82,12 +83,36 @@ const meta = (advisers: number): Meta => ({
   firms_with_advisers_counted: advisers,
 })
 
-/** Serve /api/meta, /api/overview, /api/filters and the export. */
-function draw({ advisers = 0, filters = DEFAULT_FILTERS, data }: { advisers?: number; filters?: Filters; data?: unknown } = {}) {
+/** `list` as the API pages it: 20 a page, with the page fields. */
+function paged(bp: BestProspects, list: Prospect[] | undefined, page: number): BestProspects {
+  const all = list ?? bp.top
+  const count = list ? list.length : bp.count
+  const top = list ? all.slice((page - 1) * 20, page * 20) : page === 1 ? bp.top : []
+  return { ...bp, count, top, listed: top.length, page, page_size: 20, offset: (page - 1) * 20, page_count: Math.ceil(count / 20) }
+}
+
+/** Serve /api/meta, /api/overview, /api/prospects, /api/filters and the
+ *  export. `list`: every prospect, paged by /api/prospects. `at`: the page URL. */
+function draw({ advisers = 0, filters = DEFAULT_FILTERS, data, list, at = '/overview' }: {
+  advisers?: number
+  filters?: Filters
+  data?: unknown
+  list?: Prospect[]
+  at?: string
+} = {}) {
+  window.history.replaceState(null, '', at)
+  const base = () => (data as OverviewResponse | undefined) ?? overview(advisers > 0)
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://x')
     if (url.pathname === '/api/meta') return new Response(JSON.stringify(meta(advisers)))
-    if (url.pathname === '/api/overview') return new Response(JSON.stringify(data ?? overview(advisers > 0)))
+    if (url.pathname === '/api/overview') {
+      const o = base()
+      return new Response(JSON.stringify(o.best_prospects ? { ...o, best_prospects: paged(o.best_prospects, list, 1) } : o))
+    }
+    if (url.pathname === '/api/prospects') {
+      const bp = base().best_prospects ?? prospects(advisers > 0)
+      return new Response(JSON.stringify(paged(bp, list, Number(url.searchParams.get('page') ?? 1))))
+    }
     if (url.pathname === '/api/filters') return new Response(JSON.stringify({ counts: { total: 25 } }))
     return new Response('frn\n', { headers: { 'content-type': 'text/csv' } })
   })
@@ -111,7 +136,10 @@ const bars = (title: string) =>
     .map((b) => b.getAttribute('aria-label')!.replace(/\. Show only.*$/, ''))
 const prospectsPanel = async () => (await screen.findByText('Best prospects')).closest('section')!
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
 
 describe('sections', () => {
   it('headline tiles, then who to call, firm size, where and networks, in that order', async () => {
@@ -172,7 +200,8 @@ describe('who to call', () => {
     ])
     expect(within(rows[0]).getByRole('link', { name: 'Oak Wealth Ltd' })).toHaveAttribute('href', '/firm/111')
     expect(within(rows[0]).getByRole('link', { name: '0113 496 0000' })).toHaveAttribute('href', 'tel:01134960000')
-    expect(panel).toHaveTextContent('First 2 of 25, by name')
+    expect(panel).toHaveTextContent('By name')
+    expect(within(panel).getByRole('navigation', { name: 'Prospects pages' })).toHaveTextContent('1–20 of 25')
   })
 
   it('with adviser data: the advisers rule and column, most advisers first', async () => {
@@ -186,7 +215,7 @@ describe('who to call', () => {
       '9',
       '0113 496 0000',
     ])
-    expect(panel).toHaveTextContent('First 2 of 25, most advisers first')
+    expect(panel).toHaveTextContent('Most advisers first')
   })
 
   it('"Export call list" exports exactly the prospects, with the current filters', async () => {
@@ -247,5 +276,87 @@ describe('where and networks: firm counts', () => {
     expect(bars('Member firms by network (top 10)')).toEqual(["St. James's Place: 30 firms", 'Sense Network: 20 firms'])
     fireEvent.click(within(chart('Member firms by network (top 10)')).getByRole('button', { name: /^Sense Network/ }))
     expect(onFilters).toHaveBeenLastCalledWith({ ...DEFAULT_FILTERS, network: ['465124'] })
+  })
+})
+
+describe('paging best prospects', () => {
+  // 45 prospects by name: three pages (20, 20, 5).
+  const LIST: Prospect[] = Array.from({ length: 45 }, (_, i) => ({
+    frn: String(700000 + i),
+    name: `Firm ${String(i).padStart(2, '0')}`,
+    town: null,
+    region: 'London',
+    advisers: null,
+    phone: '020 7946 0000',
+  }))
+  const pager = () => screen.getByRole('navigation', { name: 'Prospects pages' })
+  const button = (name: string) => within(pager()).getByRole('button', { name })
+  const firms = () =>
+    within(screen.getByRole('table', { name: 'Best prospects' }))
+      .getAllByRole('link')
+      .filter((a) => a.getAttribute('href')?.startsWith('/firm/'))
+      .map((a) => a.textContent)
+
+  it('20 a page: pages 1 and 2 do not overlap, and the last page ends at the total', async () => {
+    draw({ list: LIST })
+    await waitFor(() => expect(pager()).toHaveTextContent('1–20 of 45'))
+    expect(button('First page of prospects')).toBeDisabled()
+    expect(button('Previous page of prospects')).toBeDisabled()
+    const page1 = firms()
+    expect(page1).toEqual(LIST.slice(0, 20).map((p) => p.name))
+
+    fireEvent.click(button('Next page of prospects'))
+    expect(window.location.search).toBe('?prospects_page=2')
+    await waitFor(() => expect(pager()).toHaveTextContent('21–40 of 45'))
+    const page2 = firms()
+    expect(page2).toHaveLength(20)
+    expect(page2.filter((n) => page1.includes(n))).toEqual([])
+    expect(page2[0]).toBe('Firm 20')
+
+    fireEvent.click(button('Last page of prospects'))
+    await waitFor(() => expect(pager()).toHaveTextContent('41–45 of 45'))
+    expect(firms()).toEqual(['Firm 40', 'Firm 41', 'Firm 42', 'Firm 43', 'Firm 44'])
+    expect(button('Next page of prospects')).toBeDisabled()
+    expect(button('Last page of prospects')).toBeDisabled()
+    // Together: every prospect once, in order.
+    expect([...page1, ...page2, ...firms()]).toEqual(LIST.map((p) => p.name))
+
+    fireEvent.click(button('First page of prospects'))
+    expect(window.location.search).toBe('')
+    await waitFor(() => expect(pager()).toHaveTextContent('1–20 of 45'))
+  })
+
+  it('a shared link opens on its page; a page past the end goes to the last', async () => {
+    draw({ list: LIST, at: '/overview?region=London&prospects_page=2' })
+    await waitFor(() => expect(pager()).toHaveTextContent('21–40 of 45'))
+    act(() => window.history.replaceState(null, '', '/overview?prospects_page=9'))
+    act(() => window.dispatchEvent(new PopStateEvent('popstate')))
+    await waitFor(() => expect(window.location.search).toBe('?prospects_page=3'))
+    await waitFor(() => expect(pager()).toHaveTextContent('41–45 of 45'))
+  })
+
+  it('the buttons are keyboard buttons with labels', async () => {
+    draw({ list: LIST })
+    await waitFor(() => expect(pager()).toHaveTextContent('1–20 of 45'))
+    const next = button('Next page of prospects')
+    expect(next.tagName).toBe('BUTTON')
+    expect(next).toHaveAttribute('type', 'button')
+    next.focus()
+    expect(next).toHaveFocus()
+  })
+
+  it('"View all in list" opens Search with the Best prospects filter (and the current filters)', async () => {
+    draw({ list: LIST, filters: { ...DEFAULT_FILTERS, region: ['London'] } })
+    const link = await screen.findByRole('link', { name: 'View all in list' })
+    expect(link).toHaveAttribute('href', '/?region=London&prospects=true')
+  })
+
+  it('the page is not a filter: it is read, written and stripped on its own', () => {
+    expect(prospectsPageOf('?prospects_page=3')).toBe(3)
+    expect(prospectsPageOf('?prospects_page=0')).toBe(1)
+    expect(prospectsPageOf('?prospects_page=x')).toBe(1)
+    expect(withProspectsPage('?region=London', 2)).toBe('?region=London&prospects_page=2')
+    expect(withProspectsPage('?region=London&prospects_page=2', 1)).toBe('?region=London')
+    expect(stripProspectsPage('?prospects_page=4')).toBe('')
   })
 })

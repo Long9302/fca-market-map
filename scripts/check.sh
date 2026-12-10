@@ -376,6 +376,30 @@ else
     check "best prospects: 3 rules, no size rule while there are no adviser counts" \
         "Directly authorised: decides for itself, not through a network|Pure advice: no accountancy, legal or software services|Has a phone number" \
         "$(json "$TMP/bp.json" "'|'.join(d['best_prospects']['rules'])")"
+    # Paging (/api/prospects, 20 a page): every page in turn joins up to the
+    # call-list export's firms, each once; the last page ends at the total.
+    check "best prospects pages: count, pages, walked, unique, last page, = export" \
+        "$EXP_PROSPECTS $(( (EXP_PROSPECTS + 19) / 20 )) $EXP_PROSPECTS $EXP_PROSPECTS $(( EXP_PROSPECTS - 20 * ((EXP_PROSPECTS + 19) / 20 - 1) )) same" \
+        "$(fetch "/api/prospects" "$TMP/p1.json" >/dev/null
+           pages=$(json "$TMP/p1.json" "d['page_count']")
+           : > "$TMP/pw.txt"
+           for p in $(seq 1 "$pages"); do
+               fetch "/api/prospects?page=$p" "$TMP/pp.json" >/dev/null
+               json "$TMP/pp.json" "'\n'.join(t['frn'] for t in d['top'])" >> "$TMP/pw.txt"
+           done
+           python3 -c "
+import csv, json
+walked = [l for l in open('$TMP/pw.txt').read().split('\n') if l]
+last = json.load(open('$TMP/pp.json'))
+exported = [r[0] for r in list(csv.reader(open('$TMP/bp.csv')))[1:]]
+print(json.load(open('$TMP/p1.json'))['count'], $pages, len(walked), len(set(walked)), len(last['top']),
+      'same' if sorted(walked) == sorted(exported) else 'differs')")"
+    check "best prospects pages 1 and 2 don't overlap; page 1 = the overview's list" "0 yes" \
+        "$(fetch "/api/prospects?page=2" "$TMP/p2.json" >/dev/null; python3 -c "
+import json
+a, b, o = (json.load(open(f)) for f in ('$TMP/p1.json', '$TMP/p2.json', '$TMP/bp.json'))
+fa = [t['frn'] for t in a['top']]; fb = [t['frn'] for t in b['top']]
+print(len(set(fa) & set(fb)), 'yes' if fa == [t['frn'] for t in o['best_prospects']['top']] else 'no')")"
     check "best prospects: top 20 listed, each with a phone" "20 0" \
         "$(json "$TMP/bp.json" "len(d['best_prospects']['top'])") $(json "$TMP/bp.json" "sum(1 for p in d['best_prospects']['top'] if not p['phone'])")"
     check "advisers unavailable on the real database: no firm size block yet" "0 {'available': False, 'known': 0}" \

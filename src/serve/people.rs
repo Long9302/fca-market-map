@@ -478,7 +478,7 @@ pub const ADVISER_BANDS: [(&str, i64, i64); 5] = [
     ("50+", 51, i64::MAX),
 ];
 
-/// Best prospects listed in the overview (the rest are in the export).
+/// Best prospects per page in the overview's table (all are in the export).
 pub const PROSPECTS_LISTED: usize = 20;
 
 type Rows<'a> = &'a dyn Fn(&str) -> rusqlite::Result<Vec<Vec<Value>>>;
@@ -550,9 +550,11 @@ pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
 }
 
 /// The overview's `best_prospects` among `sel` (the `prospects` filter's
-/// rule): the count, the rules in words and the first PROSPECTS_LISTED,
-/// most advisers first once adviser data exists, else by name.
-pub fn best_prospects(rows: Rows, advisers: bool) -> rusqlite::Result<Value> {
+/// rule): the count, the rules in words and one page (1-based) of
+/// PROSPECTS_LISTED, most advisers first once adviser data exists, else by
+/// name. FRN breaks ties, so pages never overlap or skip firms; a page past
+/// the end is empty.
+pub fn best_prospects(rows: Rows, advisers: bool, page: usize) -> rusqlite::Result<Value> {
     let prospect = prospect_sql();
     let count = rows(&format!("SELECT COUNT(*) FROM sel f WHERE {prospect}"))?[0][0]
         .as_i64()
@@ -562,13 +564,14 @@ pub fn best_prospects(rows: Rows, advisers: bool) -> rusqlite::Result<Value> {
     } else {
         "f.name, f.frn"
     };
+    let offset = (page.max(1) - 1).saturating_mul(PROSPECTS_LISTED);
     let top: Vec<Value> = rows(&format!(
         "SELECT f.frn, f.name, c.town, f.region, f.client_facing_count,
                 (SELECT pc.phone FROM firm_contact pc
                  WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1)
          FROM sel f LEFT JOIN firm_contact c
            ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
-         WHERE {prospect} ORDER BY {order} LIMIT {PROSPECTS_LISTED}"
+         WHERE {prospect} ORDER BY {order} LIMIT {PROSPECTS_LISTED} OFFSET {offset}"
     ))?
     .into_iter()
     .map(|r| {
@@ -586,6 +589,8 @@ pub fn best_prospects(rows: Rows, advisers: bool) -> rusqlite::Result<Value> {
     }
     Ok(
         json!({ "count": count, "rules": rules, "listed": top.len(), "top": top,
+               "page": page.max(1), "page_size": PROSPECTS_LISTED, "offset": offset,
+               "page_count": (count.max(0) as usize).div_ceil(PROSPECTS_LISTED),
                "by_advisers": advisers, "filter": { "prospects": true } }),
     )
 }
