@@ -2367,55 +2367,16 @@ async fn seed_version_has_no_people_or_network_changes() {
 }
 
 #[tokio::test]
-async fn broken_link_reports_go_to_a_local_csv() {
+async fn no_broken_link_report_endpoints() {
     let s = Server::start().await;
-    let post = |body: serde_json::Value| {
-        s.http
-            .post(format!("{}/api/link-reports", s.base))
-            .json(&body)
-            .send()
-    };
-    // Nothing reported yet: the header alone.
-    let csv = s.get("/api/link-reports.csv").await.text().await.unwrap();
-    assert_eq!(csv.trim(), "reported_at,frn,firm_name,url,homepage");
-
-    let r = post(serde_json::json!({ "frn": "900001", "url": "https://acme-wealth.example" }))
+    let post = s
+        .http
+        .post(format!("{}/api/link-reports", s.base))
+        .json(&serde_json::json!({ "frn": "900001", "url": "https://acme-wealth.example" }))
+        .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 201);
-    assert_eq!(r.json::<Value>().await.unwrap()["reports"], 1);
-    // Only a website stored for that firm, and only a known firm.
-    for (body, status) in [
-        (
-            serde_json::json!({ "frn": "900001", "url": "https://elsewhere.example" }),
-            400,
-        ),
-        (
-            serde_json::json!({ "frn": "123", "url": "https://acme-wealth.example" }),
-            404,
-        ),
-        (
-            serde_json::json!({ "frn": "../x", "url": "https://acme-wealth.example" }),
-            400,
-        ),
-    ] {
-        assert_eq!(post(body).await.unwrap().status(), status);
-    }
-
-    let path = s.db.with_file_name("link-reports.csv");
-    assert!(path.exists(), "next to the database (data/ in use)");
-    let csv = s.get("/api/link-reports.csv").await.text().await.unwrap();
-    let mut rows = csv::Reader::from_reader(csv.as_bytes());
-    let rows: Vec<csv::StringRecord> = rows.records().map(Result::unwrap).collect();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(
-        (&rows[0][1], &rows[0][2], &rows[0][3], &rows[0][4]),
-        (
-            "900001",
-            "Acme Wealth Ltd",
-            "https://acme-wealth.example",
-            "https://acme-wealth.example"
-        )
-    );
-    assert!(rows[0][0].ends_with('Z'));
+    assert!(post.status().is_client_error(), "{}", post.status());
+    assert_eq!(s.get("/api/link-reports.csv").await.status(), 404);
+    assert!(!s.db.with_file_name("link-reports.csv").exists());
 }

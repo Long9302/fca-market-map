@@ -38,7 +38,7 @@ function valueOf(label: string): HTMLElement {
 }
 
 const renderWebsite = (website: string | null, name: string | null = NAME) =>
-  render(<ContactSection contacts={[contact(website)]} frn="467720" firmName={name} />)
+  render(<ContactSection contacts={[contact(website)]} firmName={name} />)
 
 const renderLinkedIn = (linkedin: string | null, name: string | null = NAME) =>
   render(<SeedEstimatesSection seed={seed(linkedin)} firmName={name} />)
@@ -82,11 +82,6 @@ describe('website link', () => {
     const link = within(valueOf('Website')).getByRole('link')
     expect(link).toHaveTextContent('Website ↗')
     expect(link).toHaveAccessibleName('Firm website, opens in a new tab')
-  })
-
-  it('offers "Report a broken link"', () => {
-    renderWebsite(WEBSITE)
-    expect(within(valueOf('Website')).getByRole('button', { name: 'Report a broken link' })).toBeInTheDocument()
   })
 })
 
@@ -147,7 +142,6 @@ describe('values that are not links are plain text', () => {
     expect(within(dd).queryByRole('link')).toBeNull()
     expect(dd.querySelector('a')).toBeNull()
     expect(dd).toHaveTextContent(value)
-    expect(within(dd).queryByRole('button', { name: 'Report a broken link' })).toBeNull()
   })
 
   it.each([...bad, 'www.example.com', 'example.com', 'linkedin.com/company/abvision-inc'])('LinkedIn %s', (value) => {
@@ -263,5 +257,15 @@ describe('names with & and apostrophes', () => {
     const link = within(valueOf('LinkedIn')).getByRole('link')
     expect(link.firstChild?.textContent).toBe(`${name} on LinkedIn`)
     expect(link.textContent).not.toContain('&amp;')
+  })
+})
+
+describe('no broken-link reporting', () => {
+  it('the website row has the link and nothing else', () => {
+    renderWebsite(WEBSITE)
+    const dd = valueOf('Website')
+    expect(within(dd).queryByRole('button')).toBeNull()
+    expect(dd).not.toHaveTextContent(/report/i)
+    expect(within(dd).getAllByRole('link')).toHaveLength(1)
   })
 })

@@ -73,8 +73,7 @@ export interface WebsiteTarget {
  * A stored website as a link to its homepage. Accepts an http(s) URL or a
  * domain without a scheme, with or without a path ("www.isio.com",
  * "isio.com/contact"); a missing scheme becomes https://. Anything else
- * (javascript:, ftp:, free text) is null and shown as plain text. Same rule
- * as `homepage` in src/serve/links.rs.
+ * (javascript:, ftp:, free text) is null and shown as plain text.
  */
 export function websiteTarget(raw: string): WebsiteTarget | null {
   const full = raw.trim()

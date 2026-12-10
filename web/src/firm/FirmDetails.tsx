@@ -23,7 +23,7 @@ export function FirmDetails({ firm, nearby = false }: { firm: Firm; nearby?: boo
       <BriefActions firm={firm} />
       <TalkingPoints firm={firm} />
       <SalesSnapshot firm={firm} />
-      <ContactSection contacts={firm.contacts} frn={firm.frn} firmName={firm.name} />
+      <ContactSection contacts={firm.contacts} firmName={firm.name} />
       <LocationSection firm={firm} />
       {nearby && <NearbySection firm={firm} />}
       <BusinessSection firm={firm} />

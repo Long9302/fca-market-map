@@ -7,7 +7,6 @@
 mod api;
 mod changes;
 pub mod filters;
-mod links;
 mod nearby;
 mod people;
 mod person;
@@ -57,8 +56,6 @@ pub fn router(db: PathBuf, static_dir: Option<&Path>, movement_enabled: bool) ->
         .route("/api/filters", get(api::filter_options))
         .route("/api/export.csv", get(api::export_csv))
         .route("/api/people.csv", get(person::people_csv))
-        .route("/api/link-reports", axum::routing::post(links::report))
-        .route("/api/link-reports.csv", get(links::reports_csv))
         .route("/api/people/{irn}", get(person::person))
         .route("/api/movements", get(people::movements))
         .route("/api/movements/summary", get(people::movements_summary))
