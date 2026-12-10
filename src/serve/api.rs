@@ -1184,7 +1184,10 @@ pub async fn filter_options(
             "network": networks,
             "region": distinct("SELECT DISTINCT region FROM firm WHERE region IS NOT NULL ORDER BY 1")?,
             "type": distinct("SELECT DISTINCT type FROM firm WHERE type IS NOT NULL ORDER BY 1")?,
-            "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?,
+            "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?
+                .into_iter()
+                .filter(|s| !super::filters::is_hidden_service(s))
+                .collect::<Vec<_>>(),
             // Advice focus: Pure advice / Advice + other services.
             "business": [
                 { "value": "pure", "label": "Pure advice" },
@@ -1247,8 +1250,10 @@ pub fn facet_counts(
         let mut rows = stmt.query(params_from_iter(params))?;
         while let Some(r) = rows.next()? {
             let frn: String = r.get(0)?;
-            if keep(&frn) {
-                *counts.entry(r.get(1)?).or_default() += 1;
+            let value: String = r.get(1)?;
+            if keep(&frn) && !(facet == Facet::Service && super::filters::is_hidden_service(&value))
+            {
+                *counts.entry(value).or_default() += 1;
             }
         }
         out.insert(facet.key().into(), json!(counts));

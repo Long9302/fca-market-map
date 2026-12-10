@@ -2975,3 +2975,70 @@ async fn checkins_list_due_customers_only() {
     assert_eq!(s.get("/api/checkins?window=0").await.status(), 400);
     assert_eq!(s.get("/api/checkins?window=x").await.status(), 400);
 }
+
+// ---- the Other service ----
+
+#[tokio::test]
+async fn other_service_is_hidden_but_kept() {
+    let s = Server::start().await;
+    let conn = Connection::open(&s.db).unwrap();
+    let frns: Vec<String> = conn
+        .prepare("SELECT frn FROM firm WHERE is_network = 0 ORDER BY frn LIMIT 2")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for frn in &frns {
+        conn.execute(
+            "INSERT OR IGNORE INTO firm_service (frn, service) VALUES (?1, 'OTHER')",
+            [frn],
+        )
+        .unwrap();
+    }
+    // Not a Service option or count.
+    let v = s.json("/api/filters").await;
+    let options: Vec<&str> = v["service"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o.as_str().unwrap())
+        .collect();
+    assert!(
+        !options.contains(&"OTHER") && !options.is_empty(),
+        "{options:?}"
+    );
+    assert!(v["counts"]["service"].get("OTHER").is_none());
+    // An old link's service=OTHER is ignored (any case), alone or with others.
+    let all = s.json("/api/search").await["total"].clone();
+    for q in ["service=OTHER", "service=other", "service=%20OTHER%20"] {
+        assert_eq!(
+            s.json(&format!("/api/search?{q}")).await["total"],
+            all,
+            "{q}"
+        );
+    }
+    let adv = s.json("/api/search?service=ADVISORY").await["total"].clone();
+    assert_eq!(
+        s.json("/api/search?service=ADVISORY&service=OTHER").await["total"],
+        adv
+    );
+    assert_eq!(s.get("/api/export.csv?service=OTHER").await.status(), 200);
+    // Kept in the data: the firm page's data still lists it (the page hides it).
+    let firm = s.json(&format!("/api/firms/{}", frns[0])).await;
+    assert!(
+        firm["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x == "OTHER")
+    );
+    let n: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM firm_service WHERE service = 'OTHER'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 2);
+}

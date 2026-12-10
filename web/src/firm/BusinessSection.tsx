@@ -2,7 +2,7 @@ import type { Firm, FirmPeople, Permission } from '../api/types'
 import { Link } from '../components/Link'
 import { Dot } from '../components/StatusDot'
 import { firmPath } from '../router'
-import { fmt, serviceLabel } from '../text'
+import { fmt, servicesText } from '../text'
 import { NotCollected, Row, Rows, Section, Known } from './Section'
 
 const members = (n: number) => `${fmt(n)} ${n === 1 ? 'member' : 'members'}`
@@ -45,7 +45,7 @@ export function BusinessSection({ firm }: { firm: Firm }) {
         <Row label="Network">
           <NetworkValue firm={firm} />
         </Row>
-        <Row label="Services"><Known>{firm.services.map(serviceLabel).join(' · ')}</Known></Row>
+        <Row label="Services"><Known>{servicesText(firm.services)}</Known></Row>
         {firm.people ? (
           <PeopleRows people={firm.people} />
         ) : (

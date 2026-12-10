@@ -8,6 +8,18 @@ use super::people::ADVISER_BANDS;
 use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
+/// Services kept in the database and CSV exports but never shown in the
+/// app (the seed's catch-all "Other"): not a Service filter option or count,
+/// and ignored in a link's service=. The front end hides them too
+/// (web/src/text.ts HIDDEN_SERVICES).
+pub const HIDDEN_SERVICES: [&str; 1] = ["OTHER"];
+
+pub fn is_hidden_service(code: &str) -> bool {
+    HIDDEN_SERVICES
+        .iter()
+        .any(|h| h.eq_ignore_ascii_case(code.trim()))
+}
+
 /// Query keys accepted as filters. `q` is also allowed (search only).
 pub const FILTER_KEYS: [&str; 12] = [
     "network",
@@ -120,6 +132,9 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "type" => f.firm_type.push(value.to_string()),
             // The regulatory status filter was dropped; old links still work.
             "status" => {}
+            // Hidden services (Other) aren't offered: old links' service=OTHER
+            // is ignored.
+            "service" if is_hidden_service(value) => {}
             "service" => f.service.push(value.to_string()),
             "business" => match value {
                 "pure" | "mixed" => f.business.push(value.to_string()),

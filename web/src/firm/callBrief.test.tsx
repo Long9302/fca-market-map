@@ -5,6 +5,9 @@ import type { Contact, Firm, NearbyResponse } from '../api/types'
 import { crmLines, crmText, detailsText, summary, telHref } from './brief'
 import { FirmDetails } from './FirmDetails'
 import { RULES, talkingPoints } from './talkingPointRules'
+import { ChipFacet } from '../facets/ChipFacet'
+import { fromSearch } from '../filters'
+import { servicesText, visibleServices } from '../text'
 
 function contact(over: Partial<Contact> = {}): Contact {
   return { address_type: null, address_lines: null, town: null, postcode: null, phone: null, email: null, website: null, contact_name: null, ...over }
@@ -342,5 +345,45 @@ describe('nearby', () => {
     const fetch = draw(firm({ has_location: false, latitude: null, longitude: null }))
     expect(screen.queryByRole('heading', { name: 'Nearby' })).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Other service is hidden', () => {
+  const servicesRow = () => screen.getByText('Services').closest('div')!.parentElement!
+
+  it('is left out of the Services list, the summary and talking points', () => {
+    render(<FirmDetails firm={DA} />)
+    expect(screen.getByText('Advisory · Investment · Mortgages · Retirement planning')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\bOther\b/)
+    expect(summary(DA)).not.toMatch(/\bother\b/i)
+    expect(talkingPoints(DA).map((p) => p.fact).join(' ')).not.toMatch(/\bOther\b/)
+  })
+
+  it('"Not specified" when Other is the only service; nothing listed when there are none', () => {
+    const { unmount } = render(<FirmDetails firm={firm({ services: ['OTHER'] })} />)
+    expect(screen.getByText('Not specified')).toBeInTheDocument()
+    unmount()
+    render(<FirmDetails firm={firm({ services: [] })} />)
+    expect(screen.queryByText('Not specified')).toBeNull()
+    expect(servicesRow()).toBeTruthy()
+  })
+})
+
+describe('Other in filters', () => {
+  it('an old link\'s service=OTHER is ignored; other services stay', () => {
+    expect(fromSearch('?service=OTHER').filters.service).toEqual([])
+    expect(fromSearch('?service=OTHER&service=MORTGAGES').filters.service).toEqual(['MORTGAGES'])
+  })
+
+  it('the Service chips never offer Other', () => {
+    render(<ChipFacet title="Service" options={['ADVISORY', 'OTHER', 'MORTGAGES']} counts={{ ADVISORY: 3, OTHER: 9, MORTGAGES: 1 }} selected={[]} onChange={() => {}} />)
+    expect(screen.getAllByRole('button', { pressed: false }).map((b) => b.textContent)).toEqual(['Advisory3', 'Mortgages1'])
+  })
+
+  it('helpers', () => {
+    expect(visibleServices(['ADVISORY', 'OTHER'])).toEqual(['ADVISORY'])
+    expect(servicesText(['OTHER'])).toBe('Not specified')
+    expect(servicesText([])).toBe('')
+    expect(servicesText(['OTHER', 'INVESTMENT'])).toBe('Investment')
   })
 })

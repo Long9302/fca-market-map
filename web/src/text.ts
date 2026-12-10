@@ -1,5 +1,23 @@
 // Display text shared across the app.
 
+/** Services kept in the data (and CSV exports) but never shown in the app:
+ *  the seed's catch-all "Other" says nothing useful. The server leaves
+ *  them out of the Service filter too (serve::filters::HIDDEN_SERVICES). */
+export const HIDDEN_SERVICES: ReadonlySet<string> = new Set(['OTHER'])
+
+/** The services to show, in the given order. */
+export function visibleServices(codes: readonly string[]): string[] {
+  return codes.filter((c) => !HIDDEN_SERVICES.has(c))
+}
+
+/** A firm's Services line: "Advisory · Investment"; "Not specified" when
+ *  it lists only hidden ones (Other); "" when it lists none. */
+export function servicesText(codes: readonly string[]): string {
+  const shown = visibleServices(codes)
+  if (shown.length) return shown.map(serviceLabel).join(' · ')
+  return codes.length ? 'Not specified' : ''
+}
+
 /** "RETIREMENT_PLANNING" → "Retirement planning". */
 export function serviceLabel(code: string): string {
   const words = code.replaceAll('_', ' ').trim().toLowerCase()

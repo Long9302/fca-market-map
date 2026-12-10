@@ -3,6 +3,7 @@
 // applies only when the data says so. Edit, add or remove rules here.
 
 import type { Firm } from '../api/types'
+import { visibleServices } from '../text'
 
 export interface TalkingPoint {
   /** The fact from the data, e.g. "Offers mortgages". */
@@ -18,7 +19,7 @@ interface Rule {
   say: string
 }
 
-const offers = (code: string, fact: string) => (f: Firm) => (f.services.includes(code) ? fact : null)
+const offers = (code: string, fact: string) => (f: Firm) => (visibleServices(f.services).includes(code) ? fact : null)
 
 export const RULES: Rule[] = [
   { id: 'mortgages', fact: offers('MORTGAGES', 'Offers mortgages'), say: 'Mention the mortgage advice workflow.' },

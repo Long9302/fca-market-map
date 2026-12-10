@@ -3,7 +3,7 @@
 // anything unknown is left out, never guessed.
 
 import type { Contact, Firm } from '../api/types'
-import { serviceLabel, titleCase } from '../text'
+import { serviceLabel, titleCase, visibleServices } from '../text'
 import { registerSearchUrl } from './register'
 import { websiteTarget } from './urls'
 
@@ -97,7 +97,7 @@ const networkName = (firm: Firm) => clean(firm.network?.name) ?? clean(firm.seed
  *  based in …". Unknown parts are skipped; null when nothing is known. */
 export function summary(firm: Firm): string | null {
   const place = placeText(firm)
-  const offering = andList(summaryServices(firm.services))
+  const offering = andList(summaryServices(visibleServices(firm.services)))
   const tail = offering ? `, offering ${offering}` : ''
   let head: string
   let placeWord: string

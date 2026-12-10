@@ -1,3 +1,4 @@
+import { visibleServices } from './text'
 // Filters live in the page URL's query string, using the same keys as the
 // API (/api/search, /api/map, ...), so a filtered view can be bookmarked.
 
@@ -155,7 +156,8 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       region: list('region'),
       type: list('type'),
       // The regulatory status filter was dropped: old links' status= is ignored.
-      service: list('service'),
+      // Hidden services (Other) aren't offered: old links' service=OTHER is ignored.
+      service: visibleServices(list('service')),
       business: list('business').filter((v) => v in BUSINESS_LABELS),
       has_location: parseBool(p.get('has_location')),
       advisers: bands('advisers'),

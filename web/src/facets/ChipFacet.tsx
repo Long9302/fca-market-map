@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { serviceLabel } from '../text'
+import { serviceLabel, visibleServices } from '../text'
 import { Count } from './Count'
 
 interface Props {
@@ -26,7 +26,7 @@ export function ChipFacet({ title, options, counts, selected, onChange }: Props)
         )}
       </div>
       <div className="facet-chips">
-        {options.map((o) => {
+        {visibleServices(options).map((o) => {
           const on = selected.includes(o)
           const n = counts ? (counts[o] ?? 0) : undefined
           return (

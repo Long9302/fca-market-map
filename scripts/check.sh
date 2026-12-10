@@ -56,6 +56,9 @@ seed_location_over_1km|1622
 status_network_conflict|4"
 # seed vs postcodes.io distance bands: 0-1, 1-5, 5-20, 20-100, >100 km
 EXP_BANDS="2257 1027 346 162 87"
+# The seed's catch-all "Other" service: kept in the database (and exports),
+# hidden in the app (not a Service option or count; service=OTHER ignored).
+EXP_OTHER_FIRMS=1393
 # Multiple-postcode spot checks: FRNs with / without postcodes_far_apart,
 # and a firm placed at its second listed postcode (first not found).
 FAR_APART_FRNS="1005889"
@@ -454,6 +457,12 @@ print(len(set(fa) & set(fb)), 'yes' if fa == [t['frn'] for t in o['best_prospect
         "$(json "$TMP/fb.json" "'|'.join(o['value'] + ':' + o['label'] for o in d['business'])")"
     check "search hits and firm page carry advice_focus and advice_label" "yes yes" \
         "$(json "$TMP/s.json" "'yes' if all(r['advice_focus'] == 'mixed' and r['advice_label'].startswith('Advice + ') for r in d['results']) else 'no'") $(fetch "/api/firms/$SEED_EXTRA_FRN" "$TMP/f.json" >/dev/null; json "$TMP/f.json" "'yes' if d['advice_focus'] in ('pure', 'mixed') and d['advice_label'] else 'no'")"
+    check "Other service kept in the database (firms listing it)" "$EXP_OTHER_FIRMS" \
+        "$(q "SELECT COUNT(DISTINCT frn) FROM firm_service WHERE service = 'OTHER'")"
+    check "Other service hidden: not a Service option, not counted" "no no" \
+        "$(json "$TMP/fb.json" "'yes' if 'OTHER' in d['service'] else 'no', 'yes' if 'OTHER' in d['counts']['service'] else 'no'" | tr -d "(),'")"
+    check "old links' service=OTHER is ignored: search/overview/export/map" "$EXP_DEFAULT" \
+        "$(counts "service=OTHER")"
     check "export business column = the label" "$EXP_NON_PURE 0" \
         "$(fetch "/api/export.csv?business=mixed" "$TMP/b.csv" >/dev/null; python3 -c "
 import csv; rows = list(csv.DictReader(open('$TMP/b.csv'))); print(len(rows), sum(1 for r in rows if not r['business'].startswith('Advice + ')))")"
