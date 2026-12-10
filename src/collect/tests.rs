@@ -76,6 +76,16 @@ mod tempdir {
     }
 }
 
+fn crawler<'a>(client: &'a FcaClient, store: &'a RawStore, stop: &'a AtomicBool) -> Crawler<'a> {
+    Crawler {
+        client,
+        store,
+        stop,
+        stats: CrawlStats::default(),
+        seen_people: HashSet::new(),
+    }
+}
+
 fn saved_rows(store: &RawStore) -> Vec<(String, u16)> {
     let mut stmt = store
         .conn()
@@ -88,20 +98,43 @@ fn saved_rows(store: &RawStore) -> Vec<(String, u16)> {
 }
 
 fn data_page(items: usize) -> ResponseTemplate {
+    page_json(items, None)
+}
+
+/// A page of `items` records whose ResultInfo.Next is `next` (an absolute
+/// URL on the real register, as the API gives it).
+fn page_json(items: usize, next: Option<&str>) -> ResponseTemplate {
     let data: Vec<_> = (0..items).map(|i| serde_json::json!({ "n": i })).collect();
+    let mut info =
+        serde_json::json!({ "page": "1", "per_page": "20", "total_count": items.to_string() });
+    if let Some(n) = next {
+        info["Next"] = n.into();
+    }
     ResponseTemplate::new(200).set_body_json(serde_json::json!({
         "Status": "FSR-API-04-01-00",
-        "ResultInfo": {},
+        "ResultInfo": info,
+        "Message": "Ok",
         "Data": data,
     }))
 }
 
-fn empty_page() -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(serde_json::json!({
-        "Status": "FSR-API-04-01-11",
-        "ResultInfo": null,
-        "Data": null,
-    }))
+/// A list page with Next pointing at `pgnp=page + 1` of `list`.
+fn page_with_next(items: usize, list: &str, page: u32) -> ResponseTemplate {
+    page_json(
+        items,
+        Some(&format!(
+            "https://register.fca.org.uk/services/V0.1/{list}?pgnp={}",
+            page + 1
+        )),
+    )
+}
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/tests/fixtures/fca/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
 }
 
 /// Replies with each template in turn, then repeats the last.
@@ -128,10 +161,10 @@ impl Respond for Sequence {
     }
 }
 
-/// Mocks for one firm: fixed endpoints 200, Individuals 1 page + empty,
-/// AR 1 page + empty.
+/// Mocks for one firm: fixed endpoints 200, Individuals and AR two pages
+/// each (page 1's Next points at page 2, which has none).
 async fn mock_firm(server: &MockServer, frn: &str) {
-    for p in ["", "/Address", "/Permissions"] {
+    for p in ["", "/Address", "/Permissions", "/Names"] {
         Mock::given(method("GET"))
             .and(path(format!("/services/V0.1/Firm/{frn}{p}")))
             .respond_with(data_page(1))
@@ -142,13 +175,13 @@ async fn mock_firm(server: &MockServer, frn: &str) {
         Mock::given(method("GET"))
             .and(path(format!("/services/V0.1/Firm/{frn}/{p}")))
             .and(query_param("pgnp", "1"))
-            .respond_with(data_page(2))
+            .respond_with(page_with_next(2, &format!("Firm/{frn}/{p}"), 1))
             .mount(server)
             .await;
         Mock::given(method("GET"))
             .and(path(format!("/services/V0.1/Firm/{frn}/{p}")))
             .and(query_param("pgnp", "2"))
-            .respond_with(empty_page())
+            .respond_with(data_page(1))
             .mount(server)
             .await;
     }
@@ -216,12 +249,7 @@ async fn retries_429_then_saves_once() {
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
     let start = Instant::now();
-    let mut c = Crawler {
-        client: &client,
-        store: &store,
-        stop: &stop,
-        stats: CrawlStats::default(),
-    };
+    let mut c = crawler(&client, &store, &stop);
     let got = c.fetch("Firm/100001").await.unwrap();
     assert!(matches!(got, Fetched::Reply { status: 200, .. }));
     assert!(
@@ -250,12 +278,7 @@ async fn retries_500_500_then_saves_200() {
     let (_dir, store) = temp_store();
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
-    let mut c = Crawler {
-        client: &client,
-        store: &store,
-        stop: &stop,
-        stats: CrawlStats::default(),
-    };
+    let mut c = crawler(&client, &store, &stop);
     c.fetch("Firm/100002/Address").await.unwrap();
     assert_eq!(c.stats.errors, 0);
     assert_eq!(saved_rows(&store).len(), 1);
@@ -273,12 +296,7 @@ async fn persistent_500_is_not_saved() {
     let (_dir, store) = temp_store();
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
-    let mut c = Crawler {
-        client: &client,
-        store: &store,
-        stop: &stop,
-        stats: CrawlStats::default(),
-    };
+    let mut c = crawler(&client, &store, &stop);
     assert!(matches!(c.fetch("Firm/1").await.unwrap(), Fetched::Failed));
     assert_eq!(c.stats.errors, 1);
     assert!(
@@ -300,12 +318,7 @@ async fn saves_404_without_retry_and_skips_it_next_time() {
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
     for _ in 0..2 {
-        let mut c = Crawler {
-            client: &client,
-            store: &store,
-            stop: &stop,
-            stats: CrawlStats::default(),
-        };
+        let mut c = crawler(&client, &store, &stop);
         let got = c.fetch("Firm/999999").await.unwrap();
         assert!(matches!(got, Fetched::Reply { status: 404, .. }));
     }
@@ -325,12 +338,7 @@ async fn other_4xx_saved_not_retried_and_refetched_next_run() {
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
     for _ in 0..2 {
-        let mut c = Crawler {
-            client: &client,
-            store: &store,
-            stop: &stop,
-            stats: CrawlStats::default(),
-        };
+        let mut c = crawler(&client, &store, &stop);
         c.fetch("Firm/1").await.unwrap();
     }
     // One request per run: not retried within a run, not final across runs.
@@ -338,38 +346,74 @@ async fn other_4xx_saved_not_retried_and_refetched_next_run() {
 }
 
 #[tokio::test]
-async fn paging_stops_at_empty_page() {
+async fn paging_follows_next_and_stops_without_an_extra_request() {
     let server = MockServer::start().await;
-    for page in 1..=3 {
+    for page in 1..=2 {
         Mock::given(method("GET"))
             .and(path("/services/V0.1/Firm/100003/Individuals"))
             .and(query_param("pgnp", page.to_string()))
-            .respond_with(data_page(25))
+            .respond_with(page_with_next(20, "Firm/100003/Individuals", page))
             .expect(1)
             .mount(&server)
             .await;
     }
+    // The last page: no Next.
     Mock::given(method("GET"))
         .and(path("/services/V0.1/Firm/100003/Individuals"))
-        .and(query_param("pgnp", "4"))
-        .respond_with(empty_page())
+        .and(query_param("pgnp", "3"))
+        .respond_with(data_page(5))
         .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(query_param("pgnp", "4"))
+        .respond_with(data_page(0))
+        .expect(0)
         .mount(&server)
         .await;
     let (_dir, store) = temp_store();
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
-    let mut c = Crawler {
-        client: &client,
-        store: &store,
-        stop: &stop,
-        stats: CrawlStats::default(),
+    let mut c = crawler(&client, &store, &stop);
+    let Paged::Pages(pages) = c.fetch_paged("Firm/100003/Individuals").await.unwrap() else {
+        panic!("stopped")
     };
-    assert!(c.fetch_paged("Firm/100003/Individuals").await.unwrap());
-    assert_eq!(client.requests_made(), 4);
+    assert_eq!(pages.len(), 3);
+    assert_eq!(client.requests_made(), 3, "no request past the last page");
     let rows = saved_rows(&store);
-    assert_eq!(rows.len(), 4, "3 data pages plus the empty page");
-    assert!(rows[3].0.ends_with("Individuals?pgnp=4"));
+    assert_eq!(rows.len(), 3);
+    // Next named the real register; the requests went to the base in use.
+    assert!(rows.iter().all(|(u, _)| u.starts_with(&server.uri())));
+}
+
+#[tokio::test]
+async fn an_ar_page_with_both_lists_null_is_the_last_page() {
+    let server = MockServer::start().await;
+    // firm-ar-08.json, with a Next added: still the end of the list.
+    let body = fixture("firm-ar-08.json").replace(
+        r#""page": "1","#,
+        r#""page": "1", "Next": "https://register.fca.org.uk/services/V0.1/Firm/100004/AR?pgnp=2","#,
+    );
+    Mock::given(method("GET"))
+        .and(path("/services/V0.1/Firm/100004/AR"))
+        .and(query_param("pgnp", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(query_param("pgnp", "2"))
+        .respond_with(data_page(1))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let (_dir, store) = temp_store();
+    let client = client(&fast_config(&server));
+    let stop = AtomicBool::new(false);
+    let mut c = crawler(&client, &store, &stop);
+    assert!(c.network("100004").await.unwrap());
+    assert_eq!(client.requests_made(), 1);
+    assert_eq!(c.stats.networks, 1);
 }
 
 #[tokio::test]
@@ -377,7 +421,7 @@ async fn paging_stops_at_error_page() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(query_param("pgnp", "1"))
-        .respond_with(data_page(5))
+        .respond_with(page_with_next(5, "Firm/1/AR", 1))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -388,24 +432,334 @@ async fn paging_stops_at_error_page() {
     let (_dir, store) = temp_store();
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
-    let mut c = Crawler {
-        client: &client,
-        store: &store,
-        stop: &stop,
-        stats: CrawlStats::default(),
-    };
+    let mut c = crawler(&client, &store, &stop);
     c.fetch_paged("Firm/1/AR").await.unwrap();
     assert_eq!(client.requests_made(), 2);
 }
 
+#[tokio::test]
+async fn a_next_that_goes_back_ends_the_list() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(query_param("pgnp", "1"))
+        .respond_with(page_with_next(5, "Firm/1/AR", 1))
+        .mount(&server)
+        .await;
+    // Page 2 points back at page 1.
+    Mock::given(method("GET"))
+        .and(query_param("pgnp", "2"))
+        .respond_with(page_with_next(5, "Firm/1/AR", 0))
+        .mount(&server)
+        .await;
+    let (_dir, store) = temp_store();
+    let client = client(&fast_config(&server));
+    let stop = AtomicBool::new(false);
+    let mut c = crawler(&client, &store, &stop);
+    c.fetch_paged("Firm/1/AR").await.unwrap();
+    assert_eq!(client.requests_made(), 2);
+}
+
+/// Firm 1 lists people A and B; firm 2 lists B and C. Network 9 has a
+/// one-page AR list. Everything else is a one-record page.
+async fn mock_crawl_order(server: &MockServer) {
+    let people = |irns: &[&str]| {
+        let data: Vec<_> = irns
+            .iter()
+            .map(
+                |i| serde_json::json!({ "IRN": i, "Name": "X", "Status": "Approved by regulator" }),
+            )
+            .collect();
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Status": "FSR-API-02-01-00", "ResultInfo": { "page": "1" }, "Message": "Ok", "Data": data }))
+    };
+    Mock::given(method("GET"))
+        .and(path("/services/V0.1/Firm/1/Individuals"))
+        .respond_with(people(&["EXMA", "EXMB"]))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/services/V0.1/Firm/2/Individuals"))
+        .respond_with(people(&["EXMB", "EXMC"]))
+        .mount(server)
+        .await;
+    let ar = fixture("firm-ar-07.json").replace(
+        r#""Next": "https://register.fca.org.uk/services/V0.1/Firm/454811/AR?pgnp=2","#,
+        "",
+    );
+    Mock::given(method("GET"))
+        .and(path("/services/V0.1/Firm/9/AR"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(ar))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(data_page(1))
+        .mount(server)
+        .await;
+}
+
+fn request_paths(requests: &[Request]) -> Vec<String> {
+    requests
+        .iter()
+        .map(|r| {
+            let p = r
+                .url
+                .path()
+                .trim_start_matches("/services/V0.1/")
+                .to_string();
+            match r.url.query() {
+                Some(q) => format!("{p}?{q}"),
+                None => p,
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn crawl_order_networks_then_firms_then_people() {
+    let server = MockServer::start().await;
+    mock_crawl_order(&server).await;
+    let (_dir, store) = temp_store();
+    let client = client(&fast_config(&server));
+    let stop = AtomicBool::new(false);
+    let frns = vec!["1".to_string(), "2".to_string()];
+    let networks: HashSet<String> = ["9".to_string()].into();
+    let stats = crawl(
+        &client,
+        &store,
+        &frns,
+        &networks,
+        CrawlOptions::default(),
+        &stop,
+    )
+    .await
+    .unwrap();
+    let got = request_paths(&server.received_requests().await.unwrap());
+    assert_eq!(
+        got,
+        vec![
+            "Firm/9/AR?pgnp=1",
+            "Firm/1",
+            "Firm/1/Address",
+            "Firm/1/Permissions",
+            "Firm/1/Names",
+            "Firm/1/Individuals?pgnp=1",
+            "Individuals/EXMA",
+            "Individuals/EXMB",
+            "Firm/2",
+            "Firm/2/Address",
+            "Firm/2/Permissions",
+            "Firm/2/Names",
+            "Firm/2/Individuals?pgnp=1",
+            // EXMB was fetched for firm 1.
+            "Individuals/EXMC",
+        ]
+    );
+    assert_eq!(stats.networks, 1);
+    assert_eq!(stats.firms, 2);
+    assert_eq!(stats.people, 3);
+    assert_eq!(stats.requests, 14);
+}
+
+#[tokio::test]
+async fn extras_and_limit() {
+    let server = MockServer::start().await;
+    mock_crawl_order(&server).await;
+    let (_dir, store) = temp_store();
+    let client = client(&fast_config(&server));
+    let stop = AtomicBool::new(false);
+    let frns = vec!["1".to_string(), "2".to_string()];
+    let opts = CrawlOptions {
+        extras: true,
+        limit: Some(1),
+    };
+    let networks: HashSet<String> = ["9".to_string()].into();
+    crawl(&client, &store, &frns, &networks, opts, &stop)
+        .await
+        .unwrap();
+    let got = request_paths(&server.received_requests().await.unwrap());
+    assert_eq!(
+        got,
+        vec![
+            "Firm/9/AR?pgnp=1",
+            "Firm/1",
+            "Firm/1/Address",
+            "Firm/1/Permissions",
+            "Firm/1/Names",
+            "Firm/1/Regulators/",
+            "Firm/1/Requirements",
+            "Firm/1/Passports/",
+            "Firm/1/Waivers",
+            "Firm/1/Exclusions",
+            "Firm/1/DisciplinaryHistory",
+            "Firm/1/Individuals?pgnp=1",
+            "Individuals/EXMA",
+            "Individuals/EXMB",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_frn_gets_no_further_requests() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/services/V0.1/Firm/000000"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "Status": "FSR-API-02-01-11", "ResultInfo": null, "Message": "No data found", "Data": null })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(data_page(1))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let (_dir, store) = temp_store();
+    let client = client(&fast_config(&server));
+    let stop = AtomicBool::new(false);
+    let frns = vec!["000000".to_string()];
+    let none = HashSet::new();
+    let stats = crawl(
+        &client,
+        &store,
+        &frns,
+        &none,
+        CrawlOptions::default(),
+        &stop,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stats.requests, 1);
+    assert_eq!(stats.unknown_firms, 1);
+    // The plan agrees: nothing more to ask.
+    let base = crate::fca::base_url(&fast_config(&server).base_url).unwrap();
+    let p = plan(&base, &store, &frns, &none, CrawlOptions::default(), 4).unwrap();
+    assert_eq!(p.requests, 0);
+}
+
 #[test]
-fn page_is_last_cases() {
-    assert!(page_is_last(404, "{}"));
-    assert!(page_is_last(200, "not json"));
-    assert!(page_is_last(200, r#"{"Data": null}"#));
-    assert!(page_is_last(200, r#"{"Data": []}"#));
-    assert!(page_is_last(200, r#"{"Status": "x"}"#));
-    assert!(!page_is_last(200, r#"{"Data": [{"a": 1}]}"#));
+fn rate_rule_fast_only_on_localhost() {
+    use crate::fca::{FcaConfig, RateLimits, check_limits, is_local, rate_limits_for};
+    let url = |s: &str| crate::fca::base_url(s).unwrap();
+    let real = url("https://register.fca.org.uk/services/V0.1/");
+    let mock = url("http://127.0.0.1:4010/services/V0.1/");
+    let named = url("http://localhost:4010/services/V0.1/");
+    // Look-alikes are not local.
+    for other in [
+        "http://localhost.example.com/services/V0.1/",
+        "http://127.0.0.1.nip.io/services/V0.1/",
+        "http://127.0.0.2:4010/services/V0.1/",
+        "http://[::1]:4010/services/V0.1/",
+        "http://10.0.0.5/services/V0.1/",
+    ] {
+        let u = url(other);
+        assert!(!is_local(&u), "{other}");
+        assert_eq!(
+            rate_limits_for(&u, Some("200")).unwrap().per_second,
+            4,
+            "{other}"
+        );
+    }
+    assert!(is_local(&mock) && is_local(&named));
+    assert!(is_local(&url("http://LOCALHOST:4010/")));
+
+    // Real host: 4/s and 50 per 10 s, whatever FCA_MOCK_RATE says.
+    for rate in [None, Some("200"), Some("1"), Some("nonsense")] {
+        let l = rate_limits_for(&real, rate).unwrap();
+        assert_eq!((l.per_second, l.window_max), (4, 50), "{rate:?}");
+    }
+    // Local: FCA_MOCK_RATE, default 200.
+    assert_eq!(rate_limits_for(&mock, None).unwrap().per_second, 200);
+    assert_eq!(rate_limits_for(&mock, Some("")).unwrap().per_second, 200);
+    let l = rate_limits_for(&named, Some("50")).unwrap();
+    assert_eq!((l.per_second, l.window_max), (50, 500));
+    assert!(rate_limits_for(&mock, Some("0")).is_err());
+    assert!(rate_limits_for(&mock, Some("fast")).is_err());
+
+    // From the environment: FCA_BASE_URL picks the host, then the rule.
+    let env = |base: &'static str, rate: &'static str| {
+        move |name: &str| match name {
+            "FCA_BASE_URL" => Some(base.to_string()),
+            "FCA_MOCK_RATE" => Some(rate.to_string()),
+            _ => None,
+        }
+    };
+    let c =
+        FcaConfig::from_lookup(None, env("http://127.0.0.1:4010/services/V0.1", "300")).unwrap();
+    assert_eq!(c.base_url, "http://127.0.0.1:4010/services/V0.1/");
+    assert_eq!(c.limits.per_second, 300);
+    let c = FcaConfig::from_lookup(
+        None,
+        env("https://register.fca.org.uk/services/V0.1/", "300"),
+    )
+    .unwrap();
+    assert_eq!(c.limits.per_second, 4);
+    let c = FcaConfig::from_lookup(None, |_| None).unwrap();
+    assert_eq!(c.base_url, crate::fca::FCA_BASE_URL);
+    assert_eq!(c.limits.per_second, 4);
+    // --base-url wins over FCA_BASE_URL.
+    let c = FcaConfig::from_lookup(
+        Some("https://register.fca.org.uk/services/V0.1/".into()),
+        env("http://127.0.0.1:4010/services/V0.1/", "300"),
+    )
+    .unwrap();
+    assert_eq!(c.limits.per_second, 4);
+
+    // And the client refuses anything faster for a non-local host.
+    let fast = RateLimits {
+        per_second: 200,
+        window_max: 2000,
+        window: Duration::from_secs(10),
+    };
+    assert!(check_limits(&real, &fast).is_err());
+    assert!(check_limits(&mock, &fast).is_ok());
+    let burst = RateLimits {
+        per_second: 4,
+        window_max: 500,
+        window: Duration::from_secs(10),
+    };
+    assert!(check_limits(&real, &burst).is_err());
+    assert!(check_limits(&real, &RateLimits::default()).is_ok());
+    let cfg = FcaConfig {
+        limits: fast,
+        ..Default::default()
+    };
+    assert!(FcaClient::new(&cfg, &Auth::new(EMAIL, KEY)).is_err());
+}
+
+#[test]
+fn the_mock_never_gets_the_real_key() {
+    let real_env = |n: &str| Some(if n == "FCA_AUTH_KEY" { KEY } else { EMAIL }.to_string());
+    let mock = crate::fca::base_url("http://127.0.0.1:4010/services/V0.1/").unwrap();
+    let auth = Auth::for_base(&mock, real_env).unwrap();
+    assert_ne!(auth.email, EMAIL);
+    assert!(!format!("{auth:?}").contains(KEY));
+    let real = crate::fca::base_url(crate::fca::FCA_BASE_URL).unwrap();
+    assert_eq!(Auth::for_base(&real, real_env).unwrap().email, EMAIL);
+    assert!(Auth::for_base(&real, |_| None).is_err());
+}
+
+#[test]
+fn a_store_from_another_source_is_refused() {
+    let (_dir, store) = temp_store();
+    store
+        .save(
+            "https://register.fca.org.uk/services/V0.1/Firm/1",
+            200,
+            "{}",
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .foreign_url("https://register.fca.org.uk/services/V0.1/")
+            .unwrap(),
+        None
+    );
+    assert!(
+        store
+            .foreign_url("http://127.0.0.1:4010/services/V0.1/")
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[tokio::test]
@@ -419,26 +773,42 @@ async fn second_run_makes_no_requests() {
     let stop = AtomicBool::new(false);
 
     let first = client(&fast_config(&server));
-    let s1 = crawl(&first, &store, &frns, &networks, &stop)
-        .await
-        .unwrap();
-    // 100010: 3 fixed + 2 Individuals pages; 100011: same + 2 AR pages.
-    assert_eq!(s1.requests, 12);
-    assert_eq!(s1.saved, 12);
+    let s1 = crawl(
+        &first,
+        &store,
+        &frns,
+        &networks,
+        CrawlOptions::default(),
+        &stop,
+    )
+    .await
+    .unwrap();
+    // 100010: 4 fixed + 2 Individuals pages; 100011: same + 2 AR pages.
+    assert_eq!(s1.requests, 14);
+    assert_eq!(s1.saved, 14);
     assert!(!s1.interrupted);
 
     let base = crate::fca::base_url(&fast_config(&server).base_url).unwrap();
     assert_eq!(
-        plan(&base, &store, &frns, &networks, 4).unwrap().requests,
+        plan(&base, &store, &frns, &networks, CrawlOptions::default(), 4)
+            .unwrap()
+            .requests,
         0
     );
 
     let second = client(&fast_config(&server));
-    let s2 = crawl(&second, &store, &frns, &networks, &stop)
-        .await
-        .unwrap();
+    let s2 = crawl(
+        &second,
+        &store,
+        &frns,
+        &networks,
+        CrawlOptions::default(),
+        &stop,
+    )
+    .await
+    .unwrap();
     assert_eq!(s2.requests, 0);
-    assert_eq!(s2.skipped, 12);
+    assert_eq!(s2.skipped, 14);
 
     let runs: Vec<(i64, i64)> = store
         .conn()
@@ -448,7 +818,7 @@ async fn second_run_makes_no_requests() {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(runs, vec![(12, 0), (0, 0)]);
+    assert_eq!(runs, vec![(14, 0), (0, 0)]);
 }
 
 #[tokio::test]
@@ -462,7 +832,9 @@ async fn ctrl_c_stops_and_rerun_continues() {
     // Stop flag already set: nothing is fetched, run marked interrupted.
     let stopped = AtomicBool::new(true);
     let c1 = client(&fast_config(&server));
-    let s1 = crawl(&c1, &store, &frns, &none, &stopped).await.unwrap();
+    let s1 = crawl(&c1, &store, &frns, &none, CrawlOptions::default(), &stopped)
+        .await
+        .unwrap();
     assert!(s1.interrupted);
     assert_eq!(s1.requests, 0);
 
@@ -473,9 +845,14 @@ async fn ctrl_c_stops_and_rerun_continues() {
 
     let go = AtomicBool::new(false);
     let c3 = client(&fast_config(&server));
-    let s3 = crawl(&c3, &store, &frns, &none, &go).await.unwrap();
+    let s3 = crawl(&c3, &store, &frns, &none, CrawlOptions::default(), &go)
+        .await
+        .unwrap();
     assert_eq!(s3.skipped, 1);
-    assert_eq!(s3.requests, 4, "Address, Permissions, Individuals p1 + p2");
+    assert_eq!(
+        s3.requests, 5,
+        "Address, Permissions, Names, Individuals p1 + p2"
+    );
 }
 
 #[tokio::test]
@@ -491,39 +868,66 @@ async fn plan_counts_unsaved_urls_without_requests() {
     let base = crate::fca::base_url(&config(&server).base_url).unwrap();
     let frns = vec!["1".to_string(), "2".to_string()];
     let networks: HashSet<String> = ["2".to_string()].into();
-    let p = plan(&base, &store, &frns, &networks, 4).unwrap();
-    // 1: 3 + Individuals; 2: 3 + Individuals + AR.
-    assert_eq!(p.requests, 9);
-    assert_eq!(p.seconds(), 2.25);
+    let p = plan(&base, &store, &frns, &networks, CrawlOptions::default(), 4).unwrap();
+    // AR list of 2; each firm 4 fixed + Individuals p1.
+    assert_eq!(p.requests, 11);
+    assert_eq!(p.unsampled_firms, 2);
+    let text = p.to_string();
+    assert!(text.contains("at 4/s on the real register"), "{text}");
+    let extras = plan(
+        &base,
+        &store,
+        &frns,
+        &networks,
+        CrawlOptions {
+            extras: true,
+            limit: Some(1),
+        },
+        4,
+    )
+    .unwrap();
+    assert_eq!(extras.requests, 1 + 4 + 6 + 1, "AR, firm 1 with extras");
 
-    // Saved: Firm/1 and two non-empty Individuals pages of firm 1.
-    let page = r#"{"Data":[{"a":1}]}"#;
-    store
-        .save(base.join("Firm/1").unwrap().as_str(), 200, page)
-        .unwrap();
-    store
-        .save(
-            base.join("Firm/1/Individuals?pgnp=1").unwrap().as_str(),
-            200,
-            page,
-        )
-        .unwrap();
-    store
-        .save(
-            base.join("Firm/1/Individuals?pgnp=2").unwrap().as_str(),
-            200,
-            page,
-        )
-        .unwrap();
-    // A 429 is never final; a 401 row isn't either.
-    store
-        .save(base.join("Firm/1/Address").unwrap().as_str(), 401, "")
-        .unwrap();
-    let p = plan(&base, &store, &frns, &networks, 4).unwrap();
+    // Saved: Firm/1, Individuals pages 1 and 2 of firm 1 (linked by Next;
+    // page 2 points at page 3), with people EXM1 and EXM2.
+    let page = |next: u32, irn: &str| {
+        serde_json::json!({ "Data": [{ "IRN": irn }], "ResultInfo": {
+            "Next": format!("https://register.fca.org.uk/services/V0.1/Firm/1/Individuals?pgnp={next}") } })
+        .to_string()
+    };
+    let save = |path: &str, status: u16, body: &str| {
+        store
+            .save(base.join(path).unwrap().as_str(), status, body)
+            .unwrap()
+    };
+    save("Firm/1", 200, r#"{"Data":[{"a":1}]}"#);
+    save("Firm/1/Individuals?pgnp=1", 200, &page(2, "EXM1"));
+    save("Firm/1/Individuals?pgnp=2", 200, &page(3, "EXM2"));
+    // A 401 row isn't final.
+    save("Firm/1/Address", 401, "");
+    let p = plan(&base, &store, &frns, &networks, CrawlOptions::default(), 4).unwrap();
     assert_eq!(
-        p.requests, 8,
-        "Firm/1 skipped; Individuals p3 still to fetch"
+        p.requests, 10,
+        "AR; firm 1: Address, Permissions, Names, Individuals p3; firm 2: 5"
     );
+
+    // Page 3 is the last: firm 1 is now a sample, and its people count.
+    save(
+        "Firm/1/Individuals?pgnp=3",
+        200,
+        r#"{"Data":[{"IRN":"EXM3"}]}"#,
+    );
+    save("Individuals/EXM1", 200, "{}");
+    let p = plan(&base, &store, &frns, &networks, CrawlOptions::default(), 4).unwrap();
+    assert_eq!(
+        p.requests, 11,
+        "AR; firm 1: Address, Permissions, Names, EXM2, EXM3; firm 2: 5"
+    );
+    assert_eq!(p.sampled_firms, 1);
+    assert_eq!(p.unsampled_firms, 1);
+    // Firm 1 had 2 more pages and 3 people.
+    assert_eq!(p.per_firm_extra, 5.0);
+    assert_eq!(p.estimated_requests(), 16);
 }
 
 #[tokio::test]
@@ -556,12 +960,19 @@ async fn auth_key_sent_but_never_stored_or_logged() {
     tracing::debug!("auth = {auth:?}");
     let client = FcaClient::new(&fast_config(&server), &auth).unwrap();
     let stop = AtomicBool::new(false);
-    let stats = crawl(&client, &store, &["100030".into()], &HashSet::new(), &stop)
-        .await
-        .unwrap();
+    let stats = crawl(
+        &client,
+        &store,
+        &["100030".into()],
+        &HashSet::new(),
+        CrawlOptions::default(),
+        &stop,
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        stats.requests, 6,
-        "3 for Firm + Address, Permissions, Individuals p1"
+        stats.requests, 7,
+        "3 for Firm + Address, Permissions, Names, Individuals p1"
     );
     drop(store);
 
@@ -675,9 +1086,16 @@ async fn ctrl_c_interrupts_a_retry_wait() {
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     let start = Instant::now();
-    let stats = crawl(&client, &store, &["100040".into()], &HashSet::new(), &stop)
-        .await
-        .unwrap();
+    let stats = crawl(
+        &client,
+        &store,
+        &["100040".into()],
+        &HashSet::new(),
+        CrawlOptions::default(),
+        &stop,
+    )
+    .await
+    .unwrap();
     assert!(stats.interrupted);
     assert!(
         start.elapsed() < Duration::from_secs(2),
@@ -785,12 +1203,7 @@ async fn retries_429_with_http_date_retry_after() {
     let (_dir, store) = temp_store();
     let client = client(&fast_config(&server));
     let stop = AtomicBool::new(false);
-    let mut c = Crawler {
-        client: &client,
-        store: &store,
-        stop: &stop,
-        stats: CrawlStats::default(),
-    };
+    let mut c = crawler(&client, &store, &stop);
     let start = Instant::now();
     let got = c.fetch("Firm/100050").await.unwrap();
     let waited = start.elapsed();

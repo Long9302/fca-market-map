@@ -44,15 +44,17 @@ CREATE VIRTUAL TABLE firm_search USING fts5(
 /// frn, name, town, postcode
 type IndexRow = (String, Option<String>, Option<String>, Option<String>);
 
-/// (Re)build the search index from `firm` and `firm_contact`. Returns the
-/// number of firms indexed. Names and postcodes are also stored with spaces
+/// (Re)build the search index from `firm` and its first `firm_contact` (the
+/// Principal Place of Business, for firms loaded from the register).
+/// Returns the number of firms indexed. Names and postcodes are also stored with spaces
 /// removed, so "1fs" finds "1 FS Limited" and "ch40gx" finds "CH4 0GX".
 pub fn build_index(conn: &Connection) -> rusqlite::Result<usize> {
     conn.execute_batch(INDEX_SCHEMA)?;
     let rows: Vec<IndexRow> = conn
         .prepare(
             "SELECT f.frn, f.name, c.town, f.postcode
-             FROM firm f LEFT JOIN firm_contact c ON c.frn = f.frn",
+             FROM firm f LEFT JOIN firm_contact c
+               ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
@@ -162,7 +164,8 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
     if !frn_query.is_empty() && looks_like_frn {
         let sql = format!(
             "{SELECT}, 0.0 FROM firm f
-             LEFT JOIN firm_contact c ON c.frn = f.frn
+             LEFT JOIN firm_contact c
+               ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
              LEFT JOIN firm_search s ON s.frn = f.frn
              WHERE f.frn = ?1 COLLATE NOCASE"
         );
@@ -179,7 +182,8 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
             format!(
                 "{SELECT}, 0.0 FROM firm_search s
                  JOIN firm f ON f.frn = s.frn
-                 LEFT JOIN firm_contact c ON c.frn = f.frn
+                 LEFT JOIN firm_contact c
+               ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
                  WHERE (s.name LIKE ?1 || '%' OR s.town LIKE ?1 || '%'
                         OR s.postcode_compact LIKE ?2 || '%')
                    AND ?3 IS NOT NULL
@@ -208,7 +212,8 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<
             format!(
                 "{SELECT}, bm25(firm_search) FROM firm_search s
                  JOIN firm f ON f.frn = s.frn
-                 LEFT JOIN firm_contact c ON c.frn = f.frn
+                 LEFT JOIN firm_contact c
+               ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
                  WHERE firm_search MATCH ?3
                  ORDER BY (s.name = ?1) DESC, (s.postcode_compact = ?2) DESC,
                           (s.town = ?1) DESC, bm25(firm_search)

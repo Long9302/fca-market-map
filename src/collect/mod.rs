@@ -1,21 +1,26 @@
-//! `collect` command: crawl the FCA Register for a list of FRNs into
-//! data/raw.sqlite.
+//! `collect` command: crawl the FCA Register (or the local mock) into a raw
+//! reply store (data/raw.sqlite; data/raw-mock.sqlite for the mock).
 //!
-//! Per FRN: Firm/{FRN}, Firm/{FRN}/Address, Firm/{FRN}/Permissions, every
-//! page of Firm/{FRN}/Individuals, and for networks every page of
-//! Firm/{FRN}/AR. URLs already saved with 200 or 404 are skipped, so a rerun
-//! (after Ctrl+C or a failure) continues where the last one stopped.
+//! Order: every page of each network's Firm/{FRN}/AR (current and previous
+//! ARs), then per firm Firm/{FRN}, /Address, /Permissions, /Names, every
+//! page of /Individuals, then Individuals/{IRN} for each person listed.
+//! With --extras also /Regulators, /Requirements, /Passports, /Waivers,
+//! /Exclusions and /DisciplinaryHistory. Pages are followed through
+//! `ResultInfo.Next` (see [`fca::reply::next_page`]), so the last page is
+//! the last request. An unknown FRN (Data null) gets no further requests.
+//! URLs already saved with 200 or 404 are skipped, so a rerun (after Ctrl+C
+//! or a failure) continues where the last one stopped.
 
 pub mod store;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use reqwest::Url;
-use serde_json::Value;
 
+use crate::fca::reply;
 use crate::fca::{self, FcaClient};
 use store::RawStore;
 
@@ -24,7 +29,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// How often an in-flight request checks for Ctrl+C.
 const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// Safety stop for paging, in case an endpoint never returns an empty page.
+/// Safety stop for paging, in case `Next` never runs out.
 pub const MAX_PAGES: u32 = 500;
 
 /// Read FRNs from a file: one per line; blank lines and `#` comments are
@@ -51,6 +56,20 @@ pub fn read_frns(path: &Path) -> Result<Vec<String>> {
     Ok(frns)
 }
 
+/// Every firm in the built database, in FRN order (the default crawl list).
+pub fn db_frns(db: &Path) -> Result<Vec<String>> {
+    if !db.exists() {
+        return Err(format!("{} not found: build it first or pass --frns", db.display()).into());
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn.prepare("SELECT CAST(frn AS TEXT) FROM firm ORDER BY frn")?;
+    let frns = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(frns)
+}
+
 /// FRNs flagged `is_network = 1` in the built database. Empty (with a warning)
 /// if the database doesn't exist yet.
 pub fn network_frns(db: &Path) -> Result<HashSet<String>> {
@@ -70,54 +89,68 @@ pub fn network_frns(db: &Path) -> Result<HashSet<String>> {
     Ok(frns)
 }
 
-/// The fixed (unpaged) endpoints for a firm.
-pub fn firm_paths(frn: &str) -> [String; 3] {
+/// Per firm, before the people: details, addresses, permissions, names.
+pub fn firm_paths(frn: &str) -> [String; 4] {
     [
         format!("Firm/{frn}"),
         format!("Firm/{frn}/Address"),
         format!("Firm/{frn}/Permissions"),
+        format!("Firm/{frn}/Names"),
     ]
 }
 
-/// The paged endpoints for a firm (AR only for networks).
-pub fn paged_paths(frn: &str, is_network: bool) -> Vec<String> {
-    let mut paths = vec![format!("Firm/{frn}/Individuals")];
-    if is_network {
-        paths.push(format!("Firm/{frn}/AR"));
-    }
-    paths
+/// The nice-to-have endpoints (`--extras`), as the spec writes them.
+pub fn extra_paths(frn: &str) -> [String; 6] {
+    [
+        format!("Firm/{frn}/Regulators/"),
+        format!("Firm/{frn}/Requirements"),
+        format!("Firm/{frn}/Passports/"),
+        format!("Firm/{frn}/Waivers"),
+        format!("Firm/{frn}/Exclusions"),
+        format!("Firm/{frn}/DisciplinaryHistory"),
+    ]
+}
+
+pub fn individuals_path(frn: &str) -> String {
+    format!("Firm/{frn}/Individuals")
+}
+
+pub fn ar_path(frn: &str) -> String {
+    format!("Firm/{frn}/AR")
+}
+
+pub fn person_path(irn: &str) -> String {
+    format!("Individuals/{irn}")
 }
 
 pub fn page_path(base: &str, page: u32) -> String {
     format!("{base}?pgnp={page}")
 }
 
-/// Whether a paged reply means "no more pages".
-///
-/// TODO: check against the FCA Register API docs once the developer portal is
-/// back. We assume replies look like `{"Data": [...], "ResultInfo": {...}}`
-/// and that a page past the end has no `Data` (missing, null or empty). The
-/// docs may give a total/page count in `ResultInfo` that lets us stop without
-/// fetching the empty page. All paging decisions live here and in
-/// [`fetch_paged`].
-pub fn page_is_last(status: u16, body: &str) -> bool {
-    if status != 200 {
-        return true;
-    }
-    match serde_json::from_str::<Value>(body) {
-        Ok(v) => match v.get("Data") {
-            None | Some(Value::Null) => true,
-            Some(Value::Array(items)) => items.is_empty(),
-            Some(Value::Object(o)) => o.is_empty(),
-            Some(_) => false,
-        },
-        Err(_) => true,
+/// What to crawl besides the essentials.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct CrawlOptions {
+    /// Also the six nice-to-have endpoints per firm.
+    pub extras: bool,
+    /// Only the first N firms (networks' AR lists are still all fetched).
+    pub limit: Option<usize>,
+}
+
+impl CrawlOptions {
+    fn firms<'a>(&self, frns: &'a [String]) -> &'a [String] {
+        &frns[..self.limit.unwrap_or(frns.len()).min(frns.len())]
     }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CrawlStats {
     pub firms: usize,
+    /// Networks whose AR lists were read.
+    pub networks: usize,
+    /// FRNs the register doesn't know (Data null): nothing more fetched.
+    pub unknown_firms: usize,
+    /// Distinct people listed by the firms crawled.
+    pub people: usize,
     /// HTTP requests sent, retries included.
     pub requests: usize,
     /// Replies saved this run.
@@ -135,9 +168,13 @@ impl fmt::Display for CrawlStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Run {}: {} firms, {} requests, {} replies saved, {} already saved (skipped), {} errors{}",
+            "Run {}: {} networks' AR lists, {} firms ({} unknown to the register), {} people; \
+             {} requests, {} replies saved, {} already saved (skipped), {} errors{}",
             self.run_id,
+            self.networks,
             self.firms,
+            self.unknown_firms,
+            self.people,
             self.requests,
             self.saved,
             self.skipped,
@@ -162,6 +199,14 @@ struct Crawler<'a> {
     store: &'a RawStore,
     stop: &'a AtomicBool,
     stats: CrawlStats,
+    /// People already handled this run (listed by an earlier firm).
+    seen_people: HashSet<String>,
+}
+
+/// A paged list: its pages' bodies (200s only), or stopped.
+enum Paged {
+    Pages(Vec<String>),
+    Stopped,
 }
 
 impl Crawler<'_> {
@@ -209,33 +254,89 @@ impl Crawler<'_> {
         }
     }
 
-    /// Fetch `base?pgnp=1`, `2`, ... until a page is empty or not a 200
-    /// (see [`page_is_last`]), or a request fails.
-    async fn fetch_paged(&mut self, base: &str) -> Result<bool> {
-        for page in 1..=MAX_PAGES {
-            match self.fetch(&page_path(base, page)).await? {
+    /// Fetch `base?pgnp=1`, then each page's `ResultInfo.Next`, until a
+    /// page has no Next or no data, isn't a 200, or a request fails.
+    async fn fetch_paged(&mut self, base: &str) -> Result<Paged> {
+        let mut pages = Vec::new();
+        let mut path = page_path(base, 1);
+        let mut visited = HashSet::new();
+        for _ in 0..MAX_PAGES {
+            visited.insert(path.clone());
+            match self.fetch(&path).await? {
                 Fetched::Reply { status, body } => {
-                    if page_is_last(status, &body) {
-                        return Ok(true);
+                    let next = reply::next_page(status, &body);
+                    if status == 200 {
+                        pages.push(body);
+                    }
+                    match next {
+                        // A Next that goes back is the end, not a loop.
+                        Some(n) if !visited.contains(&n) => path = n,
+                        _ => return Ok(Paged::Pages(pages)),
                     }
                 }
-                Fetched::Failed => return Ok(true),
-                Fetched::Stopped => return Ok(false),
+                Fetched::Failed => return Ok(Paged::Pages(pages)),
+                Fetched::Stopped => return Ok(Paged::Stopped),
             }
         }
         tracing::warn!("{base}: stopped after {MAX_PAGES} pages");
-        Ok(true)
+        Ok(Paged::Pages(pages))
     }
 
-    /// All endpoints for one firm. Returns false if stopped.
-    async fn firm(&mut self, frn: &str, is_network: bool) -> Result<bool> {
-        for path in firm_paths(frn) {
-            if let Fetched::Stopped = self.fetch(&path).await? {
+    /// Every page of a network's AR list. Returns false if stopped.
+    async fn network(&mut self, frn: &str) -> Result<bool> {
+        match self.fetch_paged(&ar_path(frn)).await? {
+            Paged::Pages(_) => {
+                self.stats.networks += 1;
+                Ok(true)
+            }
+            Paged::Stopped => Ok(false),
+        }
+    }
+
+    /// All endpoints for one firm, then its people. Returns false if stopped.
+    async fn firm(&mut self, frn: &str, extras: bool) -> Result<bool> {
+        let [details, rest @ ..] = firm_paths(frn);
+        match self.fetch(&details).await? {
+            Fetched::Stopped => return Ok(false),
+            Fetched::Reply { status, body } => {
+                let known = status == 200 && reply::parse(&body).is_some_and(|r| !r.is_empty());
+                if !known {
+                    // Unknown to the register (Data null, or 404): nothing
+                    // else to ask about it.
+                    self.stats.unknown_firms += 1;
+                    return Ok(true);
+                }
+            }
+            Fetched::Failed => {}
+        }
+        let extra = if extras {
+            extra_paths(frn).to_vec()
+        } else {
+            Vec::new()
+        };
+        for path in rest.iter().chain(&extra) {
+            if let Fetched::Stopped = self.fetch(path).await? {
                 return Ok(false);
             }
         }
-        for base in paged_paths(frn, is_network) {
-            if !self.fetch_paged(&base).await? {
+        let pages = match self.fetch_paged(&individuals_path(frn)).await? {
+            Paged::Pages(p) => p,
+            Paged::Stopped => return Ok(false),
+        };
+        // Each person once per run, in list order.
+        let mut irns = Vec::new();
+        for body in &pages {
+            if let Some(r) = reply::parse(body) {
+                for p in reply::individuals(&r) {
+                    if self.seen_people.insert(p.irn.clone()) {
+                        irns.push(p.irn);
+                    }
+                }
+            }
+        }
+        self.stats.people += irns.len();
+        for irn in irns {
+            if let Fetched::Stopped = self.fetch(&person_path(&irn)).await? {
                 return Ok(false);
             }
         }
@@ -243,14 +344,16 @@ impl Crawler<'_> {
     }
 }
 
-/// Crawl `frns` (fetching AR pages for those in `networks`), saving replies
-/// to `store`. Checks `stop` before each request: setting it (Ctrl+C) ends the
-/// run cleanly after the current request.
+/// Crawl: every network's AR list first (`networks`, in FRN order), then
+/// `frns` (the first `opts.limit`), saving replies to `store`. Checks
+/// `stop` before each request: setting it (Ctrl+C) ends the run cleanly
+/// after the current request.
 pub async fn crawl(
     client: &FcaClient,
     store: &RawStore,
     frns: &[String],
     networks: &HashSet<String>,
+    opts: CrawlOptions,
     stop: &AtomicBool,
 ) -> Result<CrawlStats> {
     let run_id = store.start_run()?;
@@ -263,13 +366,28 @@ pub async fn crawl(
             run_id,
             ..Default::default()
         },
+        seen_people: HashSet::new(),
     };
+    let networks: BTreeSet<&String> = networks.iter().collect();
+    let firms = opts.firms(frns);
     let result = async {
-        for (i, frn) in frns.iter().enumerate() {
-            if i % 25 == 0 {
-                tracing::info!("firm {}/{} (FRN {frn})", i + 1, frns.len());
+        tracing::info!("AR lists of {} networks", networks.len());
+        for frn in &networks {
+            if !crawler.network(frn).await? {
+                crawler.stats.interrupted = true;
+                return Ok(());
             }
-            if !crawler.firm(frn, networks.contains(frn)).await? {
+        }
+        for (i, frn) in firms.iter().enumerate() {
+            if i % 250 == 0 {
+                tracing::info!(
+                    "firm {}/{} (FRN {frn}); {} requests so far",
+                    i + 1,
+                    firms.len(),
+                    client.requests_made() - start_requests
+                );
+            }
+            if !crawler.firm(frn, opts.extras).await? {
                 crawler.stats.interrupted = true;
                 break;
             }
@@ -284,33 +402,95 @@ pub async fn crawl(
     Ok(crawler.stats)
 }
 
+/// The request count for a crawl, from what is already saved.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Plan {
+    pub networks: usize,
     pub firms: usize,
-    /// Requests needed, not counting URLs already saved. Paged endpoints count
-    /// one request for the first unsaved page; more pages may follow.
+    /// Requests the saved replies show are still needed (already-saved URLs
+    /// excluded). A list whose first page isn't saved counts one request:
+    /// its further pages and people are unknown until it is fetched.
     pub requests: usize,
+    /// Firms whose people list is fully saved (the sample).
+    pub sampled_firms: usize,
+    /// Of `requests`, those for firms not yet sampled (their fixed
+    /// endpoints and first list page).
+    pub unsampled_firms: usize,
+    /// Extra list pages and people per sampled firm, for the estimate.
+    pub per_firm_extra: f64,
+    /// Requests the whole crawl takes, saved ones included (known part).
+    pub total_known: usize,
+    pub extras: bool,
     pub per_second: u32,
 }
 
 impl Plan {
-    pub fn seconds(&self) -> f64 {
-        self.requests as f64 / f64::from(self.per_second.max(1))
+    /// Requests still needed, with unsampled firms' people and extra pages
+    /// estimated from the sampled firms.
+    pub fn estimated_requests(&self) -> usize {
+        self.requests + (self.unsampled_firms as f64 * self.per_firm_extra).round() as usize
     }
+
+    /// The whole crawl, saved requests included, estimated the same way.
+    pub fn estimated_total(&self) -> usize {
+        self.total_known + (self.unsampled_firms as f64 * self.per_firm_extra).round() as usize
+    }
+}
+
+pub fn seconds_at(requests: usize, per_second: u32) -> f64 {
+    requests as f64 / f64::from(per_second.max(1))
 }
 
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let secs = self.seconds();
+        let real = fca::REAL_MAX_PER_SECOND;
+        writeln!(
+            f,
+            "Plan: AR lists of {} networks, then {} firms{}.",
+            self.networks,
+            self.firms,
+            if self.extras { " with --extras" } else { "" }
+        )?;
+        writeln!(
+            f,
+            "  Known from saved replies: {} requests still to make (whole crawl: {}).",
+            self.requests, self.total_known
+        )?;
+        if self.unsampled_firms > 0 && self.sampled_firms > 0 {
+            writeln!(
+                f,
+                "  {} firms not fetched yet; from the {} whose lists are saved, each adds about \
+                 {:.1} more (list pages and people).",
+                self.unsampled_firms, self.sampled_firms, self.per_firm_extra
+            )?;
+            writeln!(
+                f,
+                "  Estimate: {} requests still to make, {} for the whole crawl.",
+                self.estimated_requests(),
+                self.estimated_total()
+            )?;
+        } else if self.unsampled_firms > 0 {
+            writeln!(
+                f,
+                "  {} firms not fetched yet: their extra list pages and people are unknown \
+                 (collect a sample with --limit N, then plan again for an estimate).",
+                self.unsampled_firms
+            )?;
+        }
+        let todo = self.estimated_requests();
+        let total = self.estimated_total();
+        writeln!(
+            f,
+            "  Time for what's left: {} at {}/s here; {} at {real}/s on the real register.",
+            human_duration(seconds_at(todo, self.per_second)),
+            self.per_second,
+            human_duration(seconds_at(todo, real))
+        )?;
         write!(
             f,
-            "Plan: {} firms, at least {} requests (already-saved URLs excluded), \
-             about {} at {} per second. Paged endpoints count one request for the \
-             first unsaved page; each extra page adds one.",
-            self.firms,
-            self.requests,
-            human_duration(secs),
-            self.per_second
+            "  Whole crawl on the real register at {real}/s: {} ({} requests).",
+            human_duration(seconds_at(total, real)),
+            total
         )
     }
 }
@@ -324,40 +504,113 @@ fn human_duration(secs: f64) -> String {
     }
 }
 
-/// Count the requests a crawl would make, without making any.
+/// Count the requests a crawl would make, without making any: follows
+/// saved pages through Next and counts saved lists' people.
 pub fn plan(
     base: &Url,
     store: &RawStore,
     frns: &[String],
     networks: &HashSet<String>,
+    opts: CrawlOptions,
     per_second: u32,
 ) -> Result<Plan> {
+    let firms = opts.firms(frns);
     let mut plan = Plan {
-        firms: frns.len(),
+        networks: networks.len(),
+        firms: firms.len(),
+        extras: opts.extras,
         per_second,
         ..Default::default()
     };
     let saved = |path: &str| -> Result<Option<(u16, String)>> {
         Ok(store.final_reply(fca::join(base, path)?.as_str())?)
     };
-    for frn in frns {
-        for path in firm_paths(frn) {
-            if saved(&path)?.is_none() {
-                plan.requests += 1;
-            }
-        }
-        for paged in paged_paths(frn, networks.contains(frn)) {
-            for page in 1..=MAX_PAGES {
-                match saved(&page_path(&paged, page))? {
-                    Some((status, body)) if !page_is_last(status, &body) => continue,
-                    Some(_) => break,
-                    None => {
-                        plan.requests += 1;
-                        break;
+    // A list: (requests still needed, requests in all, saved 200 bodies,
+    // whether every page is saved). An unsaved page counts one request;
+    // what follows it is unknown.
+    let paged = |base_path: &str| -> Result<(usize, usize, Vec<String>, bool)> {
+        let mut path = page_path(base_path, 1);
+        let mut bodies = Vec::new();
+        let mut total = 0;
+        let mut visited = HashSet::new();
+        for _ in 0..MAX_PAGES {
+            visited.insert(path.clone());
+            total += 1;
+            match saved(&path)? {
+                None => return Ok((1, total, bodies, false)),
+                Some((status, body)) => {
+                    let next = reply::next_page(status, &body);
+                    if status == 200 {
+                        bodies.push(body);
+                    }
+                    match next {
+                        Some(n) if !visited.contains(&n) => path = n,
+                        _ => return Ok((0, total, bodies, true)),
                     }
                 }
             }
         }
+        Ok((0, total, bodies, true))
+    };
+    let mut nets: Vec<&String> = networks.iter().collect();
+    nets.sort();
+    for frn in nets {
+        let (todo, total, _, _) = paged(&ar_path(frn))?;
+        plan.requests += todo;
+        plan.total_known += total;
+    }
+    let mut seen_people = HashSet::new();
+    let mut sampled_extra = 0usize;
+    for frn in firms {
+        let [details, rest @ ..] = firm_paths(frn);
+        plan.total_known += 1;
+        match saved(&details)? {
+            None => plan.requests += 1,
+            Some((status, body)) => {
+                let known = status == 200 && reply::parse(&body).is_some_and(|r| !r.is_empty());
+                if !known {
+                    continue;
+                }
+            }
+        }
+        let extra = if opts.extras {
+            extra_paths(frn).to_vec()
+        } else {
+            Vec::new()
+        };
+        for path in rest.iter().chain(&extra) {
+            plan.total_known += 1;
+            if saved(path)?.is_none() {
+                plan.requests += 1;
+            }
+        }
+        let (todo, total, bodies, complete) = paged(&individuals_path(frn))?;
+        plan.requests += todo;
+        plan.total_known += total;
+        if !complete {
+            plan.unsampled_firms += 1;
+            continue;
+        }
+        plan.sampled_firms += 1;
+        let mut extra_here = total - 1;
+        for body in &bodies {
+            let Some(r) = reply::parse(body) else {
+                continue;
+            };
+            for p in reply::individuals(&r) {
+                if seen_people.insert(p.irn.clone()) {
+                    extra_here += 1;
+                    plan.total_known += 1;
+                    if saved(&person_path(&p.irn))?.is_none() {
+                        plan.requests += 1;
+                    }
+                }
+            }
+        }
+        sampled_extra += extra_here;
+    }
+    if plan.sampled_firms > 0 {
+        plan.per_firm_extra = sampled_extra as f64 / plan.sampled_firms as f64;
     }
     Ok(plan)
 }

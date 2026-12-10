@@ -37,6 +37,20 @@ pub fn is_demo(conn: &Connection) -> rusqlite::Result<bool> {
         == 1)
 }
 
+/// True when the database was built from the local mock FCA Register
+/// (invented people and phone numbers).
+pub fn is_mock(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM build_stat WHERE key = ?1",
+            [crate::build::register::STAT_IS_MOCK],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()?
+        .unwrap_or(0)
+        == 1)
+}
+
 /// The latest snapshot comparison: firm_movement's period, if any.
 fn latest_period(conn: &Connection) -> rusqlite::Result<Option<(String, String)>> {
     conn.query_row(
@@ -67,6 +81,7 @@ pub async fn meta(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
         let period = latest_period(conn)?;
         Ok(Json(json!({
             "is_demo": is_demo(conn)?,
+            "is_mock": is_mock(conn)?,
             "movements_enabled": movements_enabled,
             "movements_reason": movements_reason,
             "people": count("SELECT COUNT(*) FROM person")?,
@@ -528,7 +543,7 @@ pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
     let by_network: Vec<Value> = rows(&format!(
         "SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn), COUNT(f.{col}),
                 COALESCE(SUM(f.{col}), 0)
-         FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         FROM sel f JOIN current_network_member m ON m.member_frn = f.frn
          LEFT JOIN firm n ON n.frn = m.network_frn
          GROUP BY m.network_frn HAVING COUNT(f.{col}) > 0
          ORDER BY 5 DESC, n.name, m.network_frn LIMIT 10"

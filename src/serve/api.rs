@@ -52,8 +52,8 @@ fn link_label(link_source: &str) -> &'static str {
 /// (the network firm).
 fn link_join() -> String {
     format!(
-        "LEFT JOIN network_member m ON m.member_frn = f.frn AND m.network_frn = (
-             SELECT x.network_frn FROM network_member x WHERE x.member_frn = f.frn
+        "LEFT JOIN current_network_member m ON m.member_frn = f.frn AND m.network_frn = (
+             SELECT x.network_frn FROM current_network_member x WHERE x.member_frn = f.frn
              ORDER BY x.link_source = '{LINK_SEED_FRN}' DESC, x.network_frn LIMIT 1)
          LEFT JOIN firm n ON n.frn = m.network_frn"
     )
@@ -548,8 +548,8 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     let links: Vec<Value> = conn
         .prepare(&format!(
             "SELECT m.network_frn, n.name, m.link_source,
-                    (SELECT COUNT(*) FROM network_member x WHERE x.network_frn = m.network_frn)
-             FROM network_member m
+                    (SELECT COUNT(*) FROM current_network_member x WHERE x.network_frn = m.network_frn)
+             FROM current_network_member m
              LEFT JOIN firm n ON n.frn = m.network_frn
              WHERE m.member_frn = ?1
              ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn"
@@ -583,7 +583,7 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
         let list: Vec<Value> = conn
             .prepare(&format!(
                 "SELECT f.frn, f.name, f.type, {status}, f.is_active, m.link_source
-                 FROM network_member m JOIN firm f ON f.frn = m.member_frn
+                 FROM current_network_member m JOIN firm f ON f.frn = m.member_frn
                  WHERE m.network_frn = ?1 ORDER BY f.name, f.frn",
                 status = status_label_sql()
             ))?
@@ -828,7 +828,7 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
 
     let mut stmt = conn.prepare(&format!(
         "{cte} SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn)
-         FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         FROM sel f JOIN current_network_member m ON m.member_frn = f.frn
          LEFT JOIN firm n ON n.frn = m.network_frn
          GROUP BY m.network_frn ORDER BY 3 DESC, n.name, m.network_frn LIMIT 10"
     ))?;
@@ -878,13 +878,13 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
     // Network concentration: appointed representatives per network (top 10)
     // and each one's running share of all linked ARs in the selection.
     let linked_ars = int(&rows(
-        "SELECT COUNT(DISTINCT f.frn) FROM sel f JOIN network_member m ON m.member_frn = f.frn
+        "SELECT COUNT(DISTINCT f.frn) FROM sel f JOIN current_network_member m ON m.member_frn = f.frn
          WHERE f.type = 'Appointed Representative'",
     )?[0][0]);
     let mut running = 0;
     let concentration: Vec<Value> = rows(
         "SELECT m.network_frn, n.name, COUNT(DISTINCT f.frn)
-         FROM sel f JOIN network_member m ON m.member_frn = f.frn
+         FROM sel f JOIN current_network_member m ON m.member_frn = f.frn
          LEFT JOIN firm n ON n.frn = m.network_frn
          WHERE f.type = 'Appointed Representative'
          GROUP BY m.network_frn ORDER BY 3 DESC, n.name, m.network_frn LIMIT 10",
@@ -958,7 +958,7 @@ pub async fn filter_options(
         let networks: Vec<Value> = conn
             .prepare(
                 "SELECT f.frn, f.name,
-                        (SELECT COUNT(*) FROM network_member m WHERE m.network_frn = f.frn)
+                        (SELECT COUNT(*) FROM current_network_member m WHERE m.network_frn = f.frn)
                  FROM firm f WHERE f.is_network = 1 ORDER BY f.name, f.frn",
             )?
             .query_map([], |r| {
@@ -1026,7 +1026,7 @@ pub fn facet_counts(
         let (key, join) = match facet {
             Facet::Network => (
                 "m.network_frn",
-                "JOIN network_member m ON m.member_frn = f.frn",
+                "JOIN current_network_member m ON m.member_frn = f.frn",
             ),
             Facet::Region => ("f.region", ""),
             Facet::Type => ("f.type", ""),

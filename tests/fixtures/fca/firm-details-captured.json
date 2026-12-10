@@ -1,0 +1,40 @@
+{
+  "Status": "FSR-API-02-01-00",
+  "ResultInfo": {"page": "1", "per_page": "1", "total_count": "1"},
+  "Message": "Ok. Firm Found",
+  "Data": [
+    {
+      "Name": "https://register.fca.org.uk/services/V0.1/Firm/999002/Names",
+      "Individuals": "https://register.fca.org.uk/services/V0.1/Firm/999002/Individuals",
+      "Requirements": "https://register.fca.org.uk/services/V0.1/Firm/999002/Requirements",
+      "Permission": "https://register.fca.org.uk/services/V0.1/Firm/999002/Permissions",
+      "Passport": "https://register.fca.org.uk/services/V0.1/Firm/999002/Passports",
+      "Regulators": "https://register.fca.org.uk/services/V0.1/Firm/999002/Regulators",
+      "Appointed Representative": "https://register.fca.org.uk/services/V0.1/Firm/999002/AR",
+      "Address": "https://register.fca.org.uk/services/V0.1/Firm/999002/Address",
+      "Waivers": "https://register.fca.org.uk/services/V0.1/Firm/999002/Waivers",
+      "Exclusions": "https://register.fca.org.uk/services/V0.1/Firm/999002/Exclusions",
+      "DisciplinaryHistory": "https://register.fca.org.uk/services/V0.1/Firm/999002/DisciplinaryHistory",
+      "System Timestamp": "16/11/2026 09:12",
+      "Exceptional Info Details": [],
+      "Status Effective Date": "",
+      "E-Money Agent Status": "Registered",
+      "PSD / EMD Effective Date": "",
+      "Client Money Permission": "",
+      "Sub Status Effective from": "",
+      "Sub-Status": "",
+      "Mutual Society Number": "",
+      "Companies House Number": "14468762",
+      "MLRs Status Effective Date": "",
+      "MLRs Status": "",
+      "E-Money Agent Effective Date": "08/03/2023",
+      "PSD Agent Effective date": "",
+      "PSD Agent Status": "",
+      "PSD / EMD Status": "",
+      "Status": "See full details",
+      "Business Type": "Regulated",
+      "Organisation Name": "Fuze Applications Limited",
+      "FRN": "999002"
+    }
+  ]
+}

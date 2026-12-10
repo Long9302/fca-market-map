@@ -1,0 +1,23 @@
+{
+  "Status": "FSR-API-02-01-00",
+  "ResultInfo": {
+    "page": "1",
+    "per_page": "20",
+    "total_count": "2"
+  },
+  "Message": "Ok. Address found",
+  "Data": [
+    {
+      "Address Type": "Complaints Contact",
+      "Website Address": "",
+      "Town": "London",
+      "Postcode": "EC1A 1AA"
+    },
+    {
+      "Address Type": "Principal Place of Business",
+      "Website Address": "www.acmewealth.co.uk",
+      "Town": "London",
+      "Postcode": "EC1A 1AA"
+    }
+  ]
+}

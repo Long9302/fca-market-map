@@ -1,0 +1,13 @@
+{
+  "Data": {
+    "CurrentAppointedRepresentatives": null,
+    "PreviousAppointedRepresentatives": null
+  },
+  "Message": "Ok. Appointed Representative Found",
+  "ResultInfo": {
+    "page": "1",
+    "per_page": "0",
+    "total_count": "0"
+  },
+  "Status": "FSR-API-05-04-00"
+}

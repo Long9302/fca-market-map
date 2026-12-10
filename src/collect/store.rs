@@ -54,6 +54,18 @@ impl RawStore {
             .optional()
     }
 
+    /// A saved URL that isn't under `base`: the store holds replies from
+    /// another source (the real register vs the mock), which mustn't mix.
+    pub fn foreign_url(&self, base: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT url FROM raw_response WHERE substr(url, 1, length(?1)) <> ?1 LIMIT 1",
+                [base],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     pub fn save(&self, url: &str, status: u16, body: &str) -> rusqlite::Result<()> {
         self.conn.execute(
             &format!(

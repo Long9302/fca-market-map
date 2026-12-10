@@ -228,7 +228,7 @@ impl Filters {
         };
         list(
             &mut conds,
-            "f.frn IN (SELECT member_frn FROM network_member WHERE network_frn IN ({}))",
+            "f.frn IN (SELECT member_frn FROM current_network_member WHERE network_frn IN ({}))",
             &self.network,
         );
         list(&mut conds, "f.region IN ({})", &self.region);

@@ -8,13 +8,17 @@ CREATE TABLE firm (
     type                   TEXT,
     network_name           TEXT,
     companies_house_number TEXT,
+    -- "Status Effective Date" from the FCA Register (ISO), when loaded.
+    authorised_since       TEXT,
     is_network             INTEGER NOT NULL DEFAULT 0,
     is_directly_authorised INTEGER,
     -- 1 for seed firms (closed, cancelling and status-less ones aren't
     -- loaded), NULL for network stubs (status unknown, not in the seed).
     is_active              INTEGER,
     -- Current client-facing people (person_role), set only for firms with
-    -- role data ('counted_from_roles'); never from the seed's headcount.
+    -- role data ('counted_from_roles', or 'workplace_location (unconfirmed)'
+    -- when read from the register's Workplace Location 1); never from the
+    -- seed's headcount.
     client_facing_count    INTEGER,
     client_facing_source   TEXT NOT NULL DEFAULT 'none',
     postcode               TEXT,
@@ -61,15 +65,26 @@ CREATE TABLE firm_service (
     PRIMARY KEY (frn, service)
 );
 
+-- Network links. From the FCA's AR lists (link_source 'fca_ar') previous
+-- ARs are kept too, with effective_to (their Termination Date), and a
+-- member may not be a loaded firm (member_name keeps its name). Anything
+-- counting members uses current_network_member.
 CREATE TABLE network_member (
     network_frn    TEXT NOT NULL REFERENCES firm(frn),
-    member_frn     TEXT NOT NULL REFERENCES firm(frn),
+    member_frn     TEXT NOT NULL,
     status         TEXT,
     effective_from TEXT,
+    effective_to   TEXT,
+    member_name    TEXT,
     link_source    TEXT NOT NULL,
     PRIMARY KEY (network_frn, member_frn)
 );
 CREATE INDEX network_member_member ON network_member(member_frn);
+-- Current links to loaded firms: what the app shows and counts.
+CREATE VIEW current_network_member AS
+    SELECT m.* FROM network_member m
+    WHERE m.effective_to IS NULL
+      AND EXISTS (SELECT 1 FROM firm f WHERE f.frn = m.member_frn);
 
 -- Problems found while loading, one row per firm and issue.
 CREATE TABLE data_issue (
@@ -94,7 +109,7 @@ CREATE TABLE seed_extra (
     seed_longitude          REAL
 );
 
--- Filled by later steps (FCA Register API). Empty for now.
+-- Filled from the FCA Register by `build --fca`.
 CREATE TABLE firm_name (
     frn            TEXT NOT NULL REFERENCES firm(frn),
     name           TEXT NOT NULL,
@@ -108,14 +123,19 @@ CREATE TABLE firm_permission (
     frn            TEXT NOT NULL REFERENCES firm(frn),
     permission     TEXT NOT NULL,
     status         TEXT,
-    effective_from TEXT
+    effective_from TEXT,
+    -- Customer and investment types, and other limitations, as JSON.
+    detail         TEXT
 );
 CREATE INDEX firm_permission_frn ON firm_permission(frn);
 
 CREATE TABLE person (
     irn    TEXT PRIMARY KEY,
     name   TEXT,
-    status TEXT
+    status TEXT,
+    -- "Workplace Location 1" on the register: firm name and town.
+    workplace_firm     TEXT,
+    workplace_location TEXT
 );
 
 -- Every role a person holds or held at a firm. Current: effective_to is

@@ -12,6 +12,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+pub mod reply;
+
 use backon::{ExponentialBuilder, Retryable};
 use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use reqwest::Url;
@@ -20,6 +22,16 @@ use reqwest::header::{HeaderMap, HeaderValue};
 pub const FCA_BASE_URL: &str = "https://register.fca.org.uk/services/V0.1/";
 pub const ENV_EMAIL: &str = "FCA_AUTH_EMAIL";
 pub const ENV_KEY: &str = "FCA_AUTH_KEY";
+/// Base URL override, e.g. the mock: http://127.0.0.1:4010/services/V0.1/
+pub const ENV_BASE_URL: &str = "FCA_BASE_URL";
+/// Requests a second against a local mock (127.0.0.1 or localhost only).
+pub const ENV_MOCK_RATE: &str = "FCA_MOCK_RATE";
+/// The most requests a second any non-local host ever gets.
+pub const REAL_MAX_PER_SECOND: u32 = 4;
+/// The most requests in any 10 s window for a non-local host.
+pub const REAL_WINDOW_MAX: usize = 50;
+/// Default rate against a local mock.
+pub const DEFAULT_MOCK_RATE: u32 = 200;
 
 /// FCA API credentials. `Debug` never shows the key.
 #[derive(Clone)]
@@ -45,13 +57,19 @@ impl Auth {
         }
     }
 
-    /// Read FCA_AUTH_EMAIL and FCA_AUTH_KEY from the environment (main loads
-    /// .env first).
-    pub fn from_env() -> Result<Self, String> {
-        Self::from_lookup(|name| std::env::var(name).ok())
+    /// Credentials for `base`: for a local mock (which checks none), a
+    /// placeholder, so the real key is never sent anywhere but the FCA;
+    /// otherwise FCA_AUTH_EMAIL and FCA_AUTH_KEY from `lookup`.
+    pub fn for_base(base: &Url, lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        if is_local(base) {
+            Ok(Self::new("mock@localhost", "mock"))
+        } else {
+            Self::from_lookup(lookup)
+        }
     }
 
-    /// As [`Auth::from_env`], with the variable lookup passed in (for tests).
+    /// FCA_AUTH_EMAIL and FCA_AUTH_KEY via `lookup` (main passes the
+    /// environment, after loading .env).
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let get = |name: &str| {
             lookup(name)
@@ -93,6 +111,51 @@ impl Default for RateLimits {
     }
 }
 
+/// True for a base URL on 127.0.0.1 or localhost (the mock), the only hosts
+/// allowed more than [`REAL_MAX_PER_SECOND`].
+pub fn is_local(base: &Url) -> bool {
+    // The URL parser lower-cases hosts and normalises IPv4 addresses
+    // ("127.000.0.1" becomes "127.0.0.1").
+    matches!(base.host_str(), Some("localhost" | "127.0.0.1"))
+}
+
+/// The rate for `base`: 4 a second (50 per 10 s) for any host but
+/// 127.0.0.1/localhost, whatever FCA_MOCK_RATE says; for those,
+/// FCA_MOCK_RATE (`mock_rate`, default 200) a second.
+pub fn rate_limits_for(base: &Url, mock_rate: Option<&str>) -> Result<RateLimits, String> {
+    if !is_local(base) {
+        return Ok(RateLimits::default());
+    }
+    let per_second = match mock_rate.map(str::trim).filter(|s| !s.is_empty()) {
+        None => DEFAULT_MOCK_RATE,
+        Some(s) => s
+            .parse::<u32>()
+            .ok()
+            .filter(|r| (1..=10_000).contains(r))
+            .ok_or_else(|| format!("{ENV_MOCK_RATE}={s:?}: expected 1 to 10000"))?,
+    };
+    Ok(RateLimits {
+        per_second,
+        window_max: per_second as usize * 10,
+        window: Duration::from_secs(10),
+    })
+}
+
+/// Refuse limits above the real register's for a non-local host.
+pub fn check_limits(base: &Url, limits: &RateLimits) -> Result<(), String> {
+    let window_rate = limits.window_max as f64 / limits.window.as_secs_f64().max(0.001);
+    if !is_local(base)
+        && (limits.per_second > REAL_MAX_PER_SECOND || window_rate > REAL_WINDOW_MAX as f64 / 10.0)
+    {
+        return Err(format!(
+            "{}: at most {REAL_MAX_PER_SECOND} requests a second for any host but \
+             127.0.0.1/localhost",
+            base.host_str().unwrap_or("?")
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct FcaConfig {
     pub base_url: String,
@@ -101,6 +164,28 @@ pub struct FcaConfig {
     pub retry_min_delay: Duration,
     /// Longest Retry-After we'll honour.
     pub max_retry_after: Duration,
+}
+
+impl FcaConfig {
+    /// Base URL from `cli` or FCA_BASE_URL (default: the real register), and
+    /// the rate that goes with it (see [`rate_limits_for`]).
+    pub fn from_lookup(
+        cli: Option<String>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, String> {
+        let given = cli
+            .or_else(|| lookup(ENV_BASE_URL))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| FCA_BASE_URL.to_string());
+        let base = base_url(&given)?;
+        let limits = rate_limits_for(&base, lookup(ENV_MOCK_RATE).as_deref())?;
+        Ok(Self {
+            base_url: base.to_string(),
+            limits,
+            ..Default::default()
+        })
+    }
 }
 
 impl Default for FcaConfig {
@@ -205,6 +290,8 @@ impl FcaClient {
         headers.insert("x-auth-key", key);
         headers.insert("accept", HeaderValue::from_static("application/json"));
 
+        let base = base_url(&config.base_url)?;
+        check_limits(&base, &config.limits)?;
         let per_second =
             NonZeroU32::new(config.limits.per_second).ok_or("per_second must be > 0")?;
         // Burst of 1: requests are spaced evenly rather than sent in bursts.
@@ -216,7 +303,7 @@ impl FcaClient {
                 .user_agent("fca-map")
                 .timeout(Duration::from_secs(60))
                 .build()?,
-            base: base_url(&config.base_url)?,
+            base,
             headers,
             steady: RateLimiter::direct(quota),
             window: WindowLimiter {

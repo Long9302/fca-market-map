@@ -23,26 +23,42 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Fetch FCA Register replies for a list of FRNs into data/raw.sqlite
+    /// Fetch FCA Register replies (networks' AR lists, then each firm and
+    /// its people) into a raw reply store
     Collect {
         /// File with one FRN per line (blank lines and # comments ignored)
+        /// [default: every firm in --db]
         #[arg(long)]
-        frns: PathBuf,
-        /// Raw reply store
-        #[arg(long, default_value = "data/raw.sqlite")]
-        raw: PathBuf,
+        frns: Option<PathBuf>,
+        /// Raw reply store [default: data/raw.sqlite, or data/raw-mock.sqlite
+        /// for a 127.0.0.1/localhost base URL]
+        #[arg(long)]
+        raw: Option<PathBuf>,
         /// Built database; firms with is_network = 1 also get their AR list
         #[arg(long, default_value = "data/market.sqlite")]
         db: PathBuf,
         /// Print how many requests would be made and how long they'd take; make none
         #[arg(long)]
         plan: bool,
-        /// FCA Register API base URL
-        #[arg(long, default_value = fca::FCA_BASE_URL)]
-        base_url: String,
+        /// Also fetch Regulators, Requirements, Passports, Waivers,
+        /// Exclusions and DisciplinaryHistory for each firm
+        #[arg(long)]
+        extras: bool,
+        /// Only the first N firms (every network's AR list is still fetched)
+        #[arg(long)]
+        limit: Option<usize>,
+        /// FCA Register API base URL [default: FCA_BASE_URL from .env, else
+        /// the real register]
+        #[arg(long)]
+        base_url: Option<String>,
     },
     /// Build data/market.sqlite from the seed JSON
     Build {
+        /// Raw FCA reply store to load on top of the seed (firm details,
+        /// addresses, names, permissions, AR lists, people), e.g.
+        /// data/raw-mock.sqlite
+        #[arg(long)]
+        fca: Option<PathBuf>,
         /// Seed JSON file (array of firm objects)
         #[arg(long, default_value = "data/gtm-firms-firm-only.json")]
         seed: PathBuf,
@@ -113,8 +129,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             raw,
             db,
             plan,
+            extras,
+            limit,
             base_url,
-        } => run_collect(&frns, &raw, &db, plan, base_url).await?,
+        } => {
+            let opts = collect::CrawlOptions { extras, limit };
+            run_collect(frns.as_deref(), raw, &db, plan, opts, base_url).await?
+        }
         Command::Build {
             out,
             demo: true,
@@ -134,6 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Command::Build {
+            fca,
             seed,
             out,
             raw,
@@ -148,6 +170,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 raw,
                 offline,
                 postcodes_base_url: build::geocode::POSTCODES_IO.to_string(),
+                fca,
             };
             let summary = build::run(&opts).await?;
             println!("Built {}\n{summary}", opts.out.display());
@@ -192,26 +215,65 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run_collect(
-    frns: &std::path::Path,
-    raw: &std::path::Path,
+    frns: Option<&std::path::Path>,
+    raw: Option<PathBuf>,
     db: &std::path::Path,
     plan: bool,
-    base_url: String,
+    opts: collect::CrawlOptions,
+    base_url: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let frns = collect::read_frns(frns)?;
-    let networks = collect::network_frns(db)?;
-    let store = collect::store::RawStore::open(raw)?;
-    let config = fca::FcaConfig {
-        base_url,
-        ..Default::default()
+    let env = |name: &str| std::env::var(name).ok();
+    let config = fca::FcaConfig::from_lookup(base_url, env)?;
+    let base = fca::base_url(&config.base_url)?;
+    let local = fca::is_local(&base);
+    let raw = raw.unwrap_or_else(|| {
+        PathBuf::from(if local {
+            "data/raw-mock.sqlite"
+        } else {
+            "data/raw.sqlite"
+        })
+    });
+    if local && raw.file_name().is_some_and(|n| n == "raw.sqlite") {
+        return Err(format!(
+            "{} is the real reply store: write the mock's replies elsewhere \
+             (default data/raw-mock.sqlite)",
+            raw.display()
+        )
+        .into());
+    }
+    let frns = match frns {
+        Some(path) => collect::read_frns(path)?,
+        None => collect::db_frns(db)?,
     };
+    let networks = collect::network_frns(db)?;
+    let store = collect::store::RawStore::open(&raw)?;
+    if let Some(url) = store.foreign_url(base.as_str())? {
+        return Err(format!(
+            "{} holds replies from another source ({url}); use a separate --raw for {base}",
+            raw.display()
+        )
+        .into());
+    }
+    println!(
+        "{} ({}): {} requests a second, into {}",
+        base,
+        if local { "local mock" } else { "FCA Register" },
+        config.limits.per_second,
+        raw.display()
+    );
     if plan {
-        let base = fca::base_url(&config.base_url)?;
-        let p = collect::plan(&base, &store, &frns, &networks, config.limits.per_second)?;
+        let p = collect::plan(
+            &base,
+            &store,
+            &frns,
+            &networks,
+            opts,
+            config.limits.per_second,
+        )?;
         println!("{p}");
         return Ok(());
     }
-    let auth = match fca::Auth::from_env() {
+    let auth = match fca::Auth::for_base(&base, env) {
         Ok(a) => a,
         Err(msg) => {
             eprintln!("{msg}");
@@ -234,12 +296,14 @@ async fn run_collect(
         });
     }
     tracing::info!(
-        "collecting {} firms ({} networks)",
-        frns.len(),
-        networks.len()
+        "collecting {} networks' AR lists, then {} firms",
+        networks.len(),
+        opts.limit.unwrap_or(frns.len()).min(frns.len())
     );
-    let stats = collect::crawl(&client, &store, &frns, &networks, &stop).await?;
+    let started = std::time::Instant::now();
+    let stats = collect::crawl(&client, &store, &frns, &networks, opts, &stop).await?;
     println!("{stats}");
+    println!("Took {:.1}s", started.elapsed().as_secs_f64());
     Ok(())
 }
 

@@ -304,18 +304,19 @@ check "search \"${SEARCH_AMP_NAME//&/and}\" first" "$SEARCH_AMP_FRN" "$(first_fr
 section "6. Collector (no FCA requests)"
 seq 900001 900010 >"$TMP/frns.txt"
 ABS_BIN="$PWD/$BIN"
-# Run from an empty directory so no .env is loaded; base URL points at a
-# closed port, so any request would fail.
+# Run from an empty directory so no .env is loaded. The base URL is a
+# non-local host that never resolves (.invalid), so the real-register rules
+# apply (credentials needed, 4/s) and no request can be made.
 plan_out=$(cd "$TMP" && env -u FCA_AUTH_EMAIL -u FCA_AUTH_KEY "$ABS_BIN" collect \
     --frns "$TMP/frns.txt" --raw "$TMP/raw.sqlite" --db "$PWD/$DB" \
-    --base-url http://127.0.0.1:9/services/V0.1/ --plan 2>&1)
-planned=$(echo "$plan_out" | sed -nE 's/.*at least ([0-9]+) requests.*/\1/p')
+    --base-url http://fca-register.invalid/services/V0.1/ --plan 2>&1)
+planned=$(echo "$plan_out" | sed -nE 's/.*Known from saved replies: ([0-9]+) requests.*/\1/p')
 check "collect --plan planned >= $COLLECT_MIN_PLANNED" "yes" \
     "$([ "${planned:-0}" -ge "$COLLECT_MIN_PLANNED" ] && echo yes || echo "no ($planned)")"
 check "collect --plan saved nothing" "0" "$(sqlite3 "$TMP/raw.sqlite" "SELECT COUNT(*) FROM raw_response")"
 check "collect --plan recorded no run" "0" "$(sqlite3 "$TMP/raw.sqlite" "SELECT COUNT(*) FROM collection_run")"
 nocred_out=$(cd "$TMP" && env -u FCA_AUTH_EMAIL -u FCA_AUTH_KEY "$ABS_BIN" collect \
-    --frns "$TMP/frns.txt" --raw "$TMP/raw.sqlite" --base-url http://127.0.0.1:9/services/V0.1/ 2>&1)
+    --frns "$TMP/frns.txt" --raw "$TMP/raw.sqlite" --base-url http://fca-register.invalid/services/V0.1/ 2>&1)
 code=$?
 check "collect without credentials exit code" "2" "$code"
 check "collect without credentials message" "yes" \

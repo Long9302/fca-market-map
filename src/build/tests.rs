@@ -495,6 +495,7 @@ fn offline_opts(seed: &Path, dir: &Path) -> BuildOptions {
         raw: dir.join("raw.sqlite"),
         offline: true,
         postcodes_base_url: "http://127.0.0.1:9".into(),
+        fca: None,
     }
 }
 
@@ -1298,4 +1299,322 @@ fn out_of_scope_seed_firms_are_not_loaded_but_stubs_stay() {
             .iter()
             .all(|c| c != "in_scope")
     );
+}
+
+/// member, effective_from, effective_to, member_name, link_source
+type LinkRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
+/// Register replies on top of the sample seed, as `build --fca` loads them.
+#[test]
+fn register_replies_fill_the_data_model() {
+    use crate::collect::store::RawStore;
+    use register::{CLIENT_FACING_WORKPLACE, LINK_FCA_AR};
+    let dir = temp_dir("register");
+    let raw = dir.join("raw-mock.sqlite");
+    let store = RawStore::open(&raw).unwrap();
+    let base = "http://127.0.0.1:4010/services/V0.1/";
+    let save = |path: &str, body: serde_json::Value| {
+        store
+            .save(&format!("{base}{path}"), 200, &body.to_string())
+            .unwrap()
+    };
+    let reply = |data: serde_json::Value| {
+        serde_json::json!({ "Status": "FSR-API-02-01-00", "ResultInfo": { "page": "1" },
+                            "Message": "Ok", "Data": data })
+    };
+    let fixture = |name: &str| -> serde_json::Value {
+        serde_json::from_str(
+            &fs::read_to_string(format!(
+                "{}/tests/fixtures/fca/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let details = |name: &str, status: &str, since: &str, ch: &str| {
+        reply(
+            serde_json::json!([{ "Organisation Name": name, "Status": status,
+            "Status Effective Date": since, "Companies House Number": ch,
+            "Client Money Permission": "" }]),
+        )
+    };
+    save(
+        "Firm/900002",
+        details(
+            "Example Network Ltd",
+            "Authorised",
+            "01/02/2010",
+            "01234567",
+        ),
+    );
+    save(
+        "Firm/900003",
+        details(
+            "Example AR Ltd",
+            "Appointed Representative",
+            "03/04/2015",
+            "",
+        ),
+    );
+    // Unknown to the register.
+    save(
+        "Firm/900001",
+        serde_json::json!({ "Status": "FSR-API-02-01-11", "ResultInfo": null,
+                            "Message": "No data found", "Data": null }),
+    );
+    let address = |kind: &str, line: &str, phone: &str| {
+        serde_json::json!({ "Address Type": kind, "Address Line 1": line, "Address Line 2": "",
+            "Address Line 3": "", "Address Line 4": "", "Town": "Leeds", "County": "",
+            "Postcode": "ls1 1aa", "Country": "United Kingdom", "Phone Number": phone,
+            "Website Address": "www.example-ar.co.uk" })
+    };
+    save(
+        "Firm/900003/Address",
+        reply(serde_json::json!([
+            address("Complaints Contact", "Unit 2", "0113 496 0001"),
+            address("Principal Place of Business", "1 High St", "0113 496 0000"),
+        ])),
+    );
+    save(
+        "Firm/900003/Names",
+        reply(
+            serde_json::json!([{ "Current Names": [{ "Effective From": "01/01/2016",
+            "Status": "Trading", "Name": "Example Advice" }], "Previous Names": [] }]),
+        ),
+    );
+    save(
+        "Firm/900003/Permissions",
+        fixture("firm-permissions-06.json"),
+    );
+    let ar = |frn: &str, name: &str, term: Option<&str>| {
+        let mut r = serde_json::json!({ "FRN": frn, "Name": name, "Effective Date": "05/06/2007",
+            "Principal FRN": "900002", "URL": "" });
+        if let Some(t) = term {
+            r["Termination Date"] = t.into();
+        }
+        r
+    };
+    save(
+        "Firm/900002/AR?pgnp=1",
+        serde_json::json!({ "Data": {
+            "CurrentAppointedRepresentatives": [ar("900003", "Example AR Ltd", None)],
+            "PreviousAppointedRepresentatives": [ar("900099", "Old Member Ltd", Some("16/09/2008"))] },
+            "Message": "Ok", "ResultInfo": { "page": "1", "per_page": "10", "total_count": "1" },
+            "Status": "FSR-API-05-04-00" }),
+    );
+    let listed = |irns: &[&str]| {
+        reply(serde_json::Value::Array(
+            irns.iter()
+                .map(|i| serde_json::json!({ "IRN": i, "Name": "N", "Status": "Approved by regulator" }))
+                .collect(),
+        ))
+    };
+    save(
+        "Firm/900003/Individuals?pgnp=1",
+        listed(&["EXM00001", "EXM00002"]),
+    );
+    save("Firm/900002/Individuals?pgnp=1", listed(&["EXM00002"]));
+    let person = |irn: &str, name: &str, firm: &str| {
+        reply(
+            serde_json::json!([{ "Details": { "Status": "Approved by regulator",
+            "Disciplinary History": "", "Roles & Activities": "", "IRN": irn,
+            "Commonly Used Name": "", "Full Name": name },
+            "Workplace Location 1": { "Firm Name": firm, "Location 1": "Leeds" } }]),
+        )
+    };
+    // Matched however the name is written.
+    save(
+        "Individuals/EXM00001",
+        person("EXM00001", "Ann Example", "EXAMPLE AR LTD."),
+    );
+    save(
+        "Individuals/EXM00002",
+        person("EXM00002", "Bob Example", "Example Network Ltd"),
+    );
+    drop(store);
+
+    let (mut conn, _) = sample_db();
+    let mut s = register::apply(&mut conn, &raw).unwrap();
+    people::process(&conn, "2026-12-10", people::SNAPSHOT_FROM_ROLES, Ok(())).unwrap();
+    register::finish(&conn, &mut s).unwrap();
+
+    assert!(s.is_mock);
+    assert_eq!(
+        one::<i64>(&conn, "SELECT value FROM build_stat WHERE key = 'is_mock'"),
+        1
+    );
+    assert_eq!((s.firms_updated, s.not_on_register), (2, 1));
+    assert_eq!(
+        issues(&conn, register::ISSUE_NOT_ON_REGISTER)
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect::<Vec<_>>(),
+        vec!["900001"]
+    );
+
+    // Firm details.
+    let firm: (String, String, String, Option<String>) = conn
+        .query_row(
+            "SELECT name, status, authorised_since, companies_house_number FROM firm WHERE frn = '900003'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        firm,
+        (
+            "Example AR Ltd".into(),
+            "Appointed Representative".into(),
+            "2015-04-03".into(),
+            None
+        )
+    );
+    assert_eq!(
+        one::<String>(
+            &conn,
+            "SELECT companies_house_number FROM firm WHERE frn = '900002'"
+        ),
+        "01234567"
+    );
+
+    // Every address with its type, the Principal Place of Business first;
+    // its postcode places the firm.
+    let contacts: Vec<(String, String, String)> = conn
+        .prepare("SELECT address_type, address_lines, phone FROM firm_contact WHERE frn = '900003' ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        contacts,
+        vec![
+            (
+                "Principal Place of Business".into(),
+                "1 High St".into(),
+                "0113 496 0000".into()
+            ),
+            (
+                "Complaints Contact".into(),
+                "Unit 2".into(),
+                "0113 496 0001".into()
+            ),
+        ]
+    );
+    assert_eq!(
+        one::<String>(&conn, "SELECT postcode FROM firm WHERE frn = '900003'"),
+        "LS1 1AA"
+    );
+
+    // Names and permissions.
+    assert_eq!(
+        one::<String>(
+            &conn,
+            "SELECT group_concat(name_type || ':' || name, '|') FROM firm_name WHERE frn = '900003'"
+        ),
+        "Registered:Example AR Ltd|Trading:Example Advice"
+    );
+    assert_eq!(
+        one::<i64>(
+            &conn,
+            "SELECT COUNT(*) FROM firm_permission WHERE frn = '900003'"
+        ),
+        2
+    );
+
+    // Network links: current and previous from the AR list; the seed's
+    // name-inferred link to 900006 is replaced; only current links count.
+    let links: Vec<LinkRow> = conn
+        .prepare(
+            "SELECT member_frn, effective_from, effective_to, member_name, link_source
+             FROM network_member WHERE network_frn = '900002' ORDER BY member_frn",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        links,
+        vec![
+            (
+                "900003".into(),
+                Some("2007-06-05".into()),
+                None,
+                Some("Example AR Ltd".into()),
+                LINK_FCA_AR.into()
+            ),
+            (
+                "900099".into(),
+                Some("2007-06-05".into()),
+                Some("2008-09-16".into()),
+                Some("Old Member Ltd".into()),
+                LINK_FCA_AR.into()
+            ),
+        ]
+    );
+    assert_eq!(
+        one::<String>(
+            &conn,
+            "SELECT group_concat(member_frn) FROM current_network_member WHERE network_frn = '900002'"
+        ),
+        "900003"
+    );
+
+    // People, their firms, and Workplace Location 1 as client-facing.
+    assert_eq!(
+        (s.people, s.people_two_plus_firms, s.person_links),
+        (2, 1, 3)
+    );
+    let roles: Vec<(String, String, bool, String)> = conn
+        .prepare("SELECT irn, frn, is_client_facing, status FROM person_role ORDER BY irn, frn")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let ok = "Approved by regulator".to_string();
+    assert_eq!(
+        roles,
+        vec![
+            ("EXM00001".into(), "900003".into(), true, ok.clone()),
+            ("EXM00002".into(), "900002".into(), true, ok.clone()),
+            ("EXM00002".into(), "900003".into(), false, ok),
+        ]
+    );
+    let counts: Vec<(String, i64, String)> = conn
+        .prepare(
+            "SELECT frn, client_facing_count, client_facing_source FROM firm
+             WHERE client_facing_count IS NOT NULL ORDER BY frn",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        counts,
+        vec![
+            ("900002".into(), 1, CLIENT_FACING_WORKPLACE.into()),
+            ("900003".into(), 1, CLIENT_FACING_WORKPLACE.into()),
+        ]
+    );
+    assert_eq!(s.firms_with_client_facing_count, 2);
+    assert_eq!(
+        one::<String>(&conn, "SELECT name FROM person WHERE irn = 'EXM00001'"),
+        "Ann Example"
+    );
+    // Two addresses, still one search entry per firm.
+    let firms: i64 = one(&conn, "SELECT COUNT(*) FROM firm");
+    assert_eq!(crate::search::build_index(&conn).unwrap() as i64, firms);
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -1,0 +1,41 @@
+{
+  "Data": {
+    "CurrentAppointedRepresentatives": [
+      {
+        "EEA Tied Agent": "false",
+        "Effective Date": "17/04/2019",
+        "FRN": "840396",
+        "Name": "3D Mortgages Ltd",
+        "Principal FRN": "454811",
+        "Principal Firm Name": "Stonebridge Mortgage Solutions Ltd",
+        "RecordSubType": "Full",
+        "Tied Agent": "false",
+        "URL": "https://register.fca.org.uk/services/V0.1/Firm/840396",
+        "[NotinUse] Insurance Distribution": "true"
+      }
+    ],
+    "PreviousAppointedRepresentatives": [
+      {
+        "EEA Tied Agent": "false",
+        "Effective Date": "14/01/2005",
+        "FRN": "407489",
+        "Name": "Hood Group Administration Ltd",
+        "Principal FRN": "454811",
+        "Principal Firm Name": "Stonebridge Mortgage Solutions Ltd",
+        "RecordSubType": "Introducer",
+        "Termination Date": "16/09/2008",
+        "Tied Agent": "false",
+        "URL": "https://register.fca.org.uk/services/V0.1/Firm/407489",
+        "[NotinUse] Insurance Distribution": "true"
+      }
+    ]
+  },
+  "Message": "Ok. Appointed Representative Found",
+  "ResultInfo": {
+    "Next": "https://register.fca.org.uk/services/V0.1/Firm/454811/AR?pgnp=2",
+    "page": "1",
+    "per_page": "10",
+    "total_count": "1544"
+  },
+  "Status": "FSR-API-05-04-00"
+}

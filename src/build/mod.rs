@@ -6,6 +6,7 @@
 pub mod demo;
 pub mod geocode;
 pub mod people;
+pub mod register;
 mod schema;
 pub mod seed;
 
@@ -79,6 +80,8 @@ pub struct Summary {
     pub geo: Option<geocode::GeoSummary>,
     /// Firms in the search index, once built.
     pub search_indexed: Option<usize>,
+    /// Set when FCA Register replies were loaded (`build --fca`).
+    pub register: Option<register::RegisterSummary>,
 }
 
 impl fmt::Display for Summary {
@@ -150,6 +153,9 @@ impl fmt::Display for Summary {
             self.pure_advice,
             self.non_pure_advice
         )?;
+        if let Some(register) = &self.register {
+            write!(f, "\n{register}")?;
+        }
         if let Some(people) = &self.people {
             write!(f, "\n{people}")?;
         }
@@ -353,6 +359,8 @@ pub struct BuildOptions {
     /// Use only the postcode cache; no network.
     pub offline: bool,
     pub postcodes_base_url: String,
+    /// Raw FCA reply store to load on top of the seed.
+    pub fca: Option<PathBuf>,
 }
 
 /// Read the seed, load and geocode it, and atomically write the database.
@@ -388,6 +396,9 @@ pub async fn run(opts: &BuildOptions) -> Result<Summary> {
 async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Result<Summary> {
     let mut conn = Connection::open(tmp)?;
     let mut summary = load(&mut conn, firms)?;
+    if let Some(fca) = &opts.fca {
+        summary.register = Some(register::apply(&mut conn, fca)?);
+    }
     // Role snapshots and movements build up across builds: start from the
     // previous database's, then add today's.
     // An unreadable previous file (not a database) has no history to keep.
@@ -402,8 +413,11 @@ async fn build_into(tmp: &Path, firms: Vec<SeedFirm>, opts: &BuildOptions) -> Re
         &conn,
         &today,
         people::SNAPSHOT_FROM_ROLES,
-        people::last_collection(&opts.raw),
+        people::last_collection(opts.fca.as_deref().unwrap_or(&opts.raw)),
     )?);
+    if let Some(r) = summary.register.as_mut() {
+        register::finish(&conn, r)?;
+    }
     set_demo_flag(&conn, false)?;
     let geocoder = if opts.offline {
         None

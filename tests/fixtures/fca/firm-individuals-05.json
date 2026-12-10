@@ -1,0 +1,23 @@
+{
+  "Status": "FSR-API-02-01-00",
+  "ResultInfo": {
+    "page": "1",
+    "per_page": "20",
+    "total_count": "2"
+  },
+  "Message": "Ok. Individuals found",
+  "Data": [
+    {
+      "URL": "https://register.fca.org.uk/services/V0.1/Individuals/EXM00001",
+      "IRN": "EXM00001",
+      "Name": "John Example",
+      "Status": "Approved by regulator"
+    },
+    {
+      "URL": "https://register.fca.org.uk/services/V0.1/Individuals/ABC01234",
+      "IRN": "ABC01234",
+      "Name": "Jane Example",
+      "Status": "Regulatory approval no longer required"
+    }
+  ]
+}

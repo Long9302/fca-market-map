@@ -8,7 +8,7 @@ export PATH := $(HOME)/.cargo/bin:$(if $(NODE_BIN),$(NODE_BIN):)$(PATH)
 CARGO := $(or $(shell PATH="$(PATH)" command -v cargo),cargo)
 NPM := $(or $(shell PATH="$(PATH)" command -v npm),npm)
 
-.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check
+.PHONY: setup collect build demo dev test check check-demo boundaries mock-data mock-serve mock-check collect-mock build-mock dev-mock check-mock
 
 setup:
 	$(CARGO) fetch
@@ -42,6 +42,26 @@ mock-serve:
 mock-check:
 	$(CARGO) build
 	python3 generator/check_mock.py $(ARGS)
+
+# The full pipeline on the mock: collect (mock-serve is started for the run;
+# networks' AR lists, then each firm and its people) into
+# data/raw-mock.sqlite, then build data/market-mock.sqlite (flagged
+# is_mock; the app shows a banner). Postcodes come from the cache in
+# data/raw.sqlite only (--offline), so the real store is never written.
+# ARGS go to collect, e.g. ARGS="--limit 100" or ARGS="--extras".
+collect-mock:
+	./scripts/collect_mock.sh $(ARGS)
+
+build-mock:
+	$(CARGO) run -- build --fca data/raw-mock.sqlite --out data/market-mock.sqlite --offline
+
+# API on :3000 over data/market-mock.sqlite, Vite on :5173.
+dev-mock:
+	$(MAKE) dev DB=data/market-mock.sqlite
+
+# Key counts of data/raw-mock.sqlite and data/market-mock.sqlite.
+check-mock:
+	./scripts/check_mock.sh
 
 # data/demo.sqlite: invented firms and people (tests/fixtures/demo) for the
 # adviser and movement views until real people data exists. Serve it with

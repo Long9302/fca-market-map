@@ -1,9 +1,16 @@
 import { useMeta } from '../api/hooks'
 
-/** Always-visible notice about where the data comes from. On the demo
- *  database it says, unmissably, that the data is invented. */
+/** Always-visible notice about where the data comes from. On the demo and
+ *  mock databases it says, unmissably, that the data is invented. */
 export function Banner() {
   const meta = useMeta()
+  if (meta.data?.is_mock) {
+    return (
+      <p className="demo-strip" role="note" aria-label="Mock data">
+        <strong>Mock FCA data: invented people and phone numbers</strong>
+      </p>
+    )
+  }
   if (meta.data?.is_demo) {
     return (
       <p className="demo-strip" role="note" aria-label="Demo data">

@@ -175,6 +175,8 @@ export interface Adviser {
 
 export interface Meta {
   is_demo: boolean
+  /** Built from the local mock FCA Register: invented people and phones. */
+  is_mock?: boolean
   movements_enabled: boolean
   movements_reason: string | null
   people: number

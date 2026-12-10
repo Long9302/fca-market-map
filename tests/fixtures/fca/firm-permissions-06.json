@@ -1,0 +1,32 @@
+{
+  "Status": "FSR-API-02-01-00",
+  "ResultInfo": {
+    "page": "1",
+    "per_page": "20",
+    "total_count": "2"
+  },
+  "Message": "Ok. Firm permissions found",
+  "Data": {
+    "Advising on investments (except on Pension Transfers and Pension Opt Outs)": [
+      {
+        "Customer Type": [
+          "Retail",
+          "Professional"
+        ]
+      },
+      {
+        "Investment Type": [
+          "Units",
+          "Life Policy"
+        ]
+      }
+    ],
+    "Advising on regulated mortgage contracts": [
+      {
+        "Limitation Not Found": [
+          "Valid limitation not present"
+        ]
+      }
+    ]
+  }
+}

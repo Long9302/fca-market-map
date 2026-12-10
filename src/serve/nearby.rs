@@ -41,7 +41,7 @@ fn near(
 ) -> rusqlite::Result<Vec<Near>> {
     let (lat0, lat1, lon0, lon1) = bounding_box(lat, lon, miles);
     let member = if network.is_some() {
-        "AND EXISTS (SELECT 1 FROM network_member m WHERE m.member_frn = f.frn AND m.network_frn = ?6)"
+        "AND EXISTS (SELECT 1 FROM current_network_member m WHERE m.member_frn = f.frn AND m.network_frn = ?6)"
     } else {
         "AND ?6 IS NULL"
     };
@@ -136,7 +136,7 @@ pub async fn nearby(
             let network: Option<(String, Option<String>)> = conn
                 .query_row(
                     &format!(
-                        "SELECT m.network_frn, n.name FROM network_member m
+                        "SELECT m.network_frn, n.name FROM current_network_member m
                          LEFT JOIN firm n ON n.frn = m.network_frn
                          WHERE m.member_frn = ?1
                          ORDER BY m.link_source = '{LINK_SEED_FRN}' DESC, m.network_frn LIMIT 1"
