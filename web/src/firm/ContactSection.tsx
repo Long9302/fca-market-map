@@ -1,6 +1,7 @@
 import type { Contact } from '../api/types'
-import { NamedLink } from './NamedLink'
-import { domainOf } from './urls'
+import { ReportBrokenLink } from './ReportBrokenLink'
+import { WebsiteLink } from './WebsiteLink'
+import { websiteTarget } from './urls'
 import { NotKnown, Row, Rows, Section, Known } from './Section'
 
 /** Address lines, adding town and postcode only when the lines lack them. */
@@ -11,13 +12,16 @@ function address(c: Contact): string | null {
   return parts.filter(Boolean).join(', ') || null
 }
 
-function ContactRows({ c, firmName }: { c: Contact; firmName: string | null }) {
+function ContactRows({ c, frn }: { c: Contact; frn: string }) {
   return (
     <Rows>
       <Row label="Phone">{c.phone?.trim() ? <a href={`tel:${c.phone.replace(/\s+/g, '')}`}>{c.phone}</a> : <NotKnown />}</Row>
       <Row label="Website">
         {c.website?.trim() ? (
-          <NamedLink raw={c.website} label={(u) => firmName ?? domainOf(u)} sub={domainOf} bareDomain />
+          <>
+            <WebsiteLink raw={c.website} />
+            {websiteTarget(c.website) && <ReportBrokenLink frn={frn} url={c.website.trim()} />}
+          </>
         ) : (
           <NotKnown />
         )}
@@ -47,7 +51,7 @@ const typeTitle = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).toLowerC
 /** Register address types; the seed's single contact has none. */
 const typed = (c: Contact) => Boolean(c.address_type && !c.address_type.startsWith('seed'))
 
-export function ContactSection({ contacts, firmName }: { contacts: Contact[]; firmName: string | null }) {
+export function ContactSection({ contacts, frn }: { contacts: Contact[]; frn: string }) {
   // From the FCA Register: every address under its type, the principal
   // place of business first, each with its own phone and website.
   if (contacts.length > 0 && contacts.every(typed)) {
@@ -56,7 +60,7 @@ export function ContactSection({ contacts, firmName }: { contacts: Contact[]; fi
       <>
         {sorted.map((c, i) => (
           <Section key={i} title={typeTitle(c.address_type ?? 'Address')}>
-            <ContactRows c={c} firmName={firmName} />
+            <ContactRows c={c} frn={frn} />
           </Section>
         ))}
       </>
@@ -66,11 +70,11 @@ export function ContactSection({ contacts, firmName }: { contacts: Contact[]; fi
   return (
     <>
       <Section title="Contact">
-        <ContactRows c={first} firmName={firmName} />
+        <ContactRows c={first} frn={frn} />
       </Section>
       {rest.map((c, i) => (
         <Section key={i} title={rest.length > 1 ? `Other contact ${i + 1}` : 'Other contact'}>
-          <ContactRows c={c} firmName={firmName} />
+          <ContactRows c={c} frn={frn} />
         </Section>
       ))}
     </>

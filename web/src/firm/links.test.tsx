@@ -37,23 +37,42 @@ function valueOf(label: string): HTMLElement {
   return dd
 }
 
-const renderWebsite = (website: string | null, name: string | null = NAME) =>
-  render(<ContactSection contacts={[contact(website)]} firmName={name} />)
+const renderWebsite = (website: string | null) =>
+  render(<ContactSection contacts={[contact(website)]} frn="467720" />)
 
 const renderLinkedIn = (linkedin: string | null, name: string | null = NAME) =>
   render(<SeedEstimatesSection seed={seed(linkedin)} firmName={name} />)
 
 describe('website link', () => {
-  it('is named after the firm and shows the domain underneath', () => {
+  it('text and target are the homepage', () => {
     renderWebsite(WEBSITE)
     const link = within(valueOf('Website')).getByRole('link')
-    // The ↗ is decorative, so screen readers hear the name and the new-tab hint.
-    expect(link).toHaveAccessibleName(`${NAME} (opens in a new tab)`)
-    expect(link.firstChild?.textContent).toBe(NAME)
+    // The ↗ is decorative, so screen readers hear the address and the new-tab hint.
+    expect(link).toHaveAccessibleName(`${WEBSITE} (opens in a new tab)`)
+    expect(link.firstChild?.textContent).toBe(WEBSITE)
     expect(link).toHaveAttribute('href', WEBSITE)
-    const sub = within(valueOf('Website')).getByText('abvision.co.uk')
+    // No path: nothing underneath.
+    expect(valueOf('Website').querySelector('.named-link-sub')).toBeNull()
+  })
+
+  it.each([
+    ['https://www.isio.com/about-us/', 'https://www.isio.com'],
+    ['www.isio.com/contact?x=1', 'https://www.isio.com'],
+    ['http://example.co.uk/a/b#c', 'http://example.co.uk'],
+  ])('%j links to %s and shows the full stored address underneath', (stored, home) => {
+    renderWebsite(stored)
+    const dd = valueOf('Website')
+    const link = within(dd).getByRole('link')
+    expect(link).toHaveAttribute('href', home)
+    expect(link.firstChild?.textContent).toBe(home)
+    const sub = within(dd).getByText(stored.trim())
     expect(sub).toHaveClass('muted', 'small')
     expect(link).not.toContainElement(sub)
+  })
+
+  it('offers "Report a broken link"', () => {
+    renderWebsite(WEBSITE)
+    expect(within(valueOf('Website')).getByRole('button', { name: 'Report a broken link' })).toBeInTheDocument()
   })
 })
 
@@ -95,9 +114,7 @@ describe('values that are not links are plain text', () => {
   const bad = [
     'javascript:alert(1)',
     'ftp://example.com',
-    // Bare values link only when they are a plain domain.
-    'www.example.com/about',
-    'www.example.com?x=1',
+    // Bare values link only when they start with a domain.
     'www.exa mple.com',
     'www.example',
     'example',
@@ -116,6 +133,7 @@ describe('values that are not links are plain text', () => {
     expect(within(dd).queryByRole('link')).toBeNull()
     expect(dd.querySelector('a')).toBeNull()
     expect(dd).toHaveTextContent(value)
+    expect(within(dd).queryByRole('button', { name: 'Report a broken link' })).toBeNull()
   })
 
   it.each([...bad, 'www.example.com', 'example.com', 'linkedin.com/company/abvision-inc'])('LinkedIn %s', (value) => {
@@ -133,11 +151,13 @@ describe('values that are not links are plain text', () => {
 
 describe('bare-domain websites', () => {
   it.each([
-    ['www.example.com', 'https://www.example.com', 'example.com'],
-    ['  www.Example.co.uk/ ', 'https://www.Example.co.uk/', 'example.co.uk'],
-    ['example.com', 'https://example.com', 'example.com'],
-    ['brown-and-co.co.uk/', 'https://brown-and-co.co.uk/', 'brown-and-co.co.uk'],
-  ])('%j links to https:// + the value', (value, href, domain) => {
+    ['www.isio.com', 'https://www.isio.com'],
+    ['  www.Example.co.uk/ ', 'https://www.example.co.uk'],
+    ['example.com', 'https://example.com'],
+    ['brown-and-co.co.uk/', 'https://brown-and-co.co.uk'],
+    ['two10investmentservices.co.uk.', 'https://two10investmentservices.co.uk'],
+    ['https://www.example.co.uk./', 'https://www.example.co.uk'],
+  ])('%j links to %s', (value, href) => {
     renderWebsite(value)
     const dd = valueOf('Website')
     const link = within(dd).getByRole('link')
@@ -145,8 +165,8 @@ describe('bare-domain websites', () => {
     expect(link).toHaveAttribute('title', href)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(link.firstChild?.textContent).toBe(NAME)
-    expect(within(dd).getByText(domain)).toHaveClass('muted', 'small')
+    expect(link.firstChild?.textContent).toBe(href)
+    expect(dd.querySelector('.named-link-sub')).toBeNull()
   })
 })
 
@@ -156,15 +176,13 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
   const linkedin = 'https://www.linkedin.com/company/1fs-ltd'
 
   it('website link', () => {
-    renderWebsite(website, name)
-    const dd = valueOf('Website')
-    const link = within(dd).getByRole('link')
-    expect(link.firstChild?.textContent).toBe(name)
+    renderWebsite(website)
+    const link = within(valueOf('Website')).getByRole('link')
+    expect(link.firstChild?.textContent).toBe(website)
     expect(link).toHaveAttribute('href', website)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     expect(link).toHaveAttribute('title', website)
-    expect(within(dd).getByText('1fsltd.co.uk')).toHaveClass('muted', 'small')
   })
 
   it('LinkedIn link', () => {
@@ -179,11 +197,11 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
     expect(within(dd).getByText('linkedin.com/company/1fs-ltd')).toHaveClass('muted', 'small')
   })
 
-  it('a trailing slash shows the same muted text', () => {
-    renderWebsite(`${website}/`, name)
+  it('a trailing slash is still the homepage: nothing underneath', () => {
+    renderWebsite(`${website}/`)
     const dd = valueOf('Website')
-    expect(within(dd).getByRole('link')).toHaveAttribute('href', `${website}/`)
-    expect(within(dd).getByText('1fsltd.co.uk')).toHaveClass('muted', 'small')
+    expect(within(dd).getByRole('link')).toHaveAttribute('href', website)
+    expect(dd.querySelector('.named-link-sub')).toBeNull()
   })
 
   it('a trailing slash on LinkedIn shows the same muted text', () => {
@@ -195,15 +213,11 @@ describe('second firm: 1 FS Limited (FRN 467720)', () => {
     ['www.1fsltd.co.uk', 'https://www.1fsltd.co.uk'],
     ['1fsltd.co.uk', 'https://1fsltd.co.uk'],
   ])('website stored as %j links to %s', (stored, href) => {
-    renderWebsite(stored, name)
-    const dd = valueOf('Website')
-    const link = within(dd).getByRole('link')
-    expect(link.firstChild?.textContent).toBe(name)
+    renderWebsite(stored)
+    const link = within(valueOf('Website')).getByRole('link')
+    expect(link.firstChild?.textContent).toBe(href)
     expect(link).toHaveAttribute('href', href)
     expect(link).toHaveAttribute('title', href)
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(within(dd).getByText('1fsltd.co.uk')).toHaveClass('muted', 'small')
   })
 })
 
@@ -225,13 +239,6 @@ describe('missing values', () => {
 
 describe('names with & and apostrophes', () => {
   const name = "Brown & Co's Wealth"
-
-  it('website link shows the name as written', () => {
-    renderWebsite(WEBSITE, name)
-    const link = within(valueOf('Website')).getByRole('link')
-    expect(link.firstChild?.textContent).toBe(name)
-    expect(link.innerHTML).not.toMatch(/&amp;amp;|&amp;#39;|&#39;/)
-  })
 
   it('LinkedIn link shows the name as written', () => {
     renderLinkedIn(LINKEDIN, name)

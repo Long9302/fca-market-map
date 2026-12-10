@@ -5,6 +5,7 @@
 import type { Contact, Firm } from '../api/types'
 import { serviceLabel, titleCase } from '../text'
 import { registerSearchUrl } from './register'
+import { websiteTarget } from './urls'
 
 const AR = 'Appointed Representative'
 const DA = 'Directly authorised'
@@ -39,17 +40,10 @@ export const firmTown = (firm: Firm) => {
   return t ? titleCase(t) : null
 }
 
-/** The website as a link: http(s) only, https:// added when missing. */
+/** The website button's target: the site's homepage (see websiteTarget). */
 export function firmWebsite(firm: Firm): string | null {
   const w = first(firm, 'website')
-  if (!w) return null
-  const url = /^https?:\/\//i.test(w) ? w : `https://${w}`
-  try {
-    const u = new URL(url)
-    return u.protocol === 'http:' || u.protocol === 'https:' ? url : null
-  } catch {
-    return null
-  }
+  return w ? (websiteTarget(w)?.homepage ?? null) : null
 }
 
 /** A tel: link: "+44 (0)1454 629 692" → "tel:+441454629692". */

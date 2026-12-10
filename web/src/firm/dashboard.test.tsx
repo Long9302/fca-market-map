@@ -328,7 +328,7 @@ describe('sales snapshot', () => {
     expect(val('Advisers')).toHaveTextContent(/^2 advisers$/)
     const list = within(snap()).getByRole('list', { name: 'Advisers' })
     expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
-      'Ada Example · CF30 Customer',
+      'Ada Example DEMO0001 · CF30 Customer',
       'DEMO0002 · CF30 Customer, SMF16 Compliance Oversight',
     ])
   })
@@ -465,6 +465,94 @@ describe('FCA Register links and people without roles', () => {
       />,
     )
     const list = screen.getByRole('list', { name: 'Advisers' })
-    expect(list.querySelector('li')?.textContent).toBe('Amelia Scott')
+    expect(list.querySelector('li')?.textContent).toBe('Amelia Scott EXM05675')
+    expect(within(list).getByRole('link', { name: 'Amelia Scott' })).toHaveAttribute('href', '/person/EXM05675')
+  })
+})
+
+describe('websites on every page are links', () => {
+  // A domain-like token: optional scheme, labels ending in a letters-only TLD.
+  const DOMAIN = /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\b/i
+
+  /** Text nodes that show a domain without being a link (or the full stored
+   *  address shown under its homepage link). E-mail addresses aside. */
+  function plainWebsites(root: HTMLElement): string[] {
+    const out: string[] = []
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const text = n.textContent ?? ''
+      if (!DOMAIN.test(text) || text.includes('@')) continue
+      const el = n.parentElement
+      const sub = el?.closest('.named-link-sub')
+      const underLink = sub?.parentElement?.querySelector(':scope > a')
+      if (!el?.closest('a') && !underLink) out.push(text)
+    }
+    return out
+  }
+
+  it('the firm page links every valid website, whatever form it was stored in', () => {
+    const stored = ['www.isio.com', 'isio.co.uk/about-us', 'https://www.example.com/a?b=1', 'http://example.org', 'two10.co.uk.']
+    const { container } = render(
+      <FirmDetails
+        firm={firm({
+          contacts: stored.map((website, i) =>
+            contact({ website, address_type: i ? 'Complaints Contact' : 'Principal Place of Business' }),
+          ),
+        })}
+      />,
+    )
+    expect(plainWebsites(container)).toEqual([])
+    const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+    for (const home of ['https://www.isio.com', 'https://isio.co.uk', 'https://www.example.com', 'http://example.org', 'https://two10.co.uk']) {
+      expect(hrefs).toContain(home)
+    }
+    // The Website button goes to the first website's homepage too.
+    expect(screen.getByRole('link', { name: /^Website/ })).toHaveAttribute('href', 'https://www.isio.com')
+  })
+
+  it('no component shows a website except through WebsiteLink', () => {
+    // Every source file that reads a contact's website, and why it may.
+    const allowed: Record<string, string> = {
+      './ContactSection.tsx': 'renders it with WebsiteLink',
+      './brief.ts': 'Website button (homepage) and copied text',
+      './SalesSnapshot.tsx': 'only checks that one exists',
+    }
+    const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }) as Record<string, string>
+    const readers = Object.entries(sources)
+      .filter(([, src]) => /\.website\b|\bwebsite\]|'website'/.test(src))
+      .map(([path]) => path.replace(/^\.\.\/firm\//, './'))
+      .filter((p) => !p.endsWith('api/types.ts'))
+    expect(readers.sort()).toEqual(Object.keys(allowed).sort())
+  })
+})
+
+describe('people with the same name', () => {
+  it('BBT Group: two Amelia Kings, told apart by IRN on the firm page', () => {
+    render(
+      <FirmDetails
+        firm={firm({
+          people: {
+            listed: 2, approved: 2, customer_facing: 2, customer_facing_label: 'x', customer_facing_source: null,
+            list: [
+              { irn: 'EXM01765', name: 'Amelia King', status: 'Approved by regulator', customer_facing: true },
+              { irn: 'EXM01767', name: 'Amelia King', status: 'Approved by regulator', customer_facing: true },
+            ],
+          },
+        })}
+      />,
+    )
+    const rows = [...screen.getByRole('list', { name: 'People' }).querySelectorAll('li')]
+    expect(rows.map((li) => li.textContent)).toEqual([
+      'Amelia King EXM01765 · Approved by regulator · customer-facing',
+      'Amelia King EXM01767 · Approved by regulator · customer-facing',
+    ])
+    expect(screen.getAllByRole('link', { name: 'Amelia King' }).map((a) => a.getAttribute('href'))).toEqual([
+      '/person/EXM01765',
+      '/person/EXM01767',
+    ])
   })
 })

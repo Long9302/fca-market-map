@@ -1,6 +1,6 @@
 import type { Firm } from '../api/types'
 import { Link } from '../components/Link'
-import { firmPath } from '../router'
+import { firmPath, personPath } from '../router'
 import { SizeValue, sizeOf } from '../size'
 import { NotKnown, Row, Rows, Section } from './Section'
 
@@ -44,7 +44,8 @@ export function SalesSnapshot({ firm }: { firm: Firm }) {
               <ul className="adviser-list" aria-label="Advisers">
                 {advisers.list.map((a) => (
                   <li key={a.irn}>
-                    {a.name ?? a.irn}
+                    <Link href={personPath(a.irn)}>{a.name ?? a.irn}</Link>
+                    {a.name && <span className="mono muted small"> {a.irn}</span>}
                     {a.roles.some(Boolean) && <span className="muted small"> · {a.roles.filter(Boolean).join(', ')}</span>}
                   </li>
                 ))}

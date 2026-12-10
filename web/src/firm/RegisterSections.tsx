@@ -16,7 +16,7 @@ export function PeopleSection({ firm }: { firm: Firm }) {
         {list.map((p) => (
           <li key={p.irn}>
             <Link href={personPath(p.irn)}>{p.name ?? p.irn}</Link>
-            <span className="mono muted small"> {p.irn}</span>
+            {p.name && <span className="mono muted small"> {p.irn}</span>}
             {p.status && <span className="muted small"> · {p.status}</span>}
             {p.customer_facing && <span className="muted small"> · customer-facing</span>}
           </li>

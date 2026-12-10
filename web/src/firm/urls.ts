@@ -60,3 +60,40 @@ function safeDecode(s: string): string {
     return s
   }
 }
+
+export interface WebsiteTarget {
+  /** The site's homepage, scheme and host only, e.g. "https://www.isio.com":
+   *  both the link's text and its target. */
+  homepage: string
+  /** The stored value, trimmed. */
+  full: string
+  /** True when the stored address goes beyond the homepage (a path, query
+   *  or fragment): shown underneath so nothing is lost. */
+  hasPath: boolean
+}
+
+/**
+ * A stored website as a link to its homepage. Accepts an http(s) URL or a
+ * domain without a scheme, with or without a path ("www.isio.com",
+ * "isio.com/contact"); a missing scheme becomes https://. Anything else
+ * (javascript:, ftp:, free text) is null and shown as plain text. Same rule
+ * as `homepage` in src/serve/links.rs.
+ */
+export function websiteTarget(raw: string): WebsiteTarget | null {
+  const full = raw.trim()
+  let url = httpUrl(full)
+  if (!url && !/^[a-z][a-z0-9+.-]*:/i.test(full)) {
+    // A trailing dot ("example.co.uk.") is still the same domain.
+    const host = full.split(/[/?#]/, 1)[0].replace(/\.$/, '')
+    if (isBareDomain(host)) {
+      try {
+        url = new URL(`https://${host}${full.slice(host.length + (full.charAt(host.length) === '.' ? 1 : 0))}`)
+      } catch {
+        url = null
+      }
+    }
+  }
+  if (!url || !url.hostname.includes('.')) return null
+  const hasPath = url.pathname.replace(/\/+$/, '') !== '' || url.search !== '' || url.hash !== ''
+  return { homepage: `${url.protocol}//${url.host.replace(/\.(?=$|:)/, '')}`, full, hasPath }
+}

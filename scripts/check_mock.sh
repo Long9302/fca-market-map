@@ -169,7 +169,13 @@ else
     # People: the export has one row per person-to-firm link.
     check "/api/people.csv rows = person-firm links" "$(q "SELECT COUNT(*) FROM person_role")" \
         "$(curl -s "$B/api/people.csv" | python3 -c "import csv,sys; print(sum(1 for _ in csv.reader(sys.stdin)) - 1)")"
-    check "IRNs listed twice within a firm (role rows)" "0" \
+    check "no duplicate IRN within a firm: FCA Individuals lists" "0" \
+        "$(r "WITH l AS (SELECT substr(url, instr(url, '/Firm/') + 6, instr(substr(url, instr(url, '/Firm/') + 6), '/') - 1) AS frn,
+                                json_extract(j.value, '$.IRN') AS irn
+                         FROM raw_response, json_each(json_extract(body, '$.Data')) j
+                         WHERE url LIKE '%/Individuals?pgnp=%')
+              SELECT COUNT(*) FROM (SELECT frn, irn FROM l GROUP BY frn, irn HAVING COUNT(*) > 1)")"
+    check "no duplicate IRN within a firm: person-firm links" "0" \
         "$(q "SELECT COUNT(*) FROM (SELECT irn, frn FROM person_role GROUP BY irn, frn HAVING COUNT(*) > 1)")"
     bbt="$(q "SELECT frn FROM firm WHERE name = 'BBT Group Ltd'")"
     check "BBT Group ($bbt) people list: no IRN twice; two different Amelia Kings" "18 18 EXM01765,EXM01767" \
