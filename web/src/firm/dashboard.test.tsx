@@ -530,8 +530,8 @@ describe('websites on every page are links', () => {
   })
 })
 
-describe('people with the same name', () => {
-  it('BBT Group: two Amelia Kings, told apart by IRN on the firm page', () => {
+describe('no People section on the firm page', () => {
+  it('BBT Group: no People list or count; adviser names unchanged, same-name people told apart by IRN', () => {
     render(
       <FirmDetails
         firm={firm({
@@ -542,15 +542,25 @@ describe('people with the same name', () => {
               { irn: 'EXM01767', name: 'Amelia King', status: 'Approved by regulator', customer_facing: true },
             ],
           },
+          advisers: {
+            count: 2,
+            source: 'workplace_location (unconfirmed)',
+            list: [
+              { irn: 'EXM01765', name: 'Amelia King', roles: [null] },
+              { irn: 'EXM01767', name: 'Amelia King', roles: [null] },
+            ],
+          },
         })}
       />,
     )
-    const rows = [...screen.getByRole('list', { name: 'People' }).querySelectorAll('li')]
-    expect(rows.map((li) => li.textContent)).toEqual([
-      'Amelia King EXM01765 · Approved by regulator · customer-facing',
-      'Amelia King EXM01767 · Approved by regulator · customer-facing',
+    expect(screen.queryByRole('heading', { name: /^People/ })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'People' })).toBeNull()
+    const advisers = screen.getByRole('list', { name: 'Advisers' })
+    expect([...advisers.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Amelia King EXM01765',
+      'Amelia King EXM01767',
     ])
-    expect(screen.getAllByRole('link', { name: 'Amelia King' }).map((a) => a.getAttribute('href'))).toEqual([
+    expect(within(advisers).getAllByRole('link', { name: 'Amelia King' }).map((a) => a.getAttribute('href'))).toEqual([
       '/person/EXM01765',
       '/person/EXM01767',
     ])

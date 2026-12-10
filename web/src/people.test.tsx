@@ -6,7 +6,7 @@ import type { Firm, NetworkChanges as Changes, Person, PersonHit } from './api/t
 import { NO_PEOPLE, PeopleExportButton } from './components/PeopleExportButton'
 import { PeopleResults } from './components/PeopleResults'
 import { DEFAULT_FILTERS, activeFilterCount, fromSearch, listSearch } from './filters'
-import { DisciplinarySection, NetworkHistorySection, PeopleSection } from './firm/RegisterSections'
+import { DisciplinarySection, NetworkHistorySection } from './firm/RegisterSections'
 import { NetworkChanges } from './overview/NetworkChanges'
 import { PersonDetails, PersonPage } from './pages/PersonPage'
 import { matchRoute, personPath } from './router'
@@ -133,26 +133,6 @@ describe('network changes panel', () => {
 const firm = (over: Partial<Firm>) => over as Firm
 
 describe('firm page register sections', () => {
-  it('people link to their pages with status', () => {
-    render(
-      <PeopleSection
-        firm={firm({
-          people: {
-            listed: 2, approved: 1, customer_facing: 1, customer_facing_label: 'x', customer_facing_source: null,
-            list: [
-              { irn: 'EXM05675', name: 'Amelia Scott', status: 'Approved by regulator', customer_facing: true },
-              { irn: 'EXM05690', name: 'Amelia Ward', status: 'Regulatory approval no longer required', customer_facing: false },
-            ],
-          },
-        })}
-      />,
-    )
-    const list = screen.getByRole('list', { name: 'People' })
-    expect(within(list).getByRole('link', { name: 'Amelia Scott' })).toHaveAttribute('href', '/person/EXM05675')
-    expect(list.querySelectorAll('li')[1]).toHaveTextContent('Amelia Ward EXM05690 · Regulatory approval no longer required')
-    expect(screen.getByRole('heading', { name: 'People (2)' })).toBeInTheDocument()
-  })
-
   it('network history with dates, current first', () => {
     render(
       <NetworkHistorySection
@@ -180,11 +160,10 @@ describe('firm page register sections', () => {
     expect(document.body).toHaveTextContent('1 record on the FCA Register')
   })
 
-  it('all three hidden on the seed version', () => {
+  it('both hidden on the seed version', () => {
     const seed = firm({ people: null, network_history: [], disciplinary: [] })
     const { container } = render(
       <>
-        <PeopleSection firm={seed} />
         <NetworkHistorySection firm={seed} />
         <DisciplinarySection firm={seed} />
       </>,

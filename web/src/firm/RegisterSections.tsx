@@ -1,30 +1,9 @@
 import type { Firm } from '../api/types'
 import { Link } from '../components/Link'
 import { Dot } from '../components/StatusDot'
-import { firmPath, personPath } from '../router'
+import { firmPath } from '../router'
 import { longDate } from '../text'
 import { Section } from './Section'
-
-/** People listed for the firm on the FCA Register, linked to their pages;
- *  hidden without register data. */
-export function PeopleSection({ firm }: { firm: Firm }) {
-  const list = firm.people?.list
-  if (!list?.length) return null
-  return (
-    <Section title={`People (${list.length})`}>
-      <ul className="people-list" aria-label="People">
-        {list.map((p) => (
-          <li key={p.irn}>
-            <Link href={personPath(p.irn)}>{p.name ?? p.irn}</Link>
-            {p.name && <span className="mono muted small"> {p.irn}</span>}
-            {p.status && <span className="muted small"> · {p.status}</span>}
-            {p.customer_facing && <span className="muted small"> · customer-facing</span>}
-          </li>
-        ))}
-      </ul>
-    </Section>
-  )
-}
 
 const span = (from: string | null, to: string | null) =>
   [from ? `from ${longDate(from)}` : null, to ? `to ${longDate(to)}` : 'to now'].filter(Boolean).join(' ')
