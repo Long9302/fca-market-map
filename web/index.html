@@ -5,16 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>fca-market-map</title>
-    <!-- Theme before first paint (no flash): the saved choice, else the OS
-         setting. Same key and rules as src/theme/theme.ts. -->
+    <!-- Theme before first paint (no flash): the saved choice, else Default
+         (the standard dark theme); a saved "system" from before becomes
+         "default". Same key and rules as src/theme/theme.ts. -->
     <script>
       (function () {
-        var c = 'system'
-        try { c = localStorage.getItem('fca-map-theme') || 'system' } catch (e) {}
-        var t = c === 'light' || c === 'dark' ? c : 'dark'
-        if (t === 'dark' && c !== 'dark') {
-          try { if (matchMedia('(prefers-color-scheme: light)').matches) t = 'light' } catch (e) {}
-        }
+        var c = null
+        try {
+          c = localStorage.getItem('fca-map-theme')
+          if (c === 'system') localStorage.setItem('fca-map-theme', (c = 'default'))
+        } catch (e) {}
+        var t = c === 'light' ? 'light' : 'dark'
         document.documentElement.dataset.theme = t
         document.documentElement.style.colorScheme = t
       })()

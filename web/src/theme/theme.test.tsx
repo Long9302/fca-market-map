@@ -1,27 +1,17 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_KEY, readChoice } from './theme'
 import { ThemeSwitch } from './ThemeSwitch'
 import indexHtml from '../../index.html?raw'
 
-/** A controllable prefers-color-scheme: the OS appearance. */
-function mockOs(initial: 'light' | 'dark') {
-  let dark = initial === 'dark'
-  const listeners = new Set<() => void>()
+/** The computer set to light: Default must ignore it. */
+function osIsLight() {
   vi.stubGlobal('matchMedia', (query: string) => ({
-    get matches() {
-      return query.includes('dark') ? dark : !dark
-    },
+    matches: query.includes('light'),
     media: query,
-    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
-    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    addEventListener: () => {},
+    removeEventListener: () => {},
   }))
-  return {
-    set(next: 'light' | 'dark') {
-      dark = next === 'dark'
-      act(() => listeners.forEach((fn) => fn()))
-    },
-  }
 }
 
 /** Runs index.html's inline theme script, as the browser does before first paint. */
@@ -32,7 +22,7 @@ function runIndexHtmlScript() {
 }
 
 const theme = () => document.documentElement.dataset.theme
-const choose = (label: 'Light' | 'Dark' | 'System') => {
+const choose = (label: 'Default' | 'Light' | 'Dark') => {
   fireEvent.click(screen.getByRole('button', { name: /^Theme:/ }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: new RegExp(`^${label}`) }))
 }
@@ -48,9 +38,8 @@ afterEach(() => {
 
 describe('theme switch', () => {
   it('changes the theme', () => {
-    mockOs('dark')
     render(<ThemeSwitch />)
-    expect(screen.getByRole('button', { name: 'Theme: System (dark)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Theme: Default' })).toBeInTheDocument()
 
     choose('Light')
     expect(theme()).toBe('light')
@@ -62,10 +51,20 @@ describe('theme switch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Theme: Dark' }))
     expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('menuitemradio', { name: 'Light' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getAllByRole('menuitemradio').map((b) => b.textContent?.replace('✓', ''))).toEqual([
+      'Default',
+      'Light',
+      'Dark',
+    ])
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    choose('Default')
+    expect(theme()).toBe('dark')
+    expect(localStorage.getItem(THEME_KEY)).toBe('default')
+    expect(screen.getByRole('button', { name: 'Theme: Default' })).toBeInTheDocument()
   })
 
   it('remembers the choice after a reload', () => {
-    mockOs('dark')
     const { unmount } = render(<ThemeSwitch />)
     choose('Light')
     expect(localStorage.getItem(THEME_KEY)).toBe('light')
@@ -79,34 +78,32 @@ describe('theme switch', () => {
     expect(screen.getByRole('button', { name: 'Theme: Light' })).toBeInTheDocument()
   })
 
-  it('System follows the OS setting, live', () => {
-    const os = mockOs('light')
+  it('a new visitor gets Default: dark, even when the computer is set to light', () => {
+    osIsLight()
     runIndexHtmlScript()
-    expect(theme()).toBe('light')
-    render(<ThemeSwitch />)
-    expect(screen.getByRole('button', { name: 'Theme: System (light)' })).toBeInTheDocument()
-
-    os.set('dark')
     expect(theme()).toBe('dark')
-    expect(screen.getByRole('button', { name: 'Theme: System (dark)' })).toBeInTheDocument()
-
-    // An explicit choice stops following the OS.
-    choose('Light')
-    os.set('dark')
-    expect(theme()).toBe('light')
-    choose('System')
+    expect(readChoice()).toBe('default')
+    render(<ThemeSwitch />)
+    expect(screen.getByRole('button', { name: 'Theme: Default' })).toBeInTheDocument()
     expect(theme()).toBe('dark')
   })
 
-  it('defaults to System: a new visitor gets the OS setting', () => {
-    mockOs('light')
+  it('a saved "System" becomes Default', () => {
+    osIsLight()
+    localStorage.setItem(THEME_KEY, 'system')
     runIndexHtmlScript()
-    expect(theme()).toBe('light')
-    expect(readChoice()).toBe('system')
+    expect(theme()).toBe('dark')
+    expect(localStorage.getItem(THEME_KEY)).toBe('default')
+    // Also when the app reads it first (e.g. a value saved by another tab).
+    localStorage.setItem(THEME_KEY, 'system')
+    render(<ThemeSwitch />)
+    expect(screen.getByRole('button', { name: 'Theme: Default' })).toBeInTheDocument()
+    expect(localStorage.getItem(THEME_KEY)).toBe('default')
+    fireEvent.click(screen.getByRole('button', { name: 'Theme: Default' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Default' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('blocked or broken storage never breaks the page', () => {
-    mockOs('dark')
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError')
     })
@@ -121,15 +118,14 @@ describe('theme switch', () => {
   })
 
   it('ignores an unknown stored value', () => {
-    mockOs('light')
+    osIsLight()
     localStorage.setItem(THEME_KEY, 'purple')
     runIndexHtmlScript()
-    expect(theme()).toBe('light')
-    expect(readChoice()).toBe('system')
+    expect(theme()).toBe('dark')
+    expect(readChoice()).toBe('default')
   })
 
   it('Escape closes the menu', () => {
-    mockOs('dark')
     render(<ThemeSwitch />)
     fireEvent.click(screen.getByRole('button', { name: /^Theme:/ }))
     expect(screen.getByRole('menu')).toBeInTheDocument()
