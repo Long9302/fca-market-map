@@ -12,6 +12,11 @@ describe('size and prospect filters', () => {
     expect(toParams('', filters).toString()).toBe('advisers=2-5&advisers=50%2B&prospects=true')
     expect(activeFilterCount(filters)).toBe(3)
     expect(fromSearch('?prospects=staff').filters.prospects).toBe(false)
+    // Business: pure / mixed round-trip; anything else (and the old `focus`) is dropped.
+    const b = fromSearch('?business=mixed&business=other&focus=pure').filters
+    expect(b.business).toEqual(['mixed'])
+    expect(toParams('', b).toString()).toBe('business=mixed')
+    expect(activeFilterCount(b)).toBe(1)
     // Old links' measure-specific prospects mean the one rule now.
     for (const old of ['advisers', 'headcount']) expect(fromSearch(`?prospects=${old}`).filters.prospects).toBe(true)
   })

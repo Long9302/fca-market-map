@@ -40,6 +40,13 @@ export function FilterPanel({ q, filters, onChange }: Props) {
       {data && (
         <>
           <TypeSegments options={data.type} counts={counts?.type} selected={filters.type} onChange={set('type')} />
+          <CheckFacet
+            title="Business"
+            options={data.business ?? []}
+            counts={counts?.business}
+            selected={filters.business}
+            onChange={set('business')}
+          />
           <CheckFacet title="Status" options={plain(data.status)} counts={counts?.status} selected={filters.status} onChange={set('status')} />
           <CheckFacet title="Region" options={plain(data.region)} counts={counts?.region} selected={filters.region} onChange={set('region')} top={6} />
           <ChipFacet title="Service" options={data.service} counts={counts?.service} selected={filters.service} onChange={set('service')} />

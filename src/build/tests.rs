@@ -697,38 +697,80 @@ fn firms_json(mut v: serde_json::Value) -> Vec<SeedFirm> {
 }
 
 #[test]
-fn no_advice_focus_or_other_services() {
+fn advice_labels_in_plain_words() {
+    use crate::build::advice_label;
+    assert_eq!(advice_label::<&str>(&[]), "Pure advice");
+    // Corporate advisory, insurance and mortgages don't count.
+    assert_eq!(
+        advice_label(&["ADVISORY", "CORPORATE_ADVISORY", "INSURANCE", "MORTGAGES"]),
+        "Pure advice"
+    );
+    assert_eq!(advice_label(&["ACCOUNTANT"]), "Advice + accountancy");
+    assert_eq!(advice_label(&["LEGAL"]), "Advice + legal");
+    assert_eq!(advice_label(&["SOFTWARE"]), "Advice + software");
+    // Always accountancy, legal, software, whatever the seed's order.
+    assert_eq!(
+        advice_label(&["LEGAL", "ACCOUNTANT"]),
+        "Advice + accountancy and legal"
+    );
+    assert_eq!(
+        advice_label(&["SOFTWARE", "LEGAL", "ACCOUNTANT"]),
+        "Advice + accountancy, legal and software"
+    );
+}
+
+#[test]
+fn advice_focus_pure_or_not() {
     let firms = firms_json(serde_json::json!([
         { "regulatoryNumber": "1", "regulatoryStatus": "Authorised",
-          "services": ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT", "ACCOUNTANT", "LEGAL"] },
+          "services": ["INSURANCE", "MORTGAGES", "OTHER"] },
+        { "regulatoryNumber": "2", "regulatoryStatus": "Authorised",
+          "services": ["LEGAL", "CORPORATE_ADVISORY"] },
+        { "regulatoryNumber": "3", "regulatoryStatus": "Appointed Representative",
+          "network": { "name": "Stub Net", "regulatoryNumber": "9" }, "services": ["SOFTWARE"] },
+        { "regulatoryNumber": "4", "regulatoryStatus": "Authorised", "services": [] },
+        { "regulatoryNumber": "5", "regulatoryStatus": "Authorised", "services": ["LEGAL", "ACCOUNTANT"] },
+        // Corporate advisory alone doesn't make a firm non-pure.
+        { "regulatoryNumber": "6", "regulatoryStatus": "Authorised",
+          "services": ["CORPORATE_ADVISORY", "INSURANCE"] },
     ]));
     let mut conn = Connection::open_in_memory().unwrap();
     let summary = load(&mut conn, firms).unwrap();
-    let columns: Vec<String> = conn
-        .prepare("SELECT name FROM pragma_table_info('firm')")
+    let focus = |frn: &str| -> (Option<String>, Option<String>) {
+        conn.query_row(
+            "SELECT advice_focus, advice_label FROM firm WHERE frn = ?1",
+            [frn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    assert!(
-        !columns
-            .iter()
-            .any(|c| c == "advice_focus" || c == "other_services"),
-        "{columns:?}"
-    );
-    // The services themselves are still kept (the firm page lists them).
-    let services: i64 = conn
+    };
+    let pure = (Some("pure".to_string()), Some("Pure advice".to_string()));
+    let mixed = |label: &str| (Some("mixed".to_string()), Some(label.to_string()));
+    assert_eq!(focus("1"), pure);
+    assert_eq!(focus("2"), mixed("Advice + legal"));
+    assert_eq!(focus("3"), mixed("Advice + software"));
+    assert_eq!(focus("4"), pure);
+    assert_eq!(focus("5"), mixed("Advice + accountancy and legal"));
+    assert_eq!(focus("6"), pure);
+    // Network stub: no services in the seed, so no advice focus.
+    assert_eq!(focus("9"), (None, None));
+    // No other_services column comes back.
+    let other: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM firm_service WHERE frn = '1'",
+            "SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name = 'other_services'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(services, 5);
+    assert_eq!(other, 0);
+    assert_eq!((summary.pure_advice, summary.non_pure_advice), (3, 3));
+    assert_eq!(
+        summary.pure_advice + summary.non_pure_advice,
+        summary.firms_loaded
+    );
     let text = summary.to_string();
     assert!(
-        !text.contains("Advice focus") && !text.contains("Mixed firms"),
+        text.contains("Advice focus (seed firms; non-pure: services include any of ACCOUNTANT, LEGAL, SOFTWARE):\n        3  pure\n        3  non-pure"),
         "{text}"
     );
 }
@@ -1123,16 +1165,19 @@ fn demo_database_from_fixture() {
         ]
     );
 
-    // The firm with 90 staff (seed, kept for reference) and one adviser.
-    let (advisers, staff): (i64, i64) = conn
+    // The accountancy with 90 staff (seed, kept for reference) and one adviser.
+    let (advisers, staff, label): (i64, i64, String) = conn
         .query_row(
-            "SELECT f.client_facing_count, e.employee_count_estimate
+            "SELECT f.client_facing_count, e.employee_count_estimate, f.advice_label
              FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE f.frn = 'DEMO-F007'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!((advisers, staff), (1, 90));
+    assert_eq!(
+        (advisers, staff, label.as_str()),
+        (1, 90, "Advice + accountancy")
+    );
     // Every size band has a firm: 1, 2-5, 6-10, 11-50, 50+ (and some 0).
     for (lo, hi) in [(0, 0), (1, 1), (2, 5), (6, 10), (11, 50), (51, 10_000)] {
         let n: i64 = conn

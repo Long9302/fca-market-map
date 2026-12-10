@@ -4,6 +4,8 @@ expression: "s.json(\"/api/firms/900002\").await"
 ---
 {
   "active_state": "active",
+  "advice_focus": "pure",
+  "advice_label": "Pure advice",
   "advisers": {
     "count": null,
     "list": [],

@@ -111,8 +111,8 @@ check "90-staff firm ($STAFF_FIRM): staff (seed, kept for reference), client-fac
     "90|1|counted_from_roles" \
     "$(q "SELECT e.employee_count_estimate, f.client_facing_count, f.client_facing_source
           FROM firm f JOIN seed_extra e ON e.frn = f.frn WHERE f.frn = '$STAFF_FIRM'")"
-check "no advice_focus or other_services column in the demo firm table" "0" \
-    "$(q "SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name IN ('advice_focus', 'other_services')")"
+check "no other_services column in the demo firm table" "0" \
+    "$(q "SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name = 'other_services'")"
 
 section "5. Serve on 127.0.0.1:$PORT"
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
@@ -134,8 +134,8 @@ else
         "$(json "$TMP/s.json" "d['enabled'], d['by_type']['moved'], d['by_type']['joined'], d['by_type']['left']" | tr -d "(),")"
     check "/api/meta is_demo" "True" \
         "$(curl -s -o "$TMP/meta.json" "$B/api/meta"; json "$TMP/meta.json" "d['is_demo']")"
-    check "/api/firms/$STAFF_FIRM advisers (no advice focus or other lines of business)" "1 False False" \
-        "$(curl -s -o "$TMP/f.json" "$B/api/firms/$STAFF_FIRM"; json "$TMP/f.json" "d['advisers']['count'], 'advice_focus' in d, 'other_services' in d" | tr -d "(),'")"
+    check "/api/firms/$STAFF_FIRM advisers (no other lines of business)" "1 False" \
+        "$(curl -s -o "$TMP/f.json" "$B/api/firms/$STAFF_FIRM"; json "$TMP/f.json" "d['advisers']['count'], 'other_services' in d" | tr -d "(),'")"
 
     # Sorting by advisers: most first (or fewest), no count last, ties by
     # name; pages join up; the export follows the sort.

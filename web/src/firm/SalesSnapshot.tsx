@@ -4,9 +4,10 @@ import { firmPath } from '../router'
 import { fmt } from '../text'
 import { NotKnown, Row, Rows, Section } from './Section'
 
-/** What a salesperson needs first: how many advisers, who decides and how
- *  to reach it. (Never the seed's headcount or year founded: unreliable.)
- *  The firm's services are listed in the Business section. */
+/** What a salesperson needs first: how many advisers, who decides, what
+ *  kind of business (pure advice or advice plus other services) and how to
+ *  reach it. (Never the seed's headcount or year founded: unreliable.) The
+ *  firm's full services list is in the Business section. */
 export function SalesSnapshot({ firm }: { firm: Firm }) {
   const advisers = firm.advisers
   const has = (k: 'phone' | 'website') => firm.contacts.some((c) => c[k]?.trim())
@@ -33,6 +34,7 @@ export function SalesSnapshot({ firm }: { firm: Firm }) {
           <Row label="Who decides">
             <WhoDecides firm={firm} />
           </Row>
+          <Row label="Business">{firm.advice_label ? <span>{firm.advice_label}</span> : <NotKnown />}</Row>
           <Row label="Reachability">
             <span className="reach" aria-label="Reachability">
               {reach.map((r) => (

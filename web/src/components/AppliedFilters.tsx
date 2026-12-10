@@ -1,5 +1,5 @@
 import { useFilterOptions } from '../api/hooks'
-import { DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
+import { BUSINESS_LABELS, DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
 import { networkLabel, networkOptions } from '../facets/networks'
 import { serviceLabel } from '../text'
 
@@ -15,6 +15,7 @@ const TITLES: Record<ListKey, string> = {
   type: 'Type',
   status: 'Status',
   service: 'Service',
+  business: 'Business',
 }
 
 const SIZE_TITLES: Record<SizeKey, (v: string) => string> = {
@@ -36,7 +37,8 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
   const chips: Chip[] = []
   for (const key of LIST_KEYS) {
     for (const v of filters[key]) {
-      const shown = key === 'network' ? networkLabel(nets, v) : key === 'service' ? serviceLabel(v) : v
+      const shown =
+        key === 'network' ? networkLabel(nets, v) : key === 'service' ? serviceLabel(v) : key === 'business' ? BUSINESS_LABELS[v] ?? v : v
       chips.push({
         key: `${key}=${v}`,
         text: `${TITLES[key]}: ${shown}`,

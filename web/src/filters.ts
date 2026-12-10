@@ -7,6 +7,8 @@ export interface Filters {
   type: string[]
   status: string[]
   service: string[]
+  /** Advice focus: "pure" (Pure advice) or "mixed" (Advice + other services). */
+  business: string[]
   /** null = any. */
   has_location: boolean | null
   /** Adviser size bands (FCA client-facing count), e.g. "2-5". */
@@ -24,8 +26,11 @@ export const SIZE_BANDS = ['1', '2-5', '6-10', '11-50', '50+']
 /** A band label as the API gives it ("2–5") to its filter value ("2-5"). */
 export const bandValue = (band: string) => band.replace('–', '-')
 
-export type ListKey = 'network' | 'region' | 'type' | 'status' | 'service'
-export const LIST_KEYS: ListKey[] = ['network', 'region', 'type', 'status', 'service']
+export type ListKey = 'network' | 'region' | 'type' | 'status' | 'service' | 'business'
+export const LIST_KEYS: ListKey[] = ['network', 'region', 'type', 'status', 'service', 'business']
+
+/** The Business filter's options, as /api/filters lists them. */
+export const BUSINESS_LABELS: Record<string, string> = { pure: 'Pure advice', mixed: 'Advice + other services' }
 
 export const DEFAULT_FILTERS: Filters = {
   network: [],
@@ -33,6 +38,7 @@ export const DEFAULT_FILTERS: Filters = {
   type: [],
   status: [],
   service: [],
+  business: [],
   has_location: null,
   advisers: [],
   prospects: false,
@@ -81,8 +87,8 @@ export const effectiveSort = (q: string, sort: string | null): string => sort ??
 
 /** Reads `q`, the filters, the list page and view from a query string;
  *  unknown keys are ignored (e.g. `active_only`, `headcount` and `focus`
- *  from old links: closed firms aren't loaded, and the seed's headcount and
- *  advice focus aren't used). */
+ *  from old links: closed firms aren't loaded, the seed's headcount isn't
+ *  used, and advice focus is now `business`). */
 export function fromSearch(search: string): { q: string; filters: Filters; page: number; view: ListView } {
   const p = new URLSearchParams(search)
   const list = (key: ListKey) =>
@@ -108,6 +114,7 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       type: list('type'),
       status: list('status'),
       service: list('service'),
+      business: list('business').filter((v) => v in BUSINESS_LABELS),
       has_location: parseBool(p.get('has_location')),
       advisers: bands('advisers'),
       prospects: prospectsOf(p.get('prospects')),

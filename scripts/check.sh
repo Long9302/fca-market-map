@@ -21,6 +21,10 @@ RAW=data/raw.sqlite
 # and investment are loaded (no closed, cancelling or status-less ones);
 # network stubs are all kept.
 EXP_SEED_FIRMS=3385
+# Advice focus of the loaded seed firms: pure unless the services include
+# accountancy, legal or software. Pure + non-pure = EXP_SEED_FIRMS.
+EXP_PURE=3134
+EXP_NON_PURE=251
 EXP_ALL_FIRMS=3491
 # status|count for seed firms
 EXP_STATUSES="Authorised|1820
@@ -75,10 +79,10 @@ EXP_DEFAULT="3491 3491 3491 3298"
 NETWORK_FRN=195351
 EXP_NETWORK="835 835 835 831"
 EXP_NETWORK_MEMBERS=835
-# Best prospects: directly authorised with a phone number (plus 2+
+# Best prospects: directly authorised, pure advice, a phone number (plus 2+
 # advisers once the FCA Register has adviser counts; the real data has none).
 # Was 1187 while the rule also needed 2+ staff by the seed's headcount.
-EXP_PROSPECTS=1595
+EXP_PROSPECTS=1442
 # A firm with both a seed headcount and a year founded stored (seed_extra),
 # neither of which the API may return.
 SEED_EXTRA_FRN=1000611
@@ -184,10 +188,28 @@ check "all $EXP_STUBS network stubs present (networks, unknown status, no servic
 check "nothing recorded about excluded firms (no in_scope column, no out_of_scope_services issues)" "0 0" \
     "$(q "SELECT (SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name = 'in_scope'),
                  (SELECT COUNT(*) FROM data_issue WHERE issue LIKE 'out_of_scope%')" | tr '|' ' ')"
-# Advice focus and other lines of business are gone; the services stay.
-check "no advice_focus or other_services column in firm" "0" \
-    "$(q "SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name IN ('advice_focus', 'other_services')")"
-check "build summary has no advice focus lines" "0" "$(grep -ciE 'advice focus|mixed firms' "$TMP/build1.out")"
+# Advice focus: pure unless accountancy, legal or software; stubs have none.
+check "advice focus: pure, non-pure, total = loaded seed firms" "$EXP_PURE $EXP_NON_PURE $EXP_SEED_FIRMS" \
+    "$(q "SELECT SUM(advice_focus = 'pure'), SUM(advice_focus = 'mixed'), COUNT(advice_focus) FROM firm WHERE source = 'gtm_seed'" | tr '|' ' ')"
+check "pure + non-pure = loaded seed firms" "$EXP_SEED_FIRMS" "$((EXP_PURE + EXP_NON_PURE))"
+check "network stubs have no advice focus" "0" \
+    "$(q "SELECT COUNT(*) FROM firm WHERE source <> 'gtm_seed' AND (advice_focus IS NOT NULL OR advice_label IS NOT NULL)")"
+check "non-pure = lists accountancy, legal or software (corporate advisory doesn't count)" "0" \
+    "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed' AND (f.advice_focus = 'mixed') <> EXISTS (
+          SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service IN ('ACCOUNTANT', 'LEGAL', 'SOFTWARE'))")"
+check "labels: Pure advice for pure, Advice + ... for the rest" "0 0" \
+    "$(q "SELECT SUM(advice_focus = 'pure' AND advice_label <> 'Pure advice'),
+                 SUM(advice_focus = 'mixed' AND advice_label NOT LIKE 'Advice + %') FROM firm WHERE source = 'gtm_seed'" | tr '|' ' ')"
+check "an accountancy-and-legal firm reads \"Advice + accountancy and legal\"" "0" \
+    "$(q "SELECT COUNT(*) FROM firm f WHERE f.source = 'gtm_seed'
+          AND EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = 'ACCOUNTANT')
+          AND EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = 'LEGAL')
+          AND NOT EXISTS (SELECT 1 FROM firm_service s WHERE s.frn = f.frn AND s.service = 'SOFTWARE')
+          AND f.advice_label <> 'Advice + accountancy and legal'")"
+check "build summary prints pure / non-pure" "$EXP_PURE $EXP_NON_PURE" \
+    "$(sed -nE 's/^ +([0-9]+)  pure$/\1/p; s/^ +([0-9]+)  non-pure$/\1/p' "$TMP/build1.out" | paste -sd' ' -)"
+check "no other_services column in firm" "0" \
+    "$(q "SELECT COUNT(*) FROM pragma_table_info('firm') WHERE name = 'other_services'")"
 check "services still kept (accountancy, legal, software, corporate advisory listed)" "yes" \
     "$(q "SELECT CASE WHEN COUNT(DISTINCT service) = 4 THEN 'yes' ELSE 'no' END FROM firm_service
           WHERE service IN ('ACCOUNTANT', 'LEGAL', 'SOFTWARE', 'CORPORATE_ADVISORY')")"
@@ -349,10 +371,10 @@ else
     check "best prospects: overview = call-list export = old-link export = database" \
         "$EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS $EXP_PROSPECTS" \
         "$(fetch "/api/overview" "$TMP/bp.json" >/dev/null; json "$TMP/bp.json" "d['best_prospects']['count']") $(fetch "/api/export.csv?prospects=true" "$TMP/bp.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp.csv')))) - 1)") $(fetch "/api/export.csv?prospects=headcount" "$TMP/bp2.csv" >/dev/null; python3 -c "import csv; print(len(list(csv.reader(open('$TMP/bp2.csv')))) - 1)") $(q "SELECT COUNT(*) FROM firm f
-            WHERE f.type = 'Directly authorised'
+            WHERE f.type = 'Directly authorised' AND f.advice_focus = 'pure'
               AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(COALESCE(c.phone, '')) <> '')")"
-    check "best prospects: 2 rules, no size rule while there are no adviser counts" \
-        "Directly authorised: decides for itself, not through a network|Has a phone number" \
+    check "best prospects: 3 rules, no size rule while there are no adviser counts" \
+        "Directly authorised: decides for itself, not through a network|Pure advice: no accountancy, legal or software services|Has a phone number" \
         "$(json "$TMP/bp.json" "'|'.join(d['best_prospects']['rules'])")"
     check "best prospects: top 20 listed, each with a phone" "20 0" \
         "$(json "$TMP/bp.json" "len(d['best_prospects']['top'])") $(json "$TMP/bp.json" "sum(1 for p in d['best_prospects']['top'] if not p['phone'])")"
@@ -372,11 +394,22 @@ else
         # "Stafford Financial Management" may contain the words.
         check "no headcount or year founded in $u" "0" \
             "$(grep -oiE '"(headcount|year_founded|founded|staff|[a-z_]*_staff|staff_[a-z_]*)" *:|employee_count|year_founded' "$TMP/no_hc.out" | wc -l | tr -d ' ')"
-        check "no advice_focus or other_services in $u" "0" \
-            "$(grep -oiE '"(advice_focus|other_services|focus)" *:|advice_focus|other_services' "$TMP/no_hc.out" | wc -l | tr -d ' ')"
+        check "no other_services in $u" "0" \
+            "$(grep -oiE '"other_services" *:|other_services' "$TMP/no_hc.out" | wc -l | tr -d ' ')"
     done
-    check "old links: focus=mixed and focus=other are ignored" "$EXP_ALL_FIRMS $EXP_ALL_FIRMS $EXP_ALL_FIRMS" \
+    check "old links: focus=mixed and focus=other are ignored (the filter is business now)" "$EXP_ALL_FIRMS $EXP_ALL_FIRMS $EXP_ALL_FIRMS" \
         "$(for u in "/api/search?focus=mixed" "/api/search?focus=other" "/api/overview?focus=pure"; do fetch "$u" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']"; done | paste -sd' ' -)"
+    # The Business filter: live counts = search totals = database.
+    check "business filter: counts = search totals = database (pure, mixed)" \
+        "$EXP_PURE $EXP_NON_PURE $EXP_PURE $EXP_NON_PURE $EXP_PURE $EXP_NON_PURE" \
+        "$(fetch "/api/filters" "$TMP/fb.json" >/dev/null; json "$TMP/fb.json" "d['counts']['business']['pure'], d['counts']['business']['mixed']" | tr -d '(),') $(for b in pure mixed; do fetch "/api/search?business=$b" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']"; done | paste -sd' ' -) $EXP_PURE $EXP_NON_PURE"
+    check "business filter options" "pure:Pure advice|mixed:Advice + other services" \
+        "$(json "$TMP/fb.json" "'|'.join(o['value'] + ':' + o['label'] for o in d['business'])")"
+    check "search hits and firm page carry advice_focus and advice_label" "yes yes" \
+        "$(json "$TMP/s.json" "'yes' if all(r['advice_focus'] == 'mixed' and r['advice_label'].startswith('Advice + ') for r in d['results']) else 'no'") $(fetch "/api/firms/$SEED_EXTRA_FRN" "$TMP/f.json" >/dev/null; json "$TMP/f.json" "'yes' if d['advice_focus'] in ('pure', 'mixed') and d['advice_label'] else 'no'")"
+    check "export business column = the label" "$EXP_NON_PURE 0" \
+        "$(fetch "/api/export.csv?business=mixed" "$TMP/b.csv" >/dev/null; python3 -c "
+import csv; rows = list(csv.DictReader(open('$TMP/b.csv'))); print(len(rows), sum(1 for r in rows if not r['business'].startswith('Advice + ')))")"
     check "old links: headcount=11-50 is ignored, measure=headcount too" "$EXP_ALL_FIRMS $EXP_ALL_FIRMS" \
         "$(fetch "/api/search?headcount=11-50" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']") $(fetch "/api/overview?measure=headcount" "$TMP/o.json" >/dev/null; json "$TMP/o.json" "d['total']")"
     check "the scope toggle is gone (include_out_of_scope is an unknown filter)" "400" \

@@ -124,6 +124,10 @@ pub struct SearchResult {
     phone: Option<String>,
     /// Client-facing advisers from the FCA Register; null until counted.
     advisers: Option<i64>,
+    /// "pure" or "mixed"; null for network stubs.
+    advice_focus: Option<String>,
+    /// "Pure advice" or "Advice + accountancy and legal" etc.
+    advice_label: Option<String>,
 }
 
 /// The select list and joins for [`SearchResult`] rows; read with
@@ -132,7 +136,7 @@ fn result_select() -> String {
     format!(
         "SELECT f.frn, f.name, c.town, f.postcode, f.type, {status}, f.is_active,
                 n.name, m.network_frn, m.link_source, f.region, f.district, c.phone,
-                f.client_facing_count
+                f.client_facing_count, f.advice_focus, f.advice_label
          FROM firm f {CONTACT_JOIN} {links}",
         status = status_label_sql(),
         links = link_join()
@@ -161,6 +165,8 @@ fn result_row(
         district: r.get(11)?,
         phone: r.get(12)?,
         advisers: r.get(13)?,
+        advice_focus: r.get(14)?,
+        advice_label: r.get(15)?,
     })
 }
 
@@ -933,6 +939,11 @@ pub async fn filter_options(
                 status_label_sql()
             ))?,
             "service": distinct("SELECT DISTINCT service FROM firm_service ORDER BY 1")?,
+            // Advice focus: Pure advice / Advice + other services.
+            "business": [
+                { "value": "pure", "label": "Pure advice" },
+                { "value": "mixed", "label": "Advice + other services" },
+            ],
             "has_location": { "values": [true, false], "default": null },
             "counts": counts,
         })))
@@ -977,6 +988,7 @@ pub fn facet_counts(
             Facet::Type => ("f.type", ""),
             Facet::Status => (status.as_str(), ""),
             Facet::Service => ("s.service", "JOIN firm_service s ON s.frn = f.frn"),
+            Facet::Business => ("f.advice_focus", ""),
         };
         let (cond, params) = filters.without(facet).sql();
         let sql = format!(
@@ -998,7 +1010,7 @@ pub fn facet_counts(
 
 // ---------- /api/export.csv ----------
 
-pub const EXPORT_COLUMNS: [&str; 21] = [
+pub const EXPORT_COLUMNS: [&str; 22] = [
     "frn",
     "name",
     "status",
@@ -1016,6 +1028,7 @@ pub const EXPORT_COLUMNS: [&str; 21] = [
     "phone",
     "email",
     "website",
+    "business",
     "client_facing_count",
     "client_facing_source",
     "source",
@@ -1047,7 +1060,7 @@ pub async fn export_csv(
                          ELSE f.network_name END,
                     m.network_frn, m.link_source,
                     c.address_lines, c.town, f.postcode, f.region, f.latitude, f.longitude,
-                    c.phone, c.email, c.website,
+                    c.phone, c.email, c.website, f.advice_label,
                     f.client_facing_count, f.client_facing_source,
                     f.source, f.fca_url
              FROM firm f {links} {CONTACT_JOIN}

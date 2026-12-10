@@ -9,12 +9,13 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 8] = [
+pub const FILTER_KEYS: [&str; 9] = [
     "network",
     "region",
     "type",
     "status",
     "service",
+    "business",
     "has_location",
     "advisers",
     "prospects",
@@ -27,13 +28,14 @@ pub const PROSPECT_MIN: i64 = 2;
 pub const HAS_ADVISER_DATA_SQL: &str =
     "EXISTS (SELECT 1 FROM firm a WHERE a.client_facing_count IS NOT NULL)";
 
-/// Best prospects among `firm f` (or any row aliased `f` with `frn`, `type`
-/// and `client_facing_count`): directly authorised (decides for itself)
-/// with a phone number to call; once the database has adviser counts, also
-/// at least PROSPECT_MIN advisers. The seed's headcount is never used.
+/// Best prospects among `firm f` (or any row aliased `f` with `frn`, `type`,
+/// `advice_focus` and `client_facing_count`): directly authorised (decides
+/// for itself), pure advice and a phone number to call; once the database
+/// has adviser counts, also at least PROSPECT_MIN advisers. The seed's
+/// headcount is never used.
 pub fn prospect_sql() -> String {
     format!(
-        "f.type = 'Directly authorised'
+        "f.type = 'Directly authorised' AND f.advice_focus = 'pure'
          AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')
          AND (NOT {HAS_ADVISER_DATA_SQL} OR f.client_facing_count >= {PROSPECT_MIN})"
     )
@@ -60,6 +62,8 @@ pub struct Filters {
     /// matches network stubs).
     pub status: Vec<String>,
     pub service: Vec<String>,
+    /// Advice focus: "pure" (Pure advice) or "mixed" (Advice + other services).
+    pub business: Vec<String>,
     pub has_location: Option<bool>,
     /// Adviser size bands (FCA client-facing count), e.g. "2-5".
     pub advisers: Vec<String>,
@@ -110,12 +114,16 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
             "type" => f.firm_type.push(value.to_string()),
             "status" => f.status.push(value.to_string()),
             "service" => f.service.push(value.to_string()),
+            "business" => match value {
+                "pure" | "mixed" => f.business.push(value.to_string()),
+                _ => return Err(format!("business must be pure or mixed, got {value:?}")),
+            },
             // Closed firms aren't loaded any more; old links still work.
             "active_only" => {}
             "has_location" => f.has_location = Some(parse_bool(key, value)?),
             // The seed's headcount isn't used any more; old links still work.
             "headcount" => {}
-            // Advice focus (pure / mixed) isn't kept any more; old links still work.
+            // An earlier name for `business`; old links are ignored.
             "focus" => {}
             "advisers" => {
                 for band in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -161,15 +169,17 @@ pub enum Facet {
     Type,
     Status,
     Service,
+    Business,
 }
 
 impl Facet {
-    pub const ALL: [Facet; 5] = [
+    pub const ALL: [Facet; 6] = [
         Facet::Network,
         Facet::Region,
         Facet::Type,
         Facet::Status,
         Facet::Service,
+        Facet::Business,
     ];
 
     /// The query key (also the key in the counts JSON).
@@ -180,6 +190,7 @@ impl Facet {
             Facet::Type => "type",
             Facet::Status => "status",
             Facet::Service => "service",
+            Facet::Business => "business",
         }
     }
 }
@@ -197,6 +208,7 @@ impl Filters {
             Facet::Type => f.firm_type.clear(),
             Facet::Status => f.status.clear(),
             Facet::Service => f.service.clear(),
+            Facet::Business => f.business.clear(),
         }
         f
     }
@@ -221,6 +233,7 @@ impl Filters {
         );
         list(&mut conds, "f.region IN ({})", &self.region);
         list(&mut conds, "f.type IN ({})", &self.firm_type);
+        list(&mut conds, "f.advice_focus IN ({})", &self.business);
         let status = format!("{} IN ({{}})", status_label_sql());
         list(&mut conds, &status, &self.status);
         list(

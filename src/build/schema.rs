@@ -27,6 +27,13 @@ CREATE TABLE firm (
     district               TEXT,
     district_code          TEXT,
     has_location           INTEGER NOT NULL DEFAULT 0,
+    -- 'pure' unless a seed firm's services include ACCOUNTANT, LEGAL or
+    -- SOFTWARE, then 'mixed' (corporate advisory, insurance and mortgages
+    -- don't count). advice_label says it in words: "Pure advice" or
+    -- "Advice + accountancy and legal". NULL for network stubs (the seed
+    -- lists no services for them).
+    advice_focus           TEXT,
+    advice_label           TEXT,
     location_source        TEXT,
     fca_url                TEXT,
     source                 TEXT NOT NULL,

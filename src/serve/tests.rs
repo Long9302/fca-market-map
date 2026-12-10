@@ -445,6 +445,8 @@ async fn search_hits_carry_every_column_field() {
             keys,
             [
                 "active_state",
+                "advice_focus",
+                "advice_label",
                 "advisers",
                 "district",
                 "frn",
@@ -1251,8 +1253,10 @@ async fn firm_page_advisers_and_movements() {
     let s = Server::start_demo().await;
     // The accountancy: one adviser (its seed headcount is never shown).
     let f = s.json("/api/firms/DEMO-F007").await;
-    // No advice focus or other lines of business; the services stay.
-    assert!(f.get("advice_focus").is_none() && f.get("other_services").is_none());
+    // Advice focus and its label; no other lines of business.
+    assert_eq!(f["advice_focus"], "mixed");
+    assert_eq!(f["advice_label"], "Advice + accountancy");
+    assert!(f.get("other_services").is_none());
     assert_eq!(f["advisers"]["count"], 1);
     assert_eq!(f["advisers"]["source"], "counted_from_roles");
     assert_eq!(f["advisers"]["list"].as_array().unwrap().len(), 1);
@@ -1324,7 +1328,9 @@ async fn firm_page_advisers_and_movements() {
         f["advisers"],
         serde_json::json!({ "count": null, "source": "none", "list": [] })
     );
-    assert!(f.get("advice_focus").is_none() && f.get("other_services").is_none());
+    assert_eq!(f["advice_focus"], "pure");
+    assert_eq!(f["advice_label"], "Pure advice");
+    assert!(f.get("other_services").is_none());
     assert_eq!(f["movements"]["latest_period"], Value::Null);
 }
 
@@ -1393,17 +1399,17 @@ async fn overview_firm_size_and_prospects_by_advisers() {
         assert_eq!(region_sum, expected, "{q}");
         assert!(fs["by_network"].as_array().unwrap().len() <= 10);
         let rules = v["best_prospects"]["rules"].as_array().unwrap();
-        assert_eq!(rules.len(), 3, "{q}");
-        assert_eq!(rules[2], "2 or more advisers (FCA Register)", "{q}");
+        assert_eq!(rules.len(), 4, "{q}");
+        assert_eq!(rules[3], "2 or more advisers (FCA Register)", "{q}");
     }
 
-    // Best prospects with adviser data: directly authorised, a phone,
+    // Best prospects with adviser data: directly authorised, pure, a phone,
     // 2+ advisers; most advisers first.
     let v = s.json("/api/overview").await;
     let expected: i64 = query_one(
         &s.db,
         "SELECT COUNT(*) FROM firm f
-         WHERE type = 'Directly authorised' AND client_facing_count >= 2
+         WHERE type = 'Directly authorised' AND advice_focus = 'pure' AND client_facing_count >= 2
            AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND c.phone <> '')",
     );
     let bp = &v["best_prospects"];
@@ -1452,13 +1458,14 @@ async fn overview_firm_size_and_prospects_by_advisers() {
         bp["rules"],
         serde_json::json!([
             "Directly authorised: decides for itself, not through a network",
+            "Pure advice: no accountancy, legal or software services",
             "Has a phone number",
         ])
     );
     assert_eq!(bp["by_advisers"], false);
     let expected: i64 = query_one(
         &real.db,
-        "SELECT COUNT(*) FROM firm f WHERE type = 'Directly authorised'
+        "SELECT COUNT(*) FROM firm f WHERE type = 'Directly authorised' AND advice_focus = 'pure'
            AND EXISTS (SELECT 1 FROM firm_contact c WHERE c.frn = f.frn AND TRIM(c.phone) <> '')",
     );
     assert!(expected > 0);
@@ -1658,13 +1665,15 @@ async fn size_band_and_prospect_filters() {
         ),
         // The seed's headcount isn't a filter any more: old links ignore it.
         ("headcount=11-50", "1 = 1"),
-        // Advice focus isn't kept any more: old links ignore it.
+        ("business=mixed", "advice_focus = 'mixed'"),
+        (
+            "business=pure&advisers=6-10",
+            "advice_focus = 'pure' AND client_facing_count BETWEEN 6 AND 10",
+        ),
+        ("business=pure&business=mixed", "advice_focus IS NOT NULL"),
+        // `focus` was the earlier name: old links ignore it.
         ("focus=mixed", "1 = 1"),
         ("focus=other", "1 = 1"),
-        (
-            "focus=pure&advisers=6-10",
-            "client_facing_count BETWEEN 6 AND 10",
-        ),
     ] {
         let expected: i64 = query_one(
             &s.db,
@@ -1683,7 +1692,7 @@ async fn size_band_and_prospect_filters() {
             "{q}"
         );
     }
-    for bad in ["advisers=3-4", "prospects=staff"] {
+    for bad in ["advisers=3-4", "prospects=staff", "business=other"] {
         assert_eq!(
             s.get(&format!("/api/search?{bad}")).await.status(),
             400,
@@ -1827,4 +1836,60 @@ async fn demo_sorts_by_advisers() {
         ),
     );
     assert_eq!(s.get("/api/export.csv?sort=advisers").await.status(), 400);
+}
+
+/// The Business filter on the demo database: two options with live counts
+/// that match /api/search, and labels on every hit and in the export.
+#[tokio::test]
+async fn business_filter_counts_labels_and_export() {
+    let s = Server::start_demo().await;
+    let v = s.json("/api/filters").await;
+    assert_eq!(
+        v["business"],
+        serde_json::json!([
+            { "value": "pure", "label": "Pure advice" },
+            { "value": "mixed", "label": "Advice + other services" },
+        ])
+    );
+    for case in ["", "region=London", "type=Directly+authorised", "q=ltd"] {
+        let counts = s.json(&format!("/api/filters?{case}")).await["counts"]["business"].clone();
+        let mut n = 0;
+        for (option, count) in counts.as_object().unwrap() {
+            let total = s
+                .json(&format!("/api/search?{case}&business={option}"))
+                .await["total"]
+                .clone();
+            assert_eq!(&total, count, "business={option} under {case:?}");
+            n += 1;
+        }
+        assert_eq!(n, 2, "{case:?}");
+    }
+    let mixed: i64 = query_one(
+        &s.db,
+        "SELECT COUNT(*) FROM firm WHERE advice_focus = 'mixed'",
+    );
+    assert!(mixed > 0);
+    // Each hit carries the focus and its label; the export's business column
+    // is the label.
+    let hits = s.json("/api/search?business=mixed&page_size=200").await;
+    for h in hits["results"].as_array().unwrap() {
+        assert_eq!(h["advice_focus"], "mixed");
+        assert!(h["advice_label"].as_str().unwrap().starts_with("Advice + "));
+    }
+    let rows = s.csv("/api/export.csv?business=pure").await;
+    assert_eq!(
+        rows.len() as i64,
+        query_one::<i64>(
+            &s.db,
+            "SELECT COUNT(*) FROM firm WHERE advice_focus = 'pure'"
+        )
+    );
+    let col = api::EXPORT_COLUMNS
+        .iter()
+        .position(|c| *c == "business")
+        .unwrap();
+    assert!(rows.iter().all(|r| r[col] == "Pure advice"));
+    let rows = s.csv("/api/export.csv?business=mixed").await;
+    assert!(rows.iter().all(|r| r[col].starts_with("Advice + ")));
+    assert!(rows.iter().any(|r| r[col] == "Advice + accountancy"));
 }

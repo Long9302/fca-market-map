@@ -54,6 +54,10 @@ pub struct Summary {
     pub duplicate_frns: usize,
     pub by_status: Vec<(String, i64)>,
     pub by_type: Vec<(String, i64)>,
+    /// Seed firms that are pure advice / advice plus other services
+    /// (accountancy, legal or software).
+    pub pure_advice: i64,
+    pub non_pure_advice: i64,
     pub networks_found: i64,
     pub network_stubs: i64,
     pub no_postcode: i64,
@@ -139,6 +143,13 @@ impl fmt::Display for Summary {
         for (status, n) in &self.status_network_conflict {
             write!(f, "\n  {n:>7}  {status}")?;
         }
+        write!(
+            f,
+            "\nAdvice focus (seed firms; non-pure: services include any of {}):\n  {:>7}  pure\n  {:>7}  non-pure",
+            NON_PURE_SERVICES.map(|(code, _)| code).join(", "),
+            self.pure_advice,
+            self.non_pure_advice
+        )?;
         if let Some(people) = &self.people {
             write!(f, "\n{people}")?;
         }
@@ -161,6 +172,35 @@ pub const ISSUE_INVALID_POSTCODE: &str = "invalid_postcode";
 /// Only seed firms whose services include all of these are loaded; the rest
 /// are left out of the database entirely (network stubs are kept).
 pub const SCOPE_SERVICES: [&str; 3] = ["ADVISORY", "RETIREMENT_PLANNING", "INVESTMENT"];
+
+/// A seed firm listing any of these is not pure advice; its label names them
+/// in this order ("Advice + accountancy and legal"). Corporate advisory,
+/// insurance and mortgages don't count.
+pub const NON_PURE_SERVICES: [(&str, &str); 3] = [
+    ("ACCOUNTANT", "accountancy"),
+    ("LEGAL", "legal"),
+    ("SOFTWARE", "software"),
+];
+pub const FOCUS_PURE: &str = "pure";
+pub const FOCUS_MIXED: &str = "mixed";
+pub const LABEL_PURE: &str = "Pure advice";
+
+/// "Pure advice", or "Advice + " and the other businesses in plain words:
+/// "Advice + legal", "Advice + accountancy and legal",
+/// "Advice + accountancy, legal and software". Codes not in
+/// [`NON_PURE_SERVICES`] are ignored.
+pub fn advice_label<S: AsRef<str>>(services: &[S]) -> String {
+    let words: Vec<&str> = NON_PURE_SERVICES
+        .iter()
+        .filter(|(code, _)| services.iter().any(|s| s.as_ref() == *code))
+        .map(|(_, word)| *word)
+        .collect();
+    match words.as_slice() {
+        [] => LABEL_PURE.to_string(),
+        [one] => format!("Advice + {one}"),
+        [rest @ .., last] => format!("Advice + {} and {last}", rest.join(", ")),
+    }
+}
 
 /// A seed firm is in scope (loaded) only if it lists every [`SCOPE_SERVICES`].
 pub fn in_scope(firm: &SeedFirm) -> bool {
@@ -607,6 +647,8 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
         params![ISSUE_STATUS_NETWORK_CONFLICT, TYPE_DA],
     )?;
 
+    apply_advice_focus(conn)?;
+
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0));
     let group = |sql: &str| -> rusqlite::Result<Vec<(String, i64)>> {
         conn.prepare(sql)?
@@ -660,6 +702,12 @@ pub fn load(conn: &mut Connection, firms: Vec<SeedFirm>) -> Result<Summary> {
             .map(|(_, n)| n)
             .sum::<i64>()],
     )?;
+    summary.pure_advice = count(&format!(
+        "SELECT COUNT(*) FROM firm WHERE source = '{SOURCE_SEED}' AND advice_focus = '{FOCUS_PURE}'"
+    ))?;
+    summary.non_pure_advice = count(&format!(
+        "SELECT COUNT(*) FROM firm WHERE source = '{SOURCE_SEED}' AND advice_focus = '{FOCUS_MIXED}'"
+    ))?;
     summary.self_referencing = conn
         .prepare(
             "SELECT d.frn, f.name FROM data_issue d LEFT JOIN firm f ON f.frn = d.frn
@@ -679,6 +727,34 @@ pub fn set_demo_flag(conn: &Connection, is_demo: bool) -> rusqlite::Result<()> {
         "INSERT OR REPLACE INTO build_stat (key, value) VALUES (?1, ?2)",
         params![STAT_IS_DEMO, is_demo],
     )?;
+    Ok(())
+}
+
+/// Sets `firm.advice_focus` and `firm.advice_label` for seed firms from
+/// their services (see [`advice_label`]). Network stubs have no services in
+/// the seed, so both stay NULL.
+pub fn apply_advice_focus(conn: &Connection) -> rusqlite::Result<()> {
+    let firms: Vec<(String, Option<String>)> = conn
+        .prepare(&format!(
+            "SELECT f.frn, (SELECT json_group_array(s.service) FROM firm_service s WHERE s.frn = f.frn)
+             FROM firm f WHERE f.source = '{SOURCE_SEED}'"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut update =
+        conn.prepare("UPDATE firm SET advice_focus = ?2, advice_label = ?3 WHERE frn = ?1")?;
+    for (frn, services) in firms {
+        let services: Vec<String> = services
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let label = advice_label(&services);
+        let focus = if label == LABEL_PURE {
+            FOCUS_PURE
+        } else {
+            FOCUS_MIXED
+        };
+        update.execute(params![frn, focus, label])?;
+    }
     Ok(())
 }
 

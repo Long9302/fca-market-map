@@ -384,14 +384,16 @@ fn is_date(s: &str) -> bool {
         && matches!(s[8..10].parse::<u8>(), Ok(1..=31))
 }
 
-/// Firm page additions: advisers (from the latest snapshot of
+/// Firm page additions: advice focus and its label, advisers (from the latest snapshot of
 /// current roles) and recent movements in and out.
 pub fn firm_people(conn: &Connection, frn: &str) -> rusqlite::Result<Vec<(&'static str, Value)>> {
-    let (count, source): (Option<i64>, String) = conn.query_row(
-        "SELECT client_facing_count, client_facing_source FROM firm WHERE frn = ?1",
-        [frn],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let (count, source, focus, label): (Option<i64>, String, Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT client_facing_count, client_facing_source, advice_focus, advice_label
+             FROM firm WHERE frn = ?1",
+            [frn],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
 
     // Each adviser once, with every current role they hold at the firm.
     let list: Vec<Value> = match latest_snapshot(conn)? {
@@ -458,6 +460,8 @@ pub fn firm_people(conn: &Connection, frn: &str) -> rusqlite::Result<Vec<(&'stat
         "out": recent("from_frn")?,
     });
     Ok(vec![
+        ("advice_focus", focus.into()),
+        ("advice_label", label.into()),
         ("advisers", advisers),
         ("movements", movements),
         ("is_demo", is_demo(conn)?.into()),
@@ -574,6 +578,7 @@ pub fn best_prospects(rows: Rows, advisers: bool) -> rusqlite::Result<Value> {
     .collect();
     let mut rules = vec![
         "Directly authorised: decides for itself, not through a network".to_string(),
+        "Pure advice: no accountancy, legal or software services".to_string(),
         "Has a phone number".to_string(),
     ];
     if advisers {

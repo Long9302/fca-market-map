@@ -28,6 +28,10 @@ export interface SearchResult {
   phone: string | null
   /** Client-facing advisers from the FCA Register; null until counted. */
   advisers: number | null
+  /** "pure" or "mixed"; null for network stubs. */
+  advice_focus?: 'pure' | 'mixed' | null
+  /** "Pure advice", "Advice + accountancy and legal", ... */
+  advice_label?: string | null
 }
 
 export interface SearchResponse {
@@ -58,6 +62,7 @@ export interface FacetCounts {
   type: Record<string, number>
   status: Record<string, number>
   service: Record<string, number>
+  business: Record<string, number>
 }
 
 export interface FilterOptions {
@@ -68,6 +73,8 @@ export interface FilterOptions {
   type: string[]
   status: string[]
   service: string[]
+  /** Advice focus options: pure / mixed with their labels. */
+  business: { value: string; label: string }[]
   has_location: { values: boolean[]; default: boolean | null }
 }
 
@@ -148,6 +155,10 @@ export interface Firm {
   members: { count: number; list: Member[] } | null
   data_issues: DataIssue[]
   seed_estimates: SeedEstimates | null
+  /** "pure" or "mixed"; null for network stubs. Missing from older servers. */
+  advice_focus?: 'pure' | 'mixed' | null
+  /** "Pure advice", or "Advice + " and the other businesses in plain words. */
+  advice_label?: string | null
   /** Current client-facing people (FCA Register); count null when the firm
    *  has no role data (never the seed headcount). */
   advisers?: { count: number | null; source: string; list: Adviser[] }

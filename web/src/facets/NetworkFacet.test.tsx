@@ -23,12 +23,16 @@ function response(url: string): FilterOptions {
   const net = ni ? NI_COUNTS : ALL_COUNTS
   return {
     query: null,
-    counts: { total: ni ? 7 : 1000, network: net, region: { 'Northern Ireland': 7, London: 993 }, type: {}, status: {}, service: {} },
+    counts: { total: ni ? 7 : 1000, network: net, region: { 'Northern Ireland': 7, London: 993 }, type: {}, status: {}, service: {}, business: { pure: ni ? 5 : 900, mixed: ni ? 2 : 100 } },
     network: NETWORKS,
     region: ['London', 'Northern Ireland'],
     type: [],
     status: [],
     service: [],
+    business: [
+      { value: 'pure', label: 'Pure advice' },
+      { value: 'mixed', label: 'Advice + other services' },
+    ],
     has_location: { values: [true, false], default: null },
   }
 }
@@ -113,5 +117,18 @@ describe('NetworkFacet', () => {
   it('lists every network until the counts arrive', () => {
     draw([], undefined)
     expect(screen.getByRole('button', { name: `Show all (${opts.length - 8} more)` })).toBeInTheDocument()
+  })
+})
+
+describe('Business filter', () => {
+  it('two options with live counts; choosing one filters', async () => {
+    renderPanel()
+    const box = await screen.findByRole('group', { name: /^Business/ })
+    const rows = within(box).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)
+    expect(rows).toEqual(['Pure advice900', 'Advice + other services100'])
+    fireEvent.click(within(box).getByRole('checkbox', { name: /Advice \+ other services/ }))
+    expect(within(box).getByRole('checkbox', { name: /Advice \+ other services/ })).toBeChecked()
+    const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+    expect(calls.some((u) => u.includes('business=mixed'))).toBe(true)
   })
 })
