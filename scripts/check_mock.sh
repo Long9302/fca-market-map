@@ -48,7 +48,13 @@ EXP_OB_UNMATCHED="9800001 9800002 9800003 9800004 9800005 9800006 9800007 980000
 EXP_OB_NETWORKS="195351 440703 465124"
 EXP_OB_ARS=959
 EXP_OB_ARS_NOT_SELF=923
+# Matched CUSTOMER rows (155 minus the 10 unknown FRNs).
+EXP_OB_MATCHED_CUSTOMERS=145
 MB_PORT=3923
+# Obsidian in the app (from the mock list joined into $DB).
+EXP_OB_CUSTOMERS_ON_MAP=137
+EXP_OB_WIN_BACK=3
+EXP_OB_EXPAND=73
 
 PASSES=0
 FAILS=0
@@ -209,6 +215,25 @@ else
             "$(j "/api/overview" "d['network_changes']['$k']['count']")" \
             "$(j "/api/search?network_change=$v&page_size=1" "d['total']")"
     done
+    # Obsidian customers in the app.
+    check "/api/meta Obsidian source" "ok mock" "$(j /api/meta "d['obsidian']['state'], d['obsidian']['source']" | tr -d "(),'")"
+    check "Obsidian filter counts = list totals (customer signing_up former none)" \
+        "$(j /api/filters "' '.join(str(d['counts']['obsidian'].get(k, 0)) for k in ['customer', 'signing_up', 'former', 'none'])")" \
+        "$(for v in customer signing_up former none; do j "/api/search?obsidian=$v&page_size=1" "d['total']"; done | tr '\n' ' ' | sed 's/ $//')"
+    check "Obsidian filter counts add up to all firms" "$EXP_FIRMS" \
+        "$(j /api/filters "sum(d['counts']['obsidian'].values())")"
+    check "map rings: customers on the map" "$EXP_OB_CUSTOMERS_ON_MAP" \
+        "$(j /api/map "sum(1 for f in d['features'] if f['properties']['obsidian'] == 'customer')")"
+    check "customers and firms signing up never in best prospects (list, overview page 1)" "0 0 0" \
+        "$(j '/api/search?prospects=true&obsidian=customer&page_size=1' "d['total']") $(j '/api/search?prospects=true&obsidian=signing_up&page_size=1' "d['total']") $(j /api/overview "sum(1 for t in d['best_prospects']['top'] if t['frn'] in set('$(q "SELECT group_concat(frn, ' ') FROM obsidian_status WHERE status IN ('CUSTOMER', 'SIGNING_UP')")'.split()))")"
+    check "win back = former customers; expand = customers with an adviser gap" "$EXP_OB_WIN_BACK $EXP_OB_EXPAND" \
+        "$(j /api/overview "d['win_back']['count'], d['expand']['count']" | tr -d '(),')"
+    check "expand: biggest gap first" "yes" \
+        "$(j '/api/prospects?kind=expand' "'yes' if all(a['gap'] >= b['gap'] for a, b in zip(d['top'], d['top'][1:])) else 'no'")"
+    check "Obsidian coverage adds up: firms, by status, by region (firms, customers)" "$EXP_FIRMS $EXP_FIRMS $EXP_FIRMS $EXP_OB_MATCHED_CUSTOMERS" \
+        "$(j /api/overview "d['obsidian']['firms'], sum(x['count'] for x in d['obsidian']['by_status']), sum(r['firms'] for r in d['obsidian']['coverage_by_region']), sum(r['customers'] for r in d['obsidian']['coverage_by_region'])" | tr -d '(),')"
+    check "export: obsidian_status column matches the filter" "$(j '/api/search?obsidian=customer&page_size=1' "d['total']")" \
+        "$(curl -s "$B/api/export.csv?obsidian=customer" | python3 -I -c "import csv,sys; r=list(csv.DictReader(sys.stdin)); print(sum(x['obsidian_status'] == 'CUSTOMER' for x in r) if len(r) == sum(x['obsidian_status'] == 'CUSTOMER' for x in r) else 'mixed')")"
     kill "$SERVER" 2>/dev/null
     wait "$SERVER" 2>/dev/null
 fi

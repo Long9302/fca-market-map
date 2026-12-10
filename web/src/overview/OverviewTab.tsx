@@ -1,18 +1,18 @@
 import { SizeValue, sizeOf } from '../size'
 import { type ReactNode, useEffect } from 'react'
 import { useMeta, useOverview, useProspects } from '../api/hooks'
-import type { BestProspects, FirmSize, ObsidianMeta, OverviewResponse } from '../api/types'
+import type { BestProspects, FirmSize, ObsidianMeta, ObsidianOverview, OverviewResponse } from '../api/types'
 import { ExportButton } from '../components/ExportButton'
 import { Pager } from '../components/Pager'
 import { Link } from '../components/Link'
 import { StatTiles } from '../components/StatTiles'
 import { type Filters, bandValue, listSearch } from '../filters'
 import { TAB_PATHS, firmPath, navigate, useLocation } from '../router'
-import { fmt, titleCase } from '../text'
+import { fmt, longDate, titleCase } from '../text'
 import { Bars } from './Bars'
 import { NetworkChanges } from './NetworkChanges'
-import { prospectsPageOf, withProspectsPage } from './prospectsPage'
-import { ObsidianStaleNote, UNKNOWN_WARNING } from '../obsidian'
+import { type ProspectsTab, prospectsPageOf, prospectsTabOf, withProspectsPage, withProspectsTab } from './prospectsPage'
+import { ObsidianSource, ObsidianStaleNote, UNKNOWN_WARNING, obsidianKnown } from '../obsidian'
 
 interface Props {
   filters: Filters
@@ -64,8 +64,15 @@ export function OverviewTab({ filters, onFilters }: Props) {
       <Headlines o={o} />
 
       {head('Who to call')}
-      <Prospects bp={prospects} filters={filters} obsidian={meta.data?.obsidian} />
+      <Prospects lists={{ true: prospects, winback: o.win_back, expand: o.expand }} filters={filters} obsidian={meta.data?.obsidian} />
       <NetworkChanges changes={o.network_changes} filters={filters} />
+
+      {o.obsidian?.available && (
+        <>
+          {head('Obsidian customers', <ObsidianSource obsidian={meta.data?.obsidian} prefix="Source: " />)}
+          <ObsidianSection ob={o.obsidian} obsidian={meta.data?.obsidian} {...shared} />
+        </>
+      )}
 
       {head('Firm size')}
       {!advisersAvailable ? (
@@ -102,14 +109,35 @@ interface FilterProps {
   onFilters: (f: Filters) => void
 }
 
-/** Best prospects, 20 per page. The page is in the URL (`prospects_page`);
+const TABS: { kind: ProspectsTab; label: string; title: string }[] = [
+  { kind: 'true', label: 'Best prospects', title: 'Best prospects' },
+  { kind: 'winback', label: 'Win back', title: 'Win back' },
+  { kind: 'expand', label: 'Expand', title: 'Expand' },
+]
+
+/** Who to call, 20 per page: best prospects, and once the Obsidian list is
+ *  loaded two more tabs, Win back (former customers) and Expand (customers
+ *  with more advisers on the register than on Obsidian, biggest gap first).
+ *  The tab and page are in the URL (`prospects_tab`, `prospects_page`);
  *  page 1 comes with the overview, later ones from /api/prospects. */
-function Prospects({ bp: first, filters, obsidian }: { bp: BestProspects; filters: Filters; obsidian?: ObsidianMeta }) {
+function Prospects({
+  lists,
+  filters,
+  obsidian,
+}: {
+  lists: Record<ProspectsTab, BestProspects | undefined>
+  filters: Filters
+  obsidian?: ObsidianMeta
+}) {
   const { pathname, search } = useLocation()
+  const tabs = obsidianKnown(obsidian) && lists.winback && lists.expand ? TABS : TABS.slice(0, 1)
+  const wanted = prospectsTabOf(search)
+  const kind: ProspectsTab = tabs.some((t) => t.kind === wanted) ? wanted : 'true'
+  const first = (lists[kind] ?? lists.true)!
   const page = prospectsPageOf(search)
-  const paged = useProspects(filters, page)
+  const paged = useProspects(filters, page, kind)
   // Until the page arrives: the overview's first page (or the last one shown).
-  const bp = paged.data ?? first
+  const bp = paged.data && (paged.data.kind ?? 'true') === kind ? paged.data : first
   const pageSize = bp.page_size ?? 20
   const pageCount = bp.page_count ?? Math.ceil(bp.count / pageSize)
   const shownPage = bp.page ?? 1
@@ -118,27 +146,46 @@ function Prospects({ bp: first, filters, obsidian }: { bp: BestProspects; filter
   useEffect(() => {
     if (paged.data && !paged.isPlaceholderData && pageCount > 0 && page > pageCount) goTo(pageCount)
   })
-  const callList: Filters = { ...filters, prospects: true }
+  const callList: Filters = { ...filters, prospects: kind === 'true' ? true : kind }
   const listHref = TAB_PATHS.list + listSearch('', callList)
+  const title = TABS.find((t) => t.kind === kind)!.title
+  const what = kind === 'true' ? 'to call' : kind === 'winback' ? 'to win back' : 'to expand'
   return (
     <section className="panel prospects" aria-labelledby="prospects-title">
+      {tabs.length > 1 && (
+        <div className="prospect-tabs" role="tablist" aria-label="Who to call">
+          {tabs.map((t) => (
+            <button
+              key={t.kind}
+              type="button"
+              role="tab"
+              aria-selected={t.kind === kind}
+              className={t.kind === kind ? 'prospect-tab on' : 'prospect-tab'}
+              onClick={() => navigate(pathname + withProspectsTab(search, t.kind), { replace: true })}
+            >
+              {t.label} <span className="facet-count">{fmt(lists[t.kind]?.count ?? 0)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="prospects-head">
         <div>
           <h3 id="prospects-title" className="panel-title">
-            Best prospects
+            {title}
           </h3>
           <p className="prospects-count">
-            <span className="tile-value">{fmt(bp.count)}</span> {bp.count === 1 ? 'firm' : 'firms'} to call
+            <span className="tile-value">{fmt(bp.count)}</span> {bp.count === 1 ? 'firm' : 'firms'} {what}
           </p>
+          {(kind !== 'true' || bp.customers_excluded) && <ObsidianSource obsidian={obsidian} prefix="Obsidian status: " />}
         </div>
         <ExportButton
           filters={callList}
           label="Export call list"
-          fileName="call-list"
-          title="Exactly these best prospects (with the current filters), as CSV."
+          fileName={kind === 'true' ? 'call-list' : `call-list-${kind}`}
+          title={`Exactly these firms (${title.toLowerCase()}, with the current filters), as CSV.`}
         />
       </div>
-      {obsidian?.state === 'unknown' && (
+      {kind === 'true' && obsidian?.state === 'unknown' && (
         <p className="obsidian-warning" role="alert">
           {UNKNOWN_WARNING}
         </p>
@@ -150,26 +197,48 @@ function Prospects({ bp: first, filters, obsidian }: { bp: BestProspects; filter
         ))}
       </ul>
       {bp.count === 0 ? (
-        <p className="muted small">No firms meet all {bp.rules.length} rules with these filters.</p>
+        <p className="muted small">
+          {bp.rules.length === 1 ? 'No firms meet the rule' : `No firms meet all ${bp.rules.length} rules`} with these filters.
+        </p>
       ) : (
         <div className={paged.isPlaceholderData ? 'table-scroll stale' : 'table-scroll'}>
           <div className="prospects-tools">
-            <span className="muted small">{bp.by_advisers ? 'Largest first (advisers; networks by member firms)' : 'By name'}</span>
+            <span className="muted small">
+              {kind === 'expand'
+                ? 'Biggest gap first (register advisers minus active on Obsidian)'
+                : bp.by_advisers
+                  ? 'Largest first (advisers; networks by member firms)'
+                  : 'By name'}
+            </span>
             <Link href={listHref} className="prospects-all">
               View all in list
             </Link>
             <Pager page={shownPage} pageCount={pageCount} pageSize={pageSize} total={bp.count} onPage={goTo} what="prospects" />
           </div>
-          <table className="prospect-table" aria-label="Best prospects">
+          <table className="prospect-table" aria-label={title}>
             <thead>
               <tr>
                 <th scope="col">Firm</th>
                 <th scope="col">Location</th>
-                {bp.by_advisers && (
+                {bp.by_advisers && kind !== 'expand' && (
                   <th scope="col" className="num">
                     Size
                   </th>
                 )}
+                {kind === 'expand' && (
+                  <>
+                    <th scope="col" className="num">
+                      Advisers (FCA)
+                    </th>
+                    <th scope="col" className="num">
+                      On Obsidian
+                    </th>
+                    <th scope="col" className="num">
+                      Gap
+                    </th>
+                  </>
+                )}
+                {kind === 'winback' && <th scope="col">Signed up</th>}
                 <th scope="col">Phone</th>
               </tr>
             </thead>
@@ -180,11 +249,19 @@ function Prospects({ bp: first, filters, obsidian }: { bp: BestProspects; filter
                     <Link href={firmPath(p.frn)}>{p.name ?? `FRN ${p.frn}`}</Link>
                   </td>
                   <td>{[p.town && titleCase(p.town), p.region].filter(Boolean).join(', ') || <span className="muted">Not known</span>}</td>
-                  {bp.by_advisers && (
+                  {bp.by_advisers && kind !== 'expand' && (
                     <td className="num">
                       <SizeValue size={sizeOf(p.size, p.advisers)} inline />
                     </td>
                   )}
+                  {kind === 'expand' && (
+                    <>
+                      <td className="num">{p.advisers == null ? '' : fmt(p.advisers)}</td>
+                      <td className="num">{p.obsidian_advisers == null ? '' : fmt(p.obsidian_advisers)}</td>
+                      <td className="num">{p.gap == null ? '' : fmt(p.gap)}</td>
+                    </>
+                  )}
+                  {kind === 'winback' && <td>{p.first_signed_up ? longDate(p.first_signed_up) : ''}</td>}
                   <td>{p.phone ? <a href={`tel:${p.phone.replace(/\s+/g, '')}`}>{p.phone}</a> : null}</td>
                 </tr>
               ))}
@@ -193,6 +270,71 @@ function Prospects({ bp: first, filters, obsidian }: { bp: BestProspects; filter
         </div>
       )}
     </section>
+  )
+}
+
+/** Obsidian customers in the selection: firms by status (click to filter),
+ *  and coverage by region and by network, largest white space (firms that
+ *  aren't customers) first; clicking applies that region or network. */
+function ObsidianSection({ ob, obsidian, filters, onFilters }: FilterProps & { ob: ObsidianOverview; obsidian?: ObsidianMeta }) {
+  const source = <ObsidianSource obsidian={obsidian} prefix="" />
+  const coverage = (customers: number, firms: number, share: number) => `${fmt(customers)} of ${fmt(firms)} · ${pct(share)}`
+  const selectedOne = (list: string[] | undefined, v: string) => list?.length === 1 && list[0] === v
+  return (
+    <>
+      <ObsidianStaleNote obsidian={obsidian} small />
+      <div className="overview-charts">
+        <Bars
+          title="Firms by Obsidian status"
+          subtitle={<>{`${coverage(ob.customers, ob.firms, ob.share)} customers`} · {source}</>}
+          actionHint="Show only firms with this status"
+          bars={ob.by_status
+            .filter((s) => s.value !== 'unknown')
+            .map((s) => ({
+              key: s.value,
+              label: s.label,
+              value: s.count,
+              valueText: plural(s.count, 'firm'),
+              selected: selectedOne(filters.obsidian, s.value),
+              onSelect: () => onFilters({ ...filters, obsidian: [s.value] }),
+            }))}
+        />
+        <Bars
+          title="Coverage by region"
+          subtitle={<>Customers / firms · most firms not yet customers first · {source}</>}
+          actionHint="Show only this region"
+          max={1}
+          bars={ob.coverage_by_region.map((r) => ({
+            key: r.region ?? 'none',
+            label: r.region ?? 'No region',
+            value: r.share,
+            valueText: coverage(r.customers, r.firms, r.share),
+            selected: r.region != null && selectedOne(filters.region, r.region),
+            onSelect: r.region == null ? undefined : () => onFilters({ ...filters, region: [r.region!] }),
+          }))}
+        />
+        <Bars
+          title="Coverage by network (top 10 by white space)"
+          subtitle={<>Member firms that are customers · {source}</>}
+          actionHint="Show only this network's members"
+          empty="No network members for these filters."
+          max={1}
+          bars={ob.coverage_by_network.map((n) => ({
+            key: n.network_frn,
+            label: n.name ?? `FRN ${n.network_frn}`,
+            value: n.share,
+            valueText: coverage(n.customers, n.firms, n.share),
+            selected: selectedOne(filters.network, n.network_frn),
+            onSelect: () => onFilters({ ...filters, network: [n.network_frn] }),
+          }))}
+        />
+      </div>
+      {ob.unmatched > 0 && (
+        <p className="muted small obsidian-unmatched">
+          {plural(ob.unmatched, 'onboarded FRN')} not found in the FCA data, so not on the map ({source}).
+        </p>
+      )}
+    </>
   )
 }
 

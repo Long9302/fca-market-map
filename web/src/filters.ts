@@ -13,11 +13,33 @@ export interface Filters {
   has_location: boolean | null
   /** Adviser size bands (FCA client-facing count), e.g. "2-5". */
   advisers: string[]
-  /** Only best prospects (the API's rule). */
-  prospects: boolean
+  /** One prospect list: true (best prospects), "winback" (former
+   *  Obsidian customers) or "expand" (customers with room to grow). */
+  prospects: ProspectsValue
   /** Network changes from the FCA AR lists: "joined_6m", "left_12m".
    *  Optional so older saved filters still type-check. */
   network_change?: string[]
+  /** Obsidian status: customer, signing_up, former, none. Optional, as above. */
+  obsidian?: string[]
+  /** A firm's FRN: placed firms within 10 miles of it. */
+  near?: string
+}
+
+export type ProspectsValue = boolean | 'winback' | 'expand'
+
+/** The Obsidian filter's values and labels, in order. */
+export const OBSIDIAN_LABELS: Record<string, string> = {
+  customer: 'Customer',
+  signing_up: 'Signing up',
+  former: 'Former customer',
+  none: 'Not a customer',
+}
+
+/** The prospect lists' labels. */
+export const PROSPECT_LABELS: Record<string, string> = {
+  true: 'Best prospects',
+  winback: 'Win back: former Obsidian customers',
+  expand: 'Expand: customers with more advisers to add',
 }
 
 /** The network change filter's values and their labels. */
@@ -53,9 +75,12 @@ export const DEFAULT_FILTERS: Filters = {
   prospects: false,
 }
 
-/** `prospects` from a URL: true, or "advisers" / "headcount" from old links. */
-function prospectsOf(v: string | null): boolean {
-  return v === 'advisers' || v === 'headcount' || parseBool(v) === true
+/** `prospects` from a URL: true ("advisers" / "headcount" from old links),
+ *  "winback" or "expand"; anything else is false. */
+function prospectsOf(v: string | null): ProspectsValue {
+  const s = v?.toLowerCase() ?? null
+  if (s === 'winback' || s === 'expand') return s
+  return s === 'advisers' || s === 'headcount' || parseBool(s) === true
 }
 
 function parseBool(v: string | null): boolean | null {
@@ -113,6 +138,12 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       .map((v) => bandValue(v.trim()))
       .filter((v) => SIZE_BANDS.includes(v))
   const changes = p.getAll('network_change').filter((v) => v in NETWORK_CHANGES)
+  const obsidian = p
+    .getAll('obsidian')
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v in OBSIDIAN_LABELS)
+  const near = p.get('near')?.trim()
   return {
     q: p.get('q')?.trim() ?? '',
     page: Math.max(1, Math.floor(Number(p.get('page'))) || 1),
@@ -130,6 +161,8 @@ export function fromSearch(search: string): { q: string; filters: Filters; page:
       prospects: prospectsOf(p.get('prospects')),
       // Only when set, so filters without it compare equal to the defaults.
       ...(changes.length ? { network_change: changes } : {}),
+      ...(obsidian.length ? { obsidian } : {}),
+      ...(near && /^[A-Za-z0-9-]{1,20}$/.test(near) ? { near } : {}),
     },
   }
 }
@@ -142,8 +175,10 @@ export function toParams(q: string, f: Filters): URLSearchParams {
   for (const key of LIST_KEYS) for (const v of f[key]) p.append(key, v)
   if (f.has_location !== null) p.set('has_location', String(f.has_location))
   for (const key of SIZE_KEYS) for (const v of f[key]) p.append(key, v)
-  if (f.prospects) p.set('prospects', 'true')
+  if (f.prospects) p.set('prospects', String(f.prospects))
   for (const v of f.network_change ?? []) p.append('network_change', v)
+  for (const v of f.obsidian ?? []) p.append('obsidian', v)
+  if (f.near) p.set('near', f.near)
   return p
 }
 
@@ -166,6 +201,8 @@ export function activeFilterCount(f: Filters): number {
     (f.has_location === null ? 0 : 1) +
     SIZE_KEYS.reduce((n, k) => n + f[k].length, 0) +
     (f.prospects ? 1 : 0) +
-    (f.network_change?.length ?? 0)
+    (f.network_change?.length ?? 0) +
+    (f.obsidian?.length ?? 0) +
+    (f.near ? 1 : 0)
   )
 }

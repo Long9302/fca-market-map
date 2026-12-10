@@ -1,5 +1,5 @@
 import { useFilterOptions } from '../api/hooks'
-import { BUSINESS_LABELS, NETWORK_CHANGES, DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
+import { BUSINESS_LABELS, NETWORK_CHANGES, OBSIDIAN_LABELS, PROSPECT_LABELS, DEFAULT_FILTERS, type Filters, LIST_KEYS, type ListKey, SIZE_KEYS, type SizeKey, activeFilterCount } from '../filters'
 import { networkLabel, networkOptions } from '../facets/networks'
 import { serviceLabel } from '../text'
 
@@ -58,8 +58,27 @@ export function AppliedFilters({ q, filters, onChange }: Props) {
   if (filters.prospects) {
     chips.push({
       key: 'prospects',
-      text: 'Best prospects',
+      text: PROSPECT_LABELS[String(filters.prospects)] ?? 'Best prospects',
       remove: () => ({ ...filters, prospects: false }),
+    })
+  }
+  for (const v of filters.obsidian ?? []) {
+    chips.push({
+      key: `obsidian=${v}`,
+      text: `Obsidian: ${OBSIDIAN_LABELS[v] ?? v}`,
+      remove: () => ({ ...filters, obsidian: (filters.obsidian ?? []).filter((x) => x !== v) }),
+    })
+  }
+  if (filters.near) {
+    const near = filters.near
+    chips.push({
+      key: `near=${near}`,
+      text: `Within 10 miles of FRN ${near}`,
+      remove: () => {
+        const rest = { ...filters }
+        delete rest.near
+        return rest
+      },
     })
   }
   for (const v of filters.network_change ?? []) {

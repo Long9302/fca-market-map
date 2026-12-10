@@ -76,6 +76,32 @@ function pointLayer(p: MapPalette): LayerProps {
   }
 }
 
+/** Obsidian status: a ring around customers (green), firms signing up
+ *  (amber) and former customers (grey), drawn over the type colour. */
+function ringLayer(p: MapPalette): LayerProps {
+  return {
+    id: 'firm-obsidian-rings',
+    type: 'circle',
+    filter: ['match', ['get', 'obsidian'], ['customer', 'signing_up', 'former'], true, false],
+    paint: {
+      'circle-color': 'rgba(0, 0, 0, 0)',
+      'circle-radius': DEFAULT_RADIUS + 3,
+      'circle-stroke-width': 2.5,
+      'circle-stroke-color': [
+        'match',
+        ['get', 'obsidian'],
+        'customer',
+        p.rings.customer,
+        'signing_up',
+        p.rings.signing_up,
+        'former',
+        p.rings.former,
+        'rgba(0, 0, 0, 0)',
+      ],
+    },
+  } as unknown as LayerProps
+}
+
 export default function MapTab({ filters }: { filters: Filters }) {
   const data = useMapData(filters)
   const total = useFilteredTotal(filters)
@@ -307,6 +333,7 @@ export default function MapTab({ filters }: { filters: Filters }) {
             <NavigationControl position="top-right" showCompass={false} />
             <Source id="firms" type="geojson" data={points}>
               <Layer {...pointLayer(palette)} />
+              <Layer {...ringLayer(palette)} />
             </Source>
             {/* Boundaries and area names: above the base map's land and roads,
                 below its place labels (which also win label collisions), and

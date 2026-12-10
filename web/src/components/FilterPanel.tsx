@@ -1,5 +1,6 @@
-import { useFilterOptions } from '../api/hooks'
-import { type Filters, type ListKey } from '../filters'
+import { useFilterOptions, useMeta } from '../api/hooks'
+import { OBSIDIAN_LABELS, type Filters, type ListKey } from '../filters'
+import { ObsidianSource, obsidianKnown } from '../obsidian'
 import { CheckFacet } from '../facets/CheckFacet'
 import { ChipFacet } from '../facets/ChipFacet'
 import { NetworkFacet } from '../facets/NetworkFacet'
@@ -19,6 +20,7 @@ const plain = (values: string[]) => values.map((v) => ({ value: v, label: v }))
  *  search text), as returned by /api/filters. */
 export function FilterPanel({ q, filters, onChange }: Props) {
   const options = useFilterOptions(q, filters)
+  const obsidian = useMeta().data?.obsidian
   const set = (key: ListKey) => (values: string[]) => onChange({ ...filters, [key]: values })
   const data = options.data
   const counts = data?.counts
@@ -47,6 +49,18 @@ export function FilterPanel({ q, filters, onChange }: Props) {
             selected={filters.business}
             onChange={set('business')}
           />
+          {obsidianKnown(obsidian) && (
+            <div className="facet-obsidian">
+              <CheckFacet
+                title="Obsidian"
+                options={Object.entries(OBSIDIAN_LABELS).map(([value, label]) => ({ value, label }))}
+                counts={counts?.obsidian}
+                selected={filters.obsidian ?? []}
+                onChange={(values) => onChange({ ...filters, obsidian: values })}
+              />
+              <ObsidianSource obsidian={obsidian} prefix="" />
+            </div>
+          )}
           <CheckFacet title="Status" options={plain(data.status)} counts={counts?.status} selected={filters.status} onChange={set('status')} />
           <CheckFacet title="Region" options={plain(data.region)} counts={counts?.region} selected={filters.region} onChange={set('region')} top={6} />
           <ChipFacet title="Service" options={data.service} counts={counts?.service} selected={filters.service} onChange={set('service')} />

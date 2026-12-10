@@ -30,6 +30,9 @@ pub fn size_sql() -> &'static str {
 }
 
 /// The columns [`Size::read`] reads, in order, over a row aliased `f`.
+/// How many columns [`size_columns`] selects.
+pub const SIZE_COLUMNS: usize = 5;
+
 pub fn size_columns() -> String {
     format!(
         "f.is_network, {MEMBERS_SQL}, {MEMBER_ADVISERS_SQL}, f.client_facing_count, \

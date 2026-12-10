@@ -1,6 +1,6 @@
 import type { Firm, ObsidianMeta } from '../api/types'
 import { Link } from '../components/Link'
-import { ObsidianStaleNote, firmObsidianText } from '../obsidian'
+import { FirmObsidianStrip } from '../obsidian'
 import { StatusDot } from '../components/StatusDot'
 import { firmPath } from '../router'
 import { SizeValue, sizeOf } from '../size'
@@ -30,7 +30,6 @@ function StatusLine({ firm }: { firm: Firm }) {
 /** Name; a one-line summary from the facts; status (or network) with town
  *  and region; FRN. */
 export function FirmHeader({ firm, obsidian }: { firm: Firm; obsidian?: ObsidianMeta }) {
-  const customer = firmObsidianText(firm.obsidian)
   const town = firm.contacts.find((c) => c.town?.trim())?.town
   const place = [town, firm.region].filter(Boolean).join(', ')
   const line = summary(firm)
@@ -56,12 +55,7 @@ export function FirmHeader({ firm, obsidian }: { firm: Firm; obsidian?: Obsidian
         <StatusLine firm={firm} />
         {place && <span className="muted"> · {place}</span>}
       </p>
-      {customer && (
-        <div className="sheet-obsidian">
-          <p className={`obsidian-status obsidian-${(firm.obsidian?.status ?? '').toLowerCase()}`}>{customer}</p>
-          {firm.obsidian?.status !== 'UNKNOWN' && <ObsidianStaleNote obsidian={obsidian} small />}
-        </div>
-      )}
+      <FirmObsidianStrip firm={firm} obsidian={obsidian} />
       <p className="muted small sheet-frn">
         <span className="mono muted small">FRN {firm.frn}</span>
         {facts.map((f) => (

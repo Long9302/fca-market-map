@@ -89,6 +89,8 @@ export interface FacetCounts {
   status: Record<string, number>
   service: Record<string, number>
   business: Record<string, number>
+  /** customer, signing_up, former, none, unknown. Missing from older servers. */
+  obsidian?: Record<string, number>
 }
 
 export interface FilterOptions {
@@ -287,6 +289,8 @@ export interface Adviser {
  *  loaded at all so every firm is UNKNOWN (unknown), or not set up (off). */
 export interface ObsidianMeta {
   state: 'ok' | 'stale' | 'unknown' | 'off'
+  /** Where the list came from: mock, file or metabase; null when off. */
+  source?: 'mock' | 'file' | 'metabase' | string | null
   /** When the list in use was fetched (ISO date-time). */
   as_of: string | null
   /** Why the latest fetch failed. */
@@ -300,6 +304,12 @@ export interface FirmObsidian {
   firm_count: number
   active_adviser_count: number
   first_signed_up: string | null
+  /** A member's network and its status (null for networks and unlinked firms). */
+  network?: { frn: string; name: string | null; status: string | null } | null
+  /** Customers in the same network (members, or a network's own members). */
+  network_coverage?: { network_frn: string; name: string | null; firms: number; customers: number } | null
+  /** Customers within `miles` (placed firms only). */
+  nearby_customers?: { count: number; miles: number } | null
 }
 
 export interface Meta {
@@ -332,6 +342,8 @@ export interface MapFirmProps {
   /** "6 advisers (unconfirmed)", "12 member firms"; missing from older servers. */
   size?: string
   size_value?: number | null
+  /** The ring: customer, signing_up or former; null otherwise. */
+  obsidian?: 'customer' | 'signing_up' | 'former' | null
 }
 
 export type MapResponse = FeatureCollection<Point, MapFirmProps>
@@ -362,7 +374,15 @@ export interface Prospect {
   phone: string | null
   /** Missing from older servers. */
   size?: Size
+  /** Expand: active Obsidian advisers, and register advisers minus those. */
+  obsidian_advisers?: number
+  gap?: number
+  /** Win back: when it first signed up. */
+  first_signed_up?: string | null
 }
+
+/** Which prospect list: best prospects, win back or expand. */
+export type ProspectKind = 'true' | 'winback' | 'expand'
 
 /** Best prospects: directly authorised with a phone; plus 2 or
  *  more advisers once adviser data exists (`by_advisers`). */
@@ -372,9 +392,10 @@ export interface BestProspects {
   listed: number
   top: Prospect[]
   by_advisers: boolean
-  filter: { prospects: true }
+  filter: { prospects: true | 'winback' | 'expand' }
   /** Known Obsidian customers are left out (the list was loaded). */
   customers_excluded?: boolean
+  kind?: ProspectKind
   /** This page (1-based) of `page_size`; `offset` firms come before it.
    *  Missing from older servers. */
   page?: number
@@ -421,6 +442,10 @@ export interface OverviewResponse {
   network_changes?: NetworkChanges
   firm_size?: FirmSize
   best_prospects?: BestProspects
+  /** Former customers, and customers with advisers to add. */
+  win_back?: BestProspects
+  expand?: BestProspects
+  obsidian?: ObsidianOverview
   total: number
   by_type: { type: string | null; count: number }[]
   by_status: { status: string | null; count: number }[]
@@ -457,4 +482,26 @@ export interface NearbyResponse {
   nearby: NearbyFirm[]
   /** For an appointed representative: its network's members nearby. */
   network: { frn: string; name: string | null; members: NearbyFirm[] } | null
+}
+
+/** One area's Obsidian coverage: customers / firms. */
+export interface Coverage {
+  firms: number
+  customers: number
+  share: number
+}
+
+/** The overview's Obsidian block. */
+export interface ObsidianOverview {
+  /** False when there is no customer list (off, or UNKNOWN). */
+  available: boolean
+  by_status: { value: string; label: string; count: number }[]
+  firms: number
+  customers: number
+  share: number
+  /** Largest white space (firms that aren't customers) first. */
+  coverage_by_region: (Coverage & { region: string | null })[]
+  coverage_by_network: (Coverage & { network_frn: string; name: string | null })[]
+  /** Onboarded FRNs not found in the FCA data. */
+  unmatched: number
 }

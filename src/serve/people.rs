@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde_json::{Value, json};
 
 use super::api::{parse, split_paging};
-use super::filters::{PROSPECT_MIN, prospect_sql};
+use super::filters::ProspectKind;
 use super::{ApiError, AppState, with_db};
 use crate::build::STAT_IS_DEMO;
 use crate::build::people::{JOINED, LEFT, MOVED};
@@ -70,8 +70,13 @@ fn obsidian_meta(conn: &Connection) -> rusqlite::Result<Value> {
             .unwrap_or(&e)
             .to_string()
     });
+    // The kind only ("mock", "file", "metabase"): never the path or URL.
+    let source = text(o::STAT_SOURCE)?
+        .and_then(|s| s.split_whitespace().next().map(str::to_string))
+        .filter(|s| s != "none");
     Ok(json!({
         "state": state,
+        "source": source,
         "as_of": text(o::STAT_FETCHED_AT)?,
         "error": error,
         "is_mock": text(o::STAT_IS_MOCK)?.as_deref() == Some("1"),
@@ -592,31 +597,34 @@ pub fn firm_size(rows: Rows) -> rusqlite::Result<Value> {
     }))
 }
 
-/// The overview's `best_prospects` among `sel` (the `prospects` filter's
-/// rule): the count, the rules in words and one page (1-based) of
-/// PROSPECTS_LISTED, most advisers first once adviser data exists, else by
-/// name. FRN breaks ties, so pages never overlap or skip firms; a page past
-/// the end is empty.
-pub fn best_prospects(rows: Rows, advisers: bool, page: usize) -> rusqlite::Result<Value> {
-    let prospect = prospect_sql();
-    let count = rows(&format!("SELECT COUNT(*) FROM sel f WHERE {prospect}"))?[0][0]
+/// One prospect list among `sel` (the `prospects` filter's rule for
+/// `kind`): the count, the rules in words and one page (1-based) of
+/// PROSPECTS_LISTED. Best: most advisers first once adviser data exists,
+/// else by name; win back: by size; expand: biggest gap (register advisers
+/// minus active on Obsidian) first. FRN breaks ties, so pages never overlap
+/// or skip firms; a page past the end is empty.
+pub fn prospect_list(
+    rows: Rows,
+    kind: ProspectKind,
+    advisers: bool,
+    customers_known: bool,
+    page: usize,
+) -> rusqlite::Result<Value> {
+    let cond = kind.sql();
+    let count = rows(&format!("SELECT COUNT(*) FROM sel f WHERE {cond}"))?[0][0]
         .as_i64()
         .unwrap_or(0);
-    // By size: networks by member firms, other firms by advisers.
-    let order = if advisers {
-        format!("{} DESC, f.name, f.frn", super::size::SIZE_SQL)
-    } else {
-        "f.name, f.frn".to_string()
-    };
+    let order = super::obsidian::prospect_order(kind, advisers);
     let offset = (page.max(1) - 1).saturating_mul(PROSPECTS_LISTED);
     let top: Vec<Value> = rows(&format!(
         "SELECT f.frn, f.name, c.town, f.region, f.client_facing_count,
                 (SELECT pc.phone FROM firm_contact pc
                  WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '' ORDER BY pc.rowid LIMIT 1),
-                {size}
+                {size}, os.status, os.active_adviser_count, os.first_signed_up
          FROM sel f LEFT JOIN firm_contact c
            ON c.rowid = (SELECT MIN(rowid) FROM firm_contact WHERE frn = f.frn)
-         WHERE {prospect} ORDER BY {order} LIMIT {PROSPECTS_LISTED} OFFSET {offset}",
+         LEFT JOIN obsidian_status os ON os.frn = f.frn
+         WHERE {cond} ORDER BY {order} LIMIT {PROSPECTS_LISTED} OFFSET {offset}",
         size = super::size::size_columns()
     ))?
     .into_iter()
@@ -628,36 +636,26 @@ pub fn best_prospects(rows: Rows, advisers: bool, page: usize) -> rusqlite::Resu
             r[9].as_i64(),
             r[10].as_str().map(String::from),
         );
-        json!({ "frn": r[0], "name": r[1], "town": r[2], "region": r[3],
-                "advisers": r[4], "phone": r[5], "size": size.json() })
+        let mut v = json!({ "frn": r[0], "name": r[1], "town": r[2], "region": r[3],
+                            "advisers": r[4], "phone": r[5], "size": size.json() });
+        match kind {
+            ProspectKind::Expand => {
+                let (reg, active) = (r[4].as_i64().unwrap_or(0), r[12].as_i64().unwrap_or(0));
+                v["obsidian_advisers"] = active.into();
+                v["gap"] = (reg - active).into();
+            }
+            ProspectKind::WinBack => v["first_signed_up"] = r[13].clone(),
+            ProspectKind::Best => {}
+        }
+        v
     })
     .collect();
-    let mut rules = vec![
-        "Directly authorised: decides for itself, not through a network".to_string(),
-        "Pure advice: no accountancy, legal or software services".to_string(),
-        "Has a phone number".to_string(),
-    ];
-    if advisers {
-        rules.push(format!(
-            "{PROSPECT_MIN} or more advisers (FCA Register; firms only, not networks)"
-        ));
-    }
-    // Customers are left out only when the list says who they are (fetched
-    // or kept from the previous build); UNKNOWN or no list leaves them in.
-    let customers_known = rows(&format!(
-        "SELECT EXISTS (SELECT 1 FROM obsidian_status WHERE status <> '{}')",
-        crate::onboarded::STATUS_UNKNOWN
-    ))?[0][0]
-        .as_i64()
-        .unwrap_or(0)
-        == 1;
-    if customers_known {
-        rules.push("Not already an Obsidian customer".to_string());
-    }
+    let rules = kind.rules(advisers, customers_known);
     Ok(
-        json!({ "count": count, "rules": rules, "customers_excluded": customers_known, "listed": top.len(), "top": top,
+        json!({ "kind": kind.value(), "count": count, "rules": rules, "listed": top.len(), "top": top,
                "page": page.max(1), "page_size": PROSPECTS_LISTED, "offset": offset,
                "page_count": (count.max(0) as usize).div_ceil(PROSPECTS_LISTED),
-               "by_advisers": advisers, "filter": { "prospects": true } }),
+               "by_advisers": advisers, "customers_excluded": kind == ProspectKind::Best && customers_known,
+               "filter": { "prospects": if kind == ProspectKind::Best { json!(true) } else { json!(kind.value()) } } }),
     )
 }

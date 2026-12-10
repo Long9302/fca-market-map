@@ -10,6 +10,7 @@ expression: "s.json(\"/api/overview\").await"
     "filter": {
       "prospects": true
     },
+    "kind": "true",
     "listed": 1,
     "offset": 0,
     "page": 1,
@@ -106,6 +107,25 @@ expression: "s.json(\"/api/overview\").await"
       "share": 0.214
     }
   },
+  "expand": {
+    "by_advisers": false,
+    "count": 0,
+    "customers_excluded": false,
+    "filter": {
+      "prospects": "expand"
+    },
+    "kind": "expand",
+    "listed": 0,
+    "offset": 0,
+    "page": 1,
+    "page_count": 0,
+    "page_size": 20,
+    "rules": [
+      "Obsidian customer",
+      "More advisers on the FCA Register than active on Obsidian"
+    ],
+    "top": []
+  },
   "firm_size": {
     "available": false,
     "known": 0
@@ -142,6 +162,91 @@ expression: "s.json(\"/api/overview\").await"
         "network_frn": "999999"
       }
     ]
+  },
+  "obsidian": {
+    "available": false,
+    "by_status": [
+      {
+        "count": 0,
+        "label": "Customer",
+        "value": "customer"
+      },
+      {
+        "count": 0,
+        "label": "Signing up",
+        "value": "signing_up"
+      },
+      {
+        "count": 0,
+        "label": "Former customer",
+        "value": "former"
+      },
+      {
+        "count": 0,
+        "label": "Not a customer",
+        "value": "none"
+      }
+    ],
+    "coverage_by_network": [
+      {
+        "customers": 0,
+        "firms": 2,
+        "name": "Testnet Partners Ltd",
+        "network_frn": "900002",
+        "share": 0.0
+      },
+      {
+        "customers": 0,
+        "firms": 1,
+        "name": "Dupenet (999001)",
+        "network_frn": "999001",
+        "share": 0.0
+      },
+      {
+        "customers": 0,
+        "firms": 1,
+        "name": "Dupenet (999002)",
+        "network_frn": "999002",
+        "share": 0.0
+      },
+      {
+        "customers": 0,
+        "firms": 1,
+        "name": "Phantom Network Ltd",
+        "network_frn": "999999",
+        "share": 0.0
+      }
+    ],
+    "coverage_by_region": [
+      {
+        "customers": 0,
+        "firms": 2,
+        "region": "London",
+        "share": 0.0
+      },
+      {
+        "customers": 0,
+        "firms": 2,
+        "region": "North West",
+        "share": 0.0
+      },
+      {
+        "customers": 0,
+        "firms": 1,
+        "region": "West Midlands",
+        "share": 0.0
+      },
+      {
+        "customers": 0,
+        "firms": 9,
+        "region": null,
+        "share": 0.0
+      }
+    ],
+    "customers": 0,
+    "firms": 14,
+    "share": 0.0,
+    "unmatched": 0
   },
   "placement": {
     "not_placed": 9,
@@ -199,5 +304,23 @@ expression: "s.json(\"/api/overview\").await"
       "network_frn": "999999"
     }
   ],
-  "total": 14
+  "total": 14,
+  "win_back": {
+    "by_advisers": false,
+    "count": 0,
+    "customers_excluded": false,
+    "filter": {
+      "prospects": "winback"
+    },
+    "kind": "winback",
+    "listed": 0,
+    "offset": 0,
+    "page": 1,
+    "page_count": 0,
+    "page_size": 20,
+    "rules": [
+      "Former Obsidian customer: stopped using it"
+    ],
+    "top": []
+  }
 }

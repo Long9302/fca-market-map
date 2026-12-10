@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { MapFirmProps } from '../api/types'
 import { Link } from '../components/Link'
+import { shortStatus } from '../obsidian'
 import { StatusDot } from '../components/StatusDot'
 import { firmPath } from '../router'
 import { fmt } from '../text'
@@ -76,6 +77,12 @@ function PanelBody({ title, firms, pinned, onClose, onZoom, onPointerEnter, onPo
                 <>
                   <span className="muted" aria-hidden="true">{' · '}</span>
                   <span className={f.size_value == null ? 'firm-panel-size muted' : 'firm-panel-size'}>{f.size}</span>
+                </>
+              )}
+              {shortStatus(f.obsidian) && (
+                <>
+                  <span className="muted" aria-hidden="true">{' · '}</span>
+                  <span className={`firm-panel-obsidian obsidian-${f.obsidian}`}>{shortStatus(f.obsidian)}</span>
                 </>
               )}
             </span>

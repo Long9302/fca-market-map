@@ -8,6 +8,7 @@ mod api;
 mod changes;
 pub mod filters;
 mod nearby;
+mod obsidian;
 mod people;
 mod person;
 pub mod size;

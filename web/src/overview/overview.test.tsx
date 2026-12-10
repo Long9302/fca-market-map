@@ -403,3 +403,89 @@ describe('Obsidian status notes', () => {
     }
   })
 })
+
+describe('Obsidian on the overview', () => {
+  const OK: ObsidianMeta = { state: 'ok', source: 'mock', is_mock: true, as_of: '2026-12-10T13:59:52Z', error: null }
+  const list = (kind: 'winback' | 'expand', top: Prospect[]): BestProspects => ({
+    kind,
+    count: top.length,
+    rules: kind === 'winback' ? ['Former Obsidian customer: stopped using it'] : ['Obsidian customer', 'More advisers on the FCA Register than active on Obsidian'],
+    listed: top.length,
+    by_advisers: true,
+    top,
+    filter: { prospects: kind },
+  })
+  const data = overview(false, {
+    best_prospects: { ...prospects(false), customers_excluded: true, rules: [...RULES, 'Not an Obsidian customer and not signing up'] },
+    win_back: list('winback', [{ frn: '333', name: 'Elm Advice', town: null, region: 'London', advisers: 3, phone: null, first_signed_up: '2026-04-02' }]),
+    expand: list('expand', [
+      { frn: '444', name: 'Big Gap Ltd', town: null, region: null, advisers: 24, phone: null, obsidian_advisers: 3, gap: 21 },
+      { frn: '555', name: 'Small Gap Ltd', town: null, region: null, advisers: 5, phone: null, obsidian_advisers: 4, gap: 1 },
+    ]),
+    obsidian: {
+      available: true,
+      by_status: [
+        { value: 'customer', label: 'Customer', count: 10 },
+        { value: 'signing_up', label: 'Signing up', count: 2 },
+        { value: 'former', label: 'Former customer', count: 1 },
+        { value: 'none', label: 'Not a customer', count: 87 },
+      ],
+      firms: 100,
+      customers: 10,
+      share: 0.1,
+      coverage_by_region: [
+        { region: 'South East', firms: 60, customers: 3, share: 0.05 },
+        { region: 'London', firms: 30, customers: 6, share: 0.2 },
+        { region: null, firms: 10, customers: 1, share: 0.1 },
+      ],
+      coverage_by_network: [{ network_frn: '195351', name: "St. James's Place", firms: 30, customers: 4, share: 0.133 }],
+      unmatched: 10,
+    },
+  })
+
+  it('tabs: best prospects, win back and expand (biggest gap first), each with its call list', async () => {
+    draw({ data, obsidian: OK })
+    const tabs = await screen.findByRole('tablist', { name: 'Who to call' })
+    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Best prospects 25', 'Win back 1', 'Expand 2'])
+    expect(within(tabs).getByRole('tab', { name: /Best prospects/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Not an Obsidian customer and not signing up')).toBeInTheDocument()
+
+    fireEvent.click(within(tabs).getByRole('tab', { name: /Expand/ }))
+    expect(window.location.search).toBe('?prospects_tab=expand')
+    const table = await screen.findByRole('table', { name: 'Expand' })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['Big Gap Ltd', 'Small Gap Ltd'])
+    expect(within(rows[0]).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Big Gap Ltd', 'Not known', '24', '3', '21', ''])
+    expect(screen.getByRole('link', { name: 'View all in list' })).toHaveAttribute('href', '/?prospects=expand')
+    expect(screen.getByText('Obsidian status: Metabase mock, fetched 10 Dec')).toBeInTheDocument()
+
+    fireEvent.click(within(tabs).getByRole('tab', { name: /Win back/ }))
+    expect(await screen.findByRole('table', { name: 'Win back' })).toHaveTextContent('2 April 2026')
+    expect(screen.getByRole('link', { name: 'View all in list' })).toHaveAttribute('href', '/?prospects=winback')
+  })
+
+  it('no list (off): no tabs, no Obsidian section', async () => {
+    draw({ data: { ...data, obsidian: { ...data.obsidian!, available: false } }, obsidian: { state: 'off', as_of: null, error: null } })
+    await prospectsPanel()
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.queryByText('Obsidian customers')).toBeNull()
+  })
+
+  it('status counts and coverage by region and network, with source; clicking applies the filter', async () => {
+    const { onFilters } = draw({ data, obsidian: OK })
+    await screen.findByText('Obsidian customers')
+    expect(within(chart('Firms by Obsidian status')).getByText(/10 of 100 · 10% customers/)).toBeInTheDocument()
+    expect(within(chart('Coverage by region')).getByText('Metabase mock, fetched 10 Dec')).toBeInTheDocument()
+    // White space first, as the API orders it; values are customers of firms.
+    expect(bars('Coverage by region')).toEqual(['South East: 3 of 60 · 5%', 'London: 6 of 30 · 20%'])
+    // Firms with no region are shown, but there's no region to filter on.
+    expect(within(chart('Coverage by region')).getByText('No region')).toBeInTheDocument()
+    fireEvent.click(within(chart('Coverage by region')).getByRole('button', { name: /^South East/ }))
+    expect(onFilters).toHaveBeenLastCalledWith(expect.objectContaining({ region: ['South East'] }))
+    fireEvent.click(within(chart('Coverage by network (top 10 by white space)')).getByRole('button', { name: /St. James/ }))
+    expect(onFilters).toHaveBeenLastCalledWith(expect.objectContaining({ network: ['195351'] }))
+    fireEvent.click(within(chart('Firms by Obsidian status')).getByRole('button', { name: /^Former customer/ }))
+    expect(onFilters).toHaveBeenLastCalledWith(expect.objectContaining({ obsidian: ['former'] }))
+    expect(screen.getByText(/10 onboarded FRNs not found in the FCA data/)).toBeInTheDocument()
+  })
+})

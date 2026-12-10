@@ -87,11 +87,12 @@ pub fn formula_safe(s: String) -> String {
 }
 
 /// Export columns written exactly as stored (never given the formula guard).
-pub const NUMERIC_EXPORT_COLUMNS: [&str; 4] = [
+pub const NUMERIC_EXPORT_COLUMNS: [&str; 5] = [
     "latitude",
     "longitude",
     "client_facing_count",
     "member_firms",
+    "obsidian_active_advisers",
 ];
 
 fn csv_cell(v: Sql) -> String {
@@ -553,26 +554,11 @@ fn firm_detail(conn: &Connection, frn: &str) -> Result<Value, ApiError> {
     });
     drop(rows);
     drop(stmt);
-    firm["obsidian"] = conn
-        .query_row(
-            "SELECT status, firm_count, active_adviser_count, first_signed_up
-             FROM obsidian_status WHERE frn = ?1",
-            [firm["frn"].as_str().unwrap_or_default()],
-            |r| {
-                Ok(json!({
-                    "status": r.get::<_, String>(0)?,
-                    "firm_count": r.get::<_, i64>(1)?,
-                    "active_adviser_count": r.get::<_, i64>(2)?,
-                    "first_signed_up": r.get::<_, Option<String>>(3)?,
-                }))
-            },
-        )
-        .map(Some)
-        .or_else(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => Ok(None),
-            e => Err(e),
-        })?
-        .unwrap_or(Value::Null);
+    firm["obsidian"] = super::obsidian::firm(
+        conn,
+        firm["frn"].as_str().unwrap_or_default(),
+        firm["has_location"].as_bool().unwrap_or(false),
+    )?;
 
     let contacts = rows_json(
         conn,
@@ -856,8 +842,10 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
         let (cond, params) = filters.sql();
         let sql = format!(
             "SELECT f.frn, f.name, f.type, f.is_active, m.network_frn,
-                    f.longitude, f.latitude, c.town, f.region, f.district_code, {size}
+                    f.longitude, f.latitude, c.town, f.region, f.district_code, {size},
+                    os.status
              FROM firm f {links} {CONTACT_JOIN}
+             LEFT JOIN obsidian_status os ON os.frn = f.frn
              WHERE {cond} AND f.has_location = 1
                AND f.latitude IS NOT NULL AND f.longitude IS NOT NULL
              ORDER BY f.frn",
@@ -869,6 +857,11 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
             .query_map(params_from_iter(params), |r| {
                 let is_active: Option<bool> = r.get(3)?;
                 let size = Size::read(r, 10)?;
+                // Ring colour: customer, signing_up or former; else null.
+                let obsidian = r
+                    .get::<_, Option<String>>(10 + size::SIZE_COLUMNS)?
+                    .filter(|s| matches!(s.as_str(), "CUSTOMER" | "SIGNING_UP" | "FORMER"))
+                    .map(|s| s.to_ascii_lowercase());
                 Ok(json!({
                     "type": "Feature",
                     "geometry": {
@@ -888,6 +881,7 @@ pub async fn map(State(st): State<AppState>, Query(pairs): Pairs) -> Result<Json
                         // The hover's size line, e.g. "6 advisers (unconfirmed)".
                         "size": size.line(),
                         "size_value": size.value(),
+                        "obsidian": obsidian,
                     },
                 }))
             })?
@@ -956,17 +950,25 @@ pub async fn overview(
     with_db(&st, move |conn| overview_json(conn, &filters).map(Json)).await
 }
 
-/// `GET /api/prospects?filters&page=N`: one page (20, 1-based) of the
-/// overview's best prospects for the filters, as `best_prospects` in
-/// /api/overview, with `page`, `page_size`, `offset` and `page_count`.
+/// `GET /api/prospects?filters&kind=true|winback|expand&page=N`: one page
+/// (20, 1-based) of one of the overview's prospect lists for the filters
+/// (best prospects by default), as in /api/overview, with `page`,
+/// `page_size`, `offset` and `page_count`.
 pub async fn prospects(
     State(st): State<AppState>,
     Query(pairs): Pairs,
 ) -> Result<Json<Value>, ApiError> {
     let mut page = 1;
+    let mut kind = super::filters::ProspectKind::Best;
     let mut rest = Vec::new();
     for (k, v) in pairs {
-        if k == "page" {
+        if k == "kind" {
+            kind = super::filters::ProspectKind::parse(&v)
+                .map_err(|e| ApiError::BadRequest(e.replace("prospects", "kind")))?
+                .ok_or_else(|| {
+                    ApiError::BadRequest("kind must be true, winback or expand".into())
+                })?;
+        } else if k == "page" {
             page = match v.trim().parse::<usize>() {
                 Ok(n) if n >= 1 => n,
                 _ => {
@@ -991,9 +993,11 @@ pub async fn prospects(
             })?
             .collect()
         };
-        Ok(Json(people::best_prospects(
+        Ok(Json(people::prospect_list(
             &rows,
+            kind,
             people::has_adviser_data(conn)?,
+            super::obsidian::customers_known(conn)?,
             page,
         )?))
     })
@@ -1113,11 +1117,22 @@ fn overview_json(conn: &Connection, filters: &Filters) -> Result<Value, ApiError
     .map(|r| json!({ "region": r[0], "da": r[1], "ar": r[2], "network": r[3], "total": r[4] }))
     .collect();
 
+    let (advisers, known) = (
+        people::has_adviser_data(conn)?,
+        super::obsidian::customers_known(conn)?,
+    );
+    let lists = super::obsidian::ProspectKind::ALL
+        .iter()
+        .map(|k| people::prospect_list(&rows, *k, advisers, known, 1))
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(json!({
         "is_demo": people::is_demo(conn)?,
         "total": total,
         "firm_size": people::firm_size(&rows)?,
-        "best_prospects": people::best_prospects(&rows, people::has_adviser_data(conn)?, 1)?,
+        "best_prospects": lists[0].clone(),
+        "win_back": lists[1].clone(),
+        "expand": lists[2].clone(),
+        "obsidian": super::obsidian::overview(conn, &rows)?,
         "network_changes": super::changes::network_changes(conn, &rows)?,
         "by_type": labelled("type", by_type),
         "network_concentration": { "linked_ars": linked_ars, "top": concentration },
@@ -1237,6 +1252,10 @@ pub fn facet_counts(
             Facet::Status => (status.as_str(), ""),
             Facet::Service => ("s.service", "JOIN firm_service s ON s.frn = f.frn"),
             Facet::Business => ("f.advice_focus", ""),
+            Facet::Obsidian => (
+                super::obsidian::FACET_KEY_SQL,
+                super::obsidian::FACET_JOIN_SQL,
+            ),
         };
         let (cond, params) = filters.without(facet).sql();
         let sql = format!(
@@ -1258,7 +1277,7 @@ pub fn facet_counts(
 
 // ---------- /api/export.csv ----------
 
-pub const EXPORT_COLUMNS: [&str; 24] = [
+pub const EXPORT_COLUMNS: [&str; 27] = [
     "frn",
     "name",
     "status",
@@ -1283,6 +1302,9 @@ pub const EXPORT_COLUMNS: [&str; 24] = [
     "size",
     "source",
     "fca_url",
+    "obsidian_status",
+    "obsidian_active_advisers",
+    "obsidian_since",
 ];
 
 /// `GET /api/export.csv?filters&sort=`: one row per firm passing the
@@ -1313,13 +1335,15 @@ pub async fn export_csv(
                     c.phone, c.email, c.website, f.advice_label,
                     f.client_facing_count, f.client_facing_source,
                     CASE WHEN f.is_network = 1 THEN {members} END, NULL,
-                    f.source, f.fca_url, {size}
+                    f.source, f.fca_url, {obsidian}, {size}
              FROM firm f {links} {CONTACT_JOIN}
+             LEFT JOIN obsidian_status os ON os.frn = f.frn
              WHERE {cond}
              ORDER BY {order}",
             status = status_label_sql(),
             links = link_join(),
             members = size::MEMBERS_SQL,
+            obsidian = super::obsidian::EXPORT_SQL,
             size = size_columns()
         );
         let mut out = csv::Writer::from_writer(Vec::new());

@@ -9,7 +9,7 @@ use crate::build::SOURCE_SEED_NETWORK;
 use crate::search::UNKNOWN_STATUS;
 
 /// Query keys accepted as filters. `q` is also allowed (search only).
-pub const FILTER_KEYS: [&str; 10] = [
+pub const FILTER_KEYS: [&str; 12] = [
     "network",
     "region",
     "type",
@@ -20,7 +20,11 @@ pub const FILTER_KEYS: [&str; 10] = [
     "advisers",
     "prospects",
     "network_change",
+    "obsidian",
+    "near",
 ];
+
+pub use super::obsidian::ProspectKind;
 
 /// Best prospects: at least this many advisers, once adviser data exists.
 pub const PROSPECT_MIN: i64 = 2;
@@ -28,24 +32,6 @@ pub const PROSPECT_MIN: i64 = 2;
 /// True once any firm has an FCA client-facing (adviser) count.
 pub const HAS_ADVISER_DATA_SQL: &str =
     "EXISTS (SELECT 1 FROM firm a WHERE a.client_facing_count IS NOT NULL)";
-
-/// Best prospects among `firm f` (or any row aliased `f` with `frn`, `type`,
-/// `advice_focus` and `client_facing_count`): directly authorised (decides
-/// for itself), pure advice and a phone number to call; once the database
-/// has adviser counts, also at least PROSPECT_MIN advisers. The seed's
-/// headcount is never used. Firms known to be Obsidian customers are left
-/// out; UNKNOWN (the list couldn't be loaded) and no list leave everyone in.
-pub fn prospect_sql() -> String {
-    format!(
-        "f.type = 'Directly authorised' AND f.advice_focus = 'pure'
-         AND EXISTS (SELECT 1 FROM firm_contact pc WHERE pc.frn = f.frn AND TRIM(COALESCE(pc.phone, '')) <> '')
-         AND (f.is_network = 1 OR NOT {HAS_ADVISER_DATA_SQL}
-              OR f.client_facing_count >= {PROSPECT_MIN})
-         AND NOT EXISTS (SELECT 1 FROM obsidian_status os
-                         WHERE os.frn = f.frn AND os.status = '{customer}')",
-        customer = crate::onboarded::STATUS_CUSTOMER
-    )
-}
 
 /// A size band ("1", "2-5", "6-10", "11-50", "50+"; an en dash also works)
 /// as its inclusive range.
@@ -73,10 +59,14 @@ pub struct Filters {
     pub has_location: Option<bool>,
     /// Adviser size bands (FCA client-facing count), e.g. "2-5".
     pub advisers: Vec<String>,
-    /// Only best prospects (see [`prospect_sql`]).
-    pub prospects: bool,
+    /// Only one prospect list: best, win back or expand.
+    pub prospects: Option<ProspectKind>,
     /// Network changes from the AR lists: "joined_6m" or "left_12m".
     pub network_change: Vec<String>,
+    /// Obsidian status values: customer, signing_up, former, none.
+    pub obsidian: Vec<String>,
+    /// A firm's FRN: placed firms within 10 miles of it.
+    pub near: Option<String>,
 }
 
 /// The status shown for a firm: its seed status, or "Unknown (not in seed)"
@@ -144,11 +134,25 @@ pub fn parse(pairs: &[(String, String)]) -> Result<ApiQuery, String> {
                 }
             }
             // "advisers" and "headcount" are from old links (one rule now).
-            "prospects" => {
-                f.prospects = match value.to_ascii_lowercase().as_str() {
-                    "advisers" | "headcount" => true,
-                    _ => parse_bool(key, value)?,
+            "prospects" => f.prospects = ProspectKind::parse(value)?,
+            "obsidian" => {
+                for v in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if super::obsidian::status_of(v).is_none() {
+                        return Err(format!(
+                            "obsidian must be customer, signing_up, former or none, got {v:?}"
+                        ));
+                    }
+                    f.obsidian.push(v.to_ascii_lowercase());
                 }
+            }
+            "near" => {
+                let ok = !value.is_empty()
+                    && value.len() <= 20
+                    && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+                if !ok {
+                    return Err(format!("near must be a firm's FRN, got {value:?}"));
+                }
+                f.near = Some(value.to_string());
             }
             "network_change" => {
                 if !super::changes::is_value(value) {
@@ -188,16 +192,18 @@ pub enum Facet {
     Status,
     Service,
     Business,
+    Obsidian,
 }
 
 impl Facet {
-    pub const ALL: [Facet; 6] = [
+    pub const ALL: [Facet; 7] = [
         Facet::Network,
         Facet::Region,
         Facet::Type,
         Facet::Status,
         Facet::Service,
         Facet::Business,
+        Facet::Obsidian,
     ];
 
     /// The query key (also the key in the counts JSON).
@@ -209,6 +215,7 @@ impl Facet {
             Facet::Status => "status",
             Facet::Service => "service",
             Facet::Business => "business",
+            Facet::Obsidian => "obsidian",
         }
     }
 }
@@ -227,6 +234,7 @@ impl Filters {
             Facet::Status => f.status.clear(),
             Facet::Service => f.service.clear(),
             Facet::Business => f.business.clear(),
+            Facet::Obsidian => f.obsidian.clear(),
         }
         f
     }
@@ -271,8 +279,21 @@ impl Filters {
                 .collect();
             conds.push(format!("({})", ranges.join(" OR ")));
         }
-        if self.prospects {
-            conds.push(format!("({})", prospect_sql()));
+        if let Some(kind) = self.prospects {
+            conds.push(format!("({})", kind.sql()));
+        }
+        if !self.obsidian.is_empty() {
+            conds.push(super::obsidian::filter_sql(self.obsidian.len()));
+            params.extend(
+                self.obsidian
+                    .iter()
+                    .filter_map(|v| super::obsidian::status_of(v))
+                    .map(|s| Value::Text(s.to_string())),
+            );
+        }
+        if let Some(frn) = &self.near {
+            conds.push(super::obsidian::near_sql());
+            params.push(Value::Text(frn.clone()));
         }
         // Either change, when both are picked.
         let changes: Vec<String> = self

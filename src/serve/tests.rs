@@ -653,6 +653,7 @@ async fn map_is_geojson_of_placed_firms() {
             "is_active",
             "name",
             "network_frn",
+            "obsidian",
             "region",
             "size",
             "size_value",
@@ -2425,7 +2426,7 @@ async fn obsidian_status_stale_unknown_and_old_databases() {
     let (kept, rules, excluded) = prospects(&s).await;
     assert_eq!(kept.len(), all.len() - 1);
     assert!(!kept.contains(&customer));
-    assert_eq!(rules[3], "Not already an Obsidian customer");
+    assert_eq!(rules[3], "Not an Obsidian customer and not signing up");
     assert_eq!(excluded, true);
     let m = s.json("/api/meta").await["obsidian"].clone();
     assert_eq!(m["state"], "stale");
@@ -2435,10 +2436,20 @@ async fn obsidian_status_stale_unknown_and_old_databases() {
         "not authorised (Metabase refused the API key; check METABASE_API_KEY)"
     );
     let f = s.json(&format!("/api/firms/{customer}")).await;
+    let o = &f["obsidian"];
     assert_eq!(
-        f["obsidian"],
-        serde_json::json!({ "status": "CUSTOMER", "firm_count": 1,
-            "active_adviser_count": 3, "first_signed_up": "2026-04-01" })
+        (
+            &o["status"],
+            &o["firm_count"],
+            &o["active_adviser_count"],
+            &o["first_signed_up"]
+        ),
+        (
+            &serde_json::json!("CUSTOMER"),
+            &serde_json::json!(1),
+            &serde_json::json!(3),
+            &serde_json::json!("2026-04-01")
+        )
     );
 
     // First build that couldn't load the list: every firm UNKNOWN, which
@@ -2476,4 +2487,264 @@ async fn obsidian_status_stale_unknown_and_old_databases() {
         s.json(&format!("/api/firms/{customer}")).await["obsidian"],
         Value::Null
     );
+}
+
+/// Fixture statuses: network 900002 and two firms are customers (900001
+/// and its AR 900006, both with more FCA advisers than on Obsidian), one
+/// former customer, one signing up; everyone else NONE.
+fn set_statuses(db: &Path) {
+    exec(
+        db,
+        "DELETE FROM obsidian_status;
+         INSERT INTO obsidian_status SELECT frn, 'NONE', 0, 0, NULL FROM firm;
+         UPDATE obsidian_status SET status = 'CUSTOMER', firm_count = 1, active_adviser_count = 1,
+           first_signed_up = '2026-03-14' WHERE frn = '900002';
+         UPDATE obsidian_status SET status = 'CUSTOMER', firm_count = 1, active_adviser_count = 5,
+           first_signed_up = '2026-04-01' WHERE frn = '900001';
+         UPDATE obsidian_status SET status = 'CUSTOMER', firm_count = 2, active_adviser_count = 2,
+           first_signed_up = '2026-05-01' WHERE frn = '900006';
+         UPDATE obsidian_status SET status = 'FORMER', firm_count = 1 WHERE frn = '900008';
+         UPDATE obsidian_status SET status = 'SIGNING_UP', firm_count = 1 WHERE frn = '900009';
+         UPDATE firm SET client_facing_count = 8 WHERE frn = '900001';
+         UPDATE firm SET client_facing_count = 9 WHERE frn = '900006';
+         INSERT INTO obsidian_unmatched VALUES ('9800001', 'CUSTOMER', 1, 3, '2026-07-01');
+         INSERT OR REPLACE INTO build_stat VALUES ('onboarded_state', 'ok'),
+           ('onboarded_source', 'mock (x.json)'), ('onboarded_fetched_at', '2026-12-10T09:00:00Z'),
+           ('onboarded_is_mock', 1);",
+    );
+}
+
+async fn total(s: &Server, q: &str) -> Value {
+    s.json(&format!("/api/search?{q}&page_size=1")).await["total"].clone()
+}
+
+#[tokio::test]
+async fn obsidian_filter_facet_and_exports() {
+    let s = Server::start().await;
+    set_statuses(&s.db);
+    let counts = s.json("/api/filters").await["counts"]["obsidian"].clone();
+    assert_eq!(
+        counts,
+        serde_json::json!({ "customer": 3, "signing_up": 1, "former": 1, "none": 9 })
+    );
+    // The facet's counts are what the filter gives; they add up to all firms.
+    for (v, n) in counts.as_object().unwrap() {
+        assert_eq!(total(&s, &format!("obsidian={v}")).await, *n, "{v}");
+    }
+    let sum: i64 = counts
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|v| v.as_i64().unwrap())
+        .sum();
+    assert_eq!(total(&s, "").await, sum);
+    assert_eq!(total(&s, "obsidian=customer,former").await, 4);
+    assert_eq!(s.get("/api/search?obsidian=maybe").await.status(), 400);
+    assert_eq!(s.get("/api/search?near=x'y").await.status(), 400);
+
+    // Map rings and export columns.
+    let map = s.json("/api/map").await;
+    let ring = |frn: &str| {
+        map["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["properties"]["frn"] == frn)
+            .unwrap()["properties"]["obsidian"]
+            .clone()
+    };
+    assert_eq!(ring("900001"), "customer");
+    assert_eq!(ring("900008"), "former");
+    assert_eq!(ring("900003"), Value::Null);
+    let rows = s.csv("/api/export.csv?obsidian=customer").await;
+    let col = |name: &str| api::EXPORT_COLUMNS.iter().position(|c| *c == name).unwrap();
+    assert_eq!(rows.len(), 3);
+    let r = rows.iter().find(|r| r[0] == "900006").unwrap();
+    assert_eq!(
+        (
+            &r[col("obsidian_status")][..],
+            &r[col("obsidian_active_advisers")][..],
+            &r[col("obsidian_since")][..]
+        ),
+        ("CUSTOMER", "2", "2026-05-01")
+    );
+}
+
+#[tokio::test]
+async fn customers_never_in_best_prospects_and_win_back_expand_lists() {
+    let s = Server::start().await;
+    let before: Vec<String> = frns(
+        &s.json("/api/search?prospects=true&page_size=200").await,
+        "results",
+        "frn",
+    );
+    set_statuses(&s.db);
+    let o = s.json("/api/overview").await;
+    // Best prospects: no customer or firm signing up, here or in the list.
+    for kind in ["customer", "signing_up"] {
+        assert_eq!(
+            s.json(&format!(
+                "/api/search?prospects=true&obsidian={kind}&page_size=1"
+            ))
+            .await["total"],
+            0,
+            "{kind}"
+        );
+    }
+    let best = frns(
+        &s.json("/api/search?prospects=true&page_size=200").await,
+        "results",
+        "frn",
+    );
+    assert!(
+        best.iter()
+            .all(|f| !["900001", "900002", "900006", "900009"].contains(&f.as_str()))
+    );
+    assert!(best.len() <= before.len());
+    assert_eq!(o["best_prospects"]["count"], best.len() as i64);
+    assert_eq!(o["best_prospects"]["customers_excluded"], true);
+
+    // Win back: former customers.
+    assert_eq!(o["win_back"]["count"], 1);
+    assert_eq!(o["win_back"]["top"][0]["frn"], "900008");
+    assert_eq!(
+        o["win_back"]["filter"],
+        serde_json::json!({ "prospects": "winback" })
+    );
+    // Expand: customers with more FCA advisers than on Obsidian, biggest gap first.
+    let e = &o["expand"];
+    let top: Vec<(String, i64, i64)> = e["top"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["frn"].as_str().unwrap().to_string(),
+                t["obsidian_advisers"].as_i64().unwrap(),
+                t["gap"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        top,
+        [("900006".to_string(), 2, 7), ("900001".to_string(), 5, 3)]
+    );
+    assert_eq!(
+        s.json("/api/search?prospects=expand&page_size=1").await["total"],
+        2
+    );
+    let paged = s.json("/api/prospects?kind=expand&page=1").await;
+    assert_eq!(paged["top"], e["top"]);
+    assert_eq!(s.get("/api/prospects?kind=bogus").await.status(), 400);
+}
+
+#[tokio::test]
+async fn obsidian_overview_coverage_adds_up() {
+    let s = Server::start().await;
+    set_statuses(&s.db);
+    for q in ["", "region=London", "type=Appointed%20Representative"] {
+        let v = s.json(&format!("/api/overview?{q}")).await;
+        let ob = &v["obsidian"];
+        let total = v["total"].as_i64().unwrap();
+        let sum = |list: &str, key: &str| -> i64 {
+            ob[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r[key].as_i64().unwrap())
+                .sum()
+        };
+        assert_eq!(ob["firms"], total, "{q}");
+        assert_eq!(sum("by_status", "count"), total, "{q}");
+        // Every firm is in one region row (no region included).
+        assert_eq!(sum("coverage_by_region", "firms"), total, "{q}");
+        assert_eq!(
+            sum("coverage_by_region", "customers"),
+            ob["customers"].as_i64().unwrap(),
+            "{q}"
+        );
+        let customers = s
+            .json(&format!("/api/search?{q}&obsidian=customer&page_size=1"))
+            .await["total"]
+            .clone();
+        assert_eq!(ob["customers"], customers, "{q}");
+        // Largest white space (firms that aren't customers) first.
+        let space: Vec<i64> = ob["coverage_by_region"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| !r["region"].is_null())
+            .map(|r| r["firms"].as_i64().unwrap() - r["customers"].as_i64().unwrap())
+            .collect();
+        assert!(space.windows(2).all(|w| w[0] >= w[1]), "{q}: {space:?}");
+    }
+    let ob = s.json("/api/overview").await["obsidian"].clone();
+    assert_eq!(ob["available"], true);
+    assert_eq!(ob["unmatched"], 1);
+    let net = &ob["coverage_by_network"][0];
+    assert_eq!(
+        (&net["network_frn"], &net["firms"], &net["customers"]),
+        (
+            &serde_json::json!("900002"),
+            &serde_json::json!(2),
+            &serde_json::json!(1)
+        )
+    );
+    let m = s.json("/api/meta").await["obsidian"].clone();
+    assert_eq!(
+        (&m["source"], &m["as_of"]),
+        (
+            &serde_json::json!("mock"),
+            &serde_json::json!("2026-12-10T09:00:00Z")
+        )
+    );
+}
+
+#[tokio::test]
+async fn firm_page_obsidian_strip_and_proof_lines() {
+    let s = Server::start().await;
+    set_statuses(&s.db);
+    // An AR of a customer network: the network's status and its coverage.
+    let o = s.json("/api/firms/900003").await["obsidian"].clone();
+    assert_eq!(o["status"], "NONE");
+    assert_eq!(o["network"]["frn"], "900002");
+    assert_eq!(o["network"]["status"], "CUSTOMER");
+    let nc = &o["network_coverage"];
+    assert_eq!(
+        (nc["firms"].as_i64(), nc["customers"].as_i64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(
+        s.json("/api/search?network=900002&obsidian=customer&page_size=1")
+            .await["total"],
+        nc["customers"]
+    );
+    // Customers within 10 miles: 900006 is beside 900001 in London.
+    let o = s.json("/api/firms/900001").await["obsidian"].clone();
+    assert_eq!(o["nearby_customers"]["count"], 1);
+    assert_eq!(
+        s.json("/api/search?near=900001&obsidian=customer&page_size=10")
+            .await["results"][0]["frn"],
+        "900006"
+    );
+    // The near filter agrees with the nearby endpoint (all firms within 10 miles).
+    let nearby = s.json("/api/firms/900001/nearby").await;
+    let n = nearby["nearby"].as_array().unwrap().len() as i64;
+    assert!(
+        n > 0 && n < 5,
+        "under the limit, so this is every nearby firm"
+    );
+    assert_eq!(
+        s.json("/api/search?near=900001&page_size=1").await["total"],
+        n
+    );
+    // Manchester and Liverpool are 30 miles apart: nothing near.
+    assert_eq!(
+        s.json("/api/search?near=900003&page_size=1").await["total"],
+        0
+    );
+    // A network itself: no "network is a customer" line, coverage of its members.
+    let o = s.json("/api/firms/900002").await["obsidian"].clone();
+    assert_eq!(o["network"], Value::Null);
+    assert_eq!(o["network_coverage"]["firms"], 2);
 }

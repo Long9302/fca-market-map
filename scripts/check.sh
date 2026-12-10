@@ -637,6 +637,17 @@ PY
     check "every request under ${MAX_REQUEST_SECONDS}s ($(wc -l <"$TMP/times" | tr -d ' ') requests, slowest ${slowest%% *}s ${slowest#* })" \
         "yes" "$(awk -v a="${slowest%% *}" -v m="$MAX_REQUEST_SECONDS" 'BEGIN { print (a < m) ? "yes" : "no" }')"
 
+    # Obsidian customers (whatever ONBOARDED_SOURCE gave this build; with no
+    # list every number is 0): never in best prospects, and coverage adds up.
+    fetch "/api/meta" "$TMP/meta.json" >/dev/null
+    check "Obsidian list state is known" "yes" \
+        "$(json "$TMP/meta.json" "'yes' if d['obsidian']['state'] in ('ok', 'stale', 'unknown', 'off') else d['obsidian']")"
+    check "customers and firms signing up never in best prospects" "0 0" \
+        "$(fetch "/api/search?prospects=true&obsidian=customer&page_size=1" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']") $(fetch "/api/search?prospects=true&obsidian=signing_up&page_size=1" "$TMP/s.json" >/dev/null; json "$TMP/s.json" "d['total']")"
+    fetch "/api/overview" "$TMP/o.json" >/dev/null
+    # (With no list there are no statuses to count, only coverage of 0.)
+    check "Obsidian coverage adds up: firms, by status, by region (firms, customers)" "yes" \
+        "$(json "$TMP/o.json" "'yes' if (lambda ob, t: ob['firms'] == t and (sum(x['count'] for x in ob['by_status']) == t or not ob['available']) and sum(r['firms'] for r in ob['coverage_by_region']) == t and sum(r['customers'] for r in ob['coverage_by_region']) == ob['customers'])(d['obsidian'], d['total']) else 'no'")"
     LAN_IP=""
     for ifc in en0 en1 en2; do
         LAN_IP=$(ipconfig getifaddr "$ifc" 2>/dev/null) && [ -n "$LAN_IP" ] && break

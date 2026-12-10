@@ -1,3 +1,4 @@
+import type { ProspectKind } from './types'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ApiError, api } from './client'
 import { type Filters, toParams } from '../filters'
@@ -74,9 +75,11 @@ export function useOverview(filters: Filters, enabled = true) {
   })
 }
 
-/** One page (20) of the overview's best prospects for the filters. */
-export function useProspects(filters: Filters, page: number) {
+/** One page (20) of one of the overview's prospect lists for the filters:
+ *  best prospects (kind "true"), "winback" or "expand". */
+export function useProspects(filters: Filters, page: number, kind: ProspectKind = 'true') {
   const params = toParams('', filters)
+  if (kind !== 'true') params.set('kind', kind)
   if (page > 1) params.set('page', String(page))
   return useQuery({
     queryKey: ['prospects', params.toString()],

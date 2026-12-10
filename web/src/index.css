@@ -704,6 +704,29 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
   border: 1px solid var(--warn); border-left-width: 4px; border-radius: var(--radius);
   background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
+/* firm page: proof lines (customers nearby, in the network) and source */
+.obsidian-proof { margin: 2px 0 0; padding: 0; list-style: none; font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.obsidian-source { display: block; margin-top: 2px; }
+.obsidian-signing_up { color: var(--warn); }
+.obsidian-former { color: var(--muted); }
+.firm-panel-obsidian.obsidian-customer { color: var(--ok); }
+.facet-obsidian .obsidian-source { margin: -4px 0 6px; }
+/* map legend: Obsidian status rings */
+.map-legend-rings { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
+.ring-swatch {
+  display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  border: 2.5px solid; background: transparent; flex: none;
+}
+/* who to call: Best prospects / Win back / Expand */
+.prospect-tabs { display: flex; gap: 4px; margin: -2px 0 8px; border-bottom: 1px solid var(--border); }
+.prospect-tab {
+  background: none; border: 0; border-bottom: 2px solid transparent; padding: 4px 10px 6px;
+  font: inherit; font-size: 13px; color: var(--muted); cursor: pointer;
+}
+.prospect-tab:hover { color: var(--text); }
+.prospect-tab.on { color: var(--text); border-bottom-color: var(--accent, var(--focus)); }
+.prospect-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.obsidian-unmatched { margin: 6px 0 0; }
 .prospect-rules { margin: 8px 0 10px; padding-left: 18px; color: var(--muted); font-size: 12.5px; columns: 2 280px; }
 .prospect-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .prospect-table caption { caption-side: top; text-align: left; padding-bottom: 4px; }

@@ -19,5 +19,23 @@ export function withProspectsPage(search: string, page: number): string {
   return p.size ? `?${p}` : ''
 }
 
-/** The query string without the prospects page. */
-export const stripProspectsPage = (search: string) => withProspectsPage(search, 1)
+/** Which prospect list is open (`prospects_tab=winback`); best by default. */
+export const PROSPECTS_TAB_KEY = 'prospects_tab'
+export type ProspectsTab = 'true' | 'winback' | 'expand'
+
+export function prospectsTabOf(search: string): ProspectsTab {
+  const t = new URLSearchParams(search).get(PROSPECTS_TAB_KEY)
+  return t === 'winback' || t === 'expand' ? t : 'true'
+}
+
+/** The query string with the tab set (left out for best prospects) and the
+ *  page reset. */
+export function withProspectsTab(search: string, tab: ProspectsTab): string {
+  const p = new URLSearchParams(withProspectsPage(search, 1))
+  p.delete(PROSPECTS_TAB_KEY)
+  if (tab !== 'true') p.set(PROSPECTS_TAB_KEY, tab)
+  return p.size ? `?${p}` : ''
+}
+
+/** The query string without the prospects page or tab. */
+export const stripProspectsPage = (search: string) => withProspectsTab(search, 'true')

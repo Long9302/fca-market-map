@@ -223,3 +223,14 @@ describe('row layout (the Glasgow cluster bug: status and size drawn on top of e
     expect(li).toMatch(/flex-direction:\s*column/)
   })
 })
+
+describe('Obsidian status in the panel', () => {
+  it('names customers, firms signing up and former customers on the status line', () => {
+    renderPanel([firm(1, { obsidian: 'customer' }), firm(2, { obsidian: 'signing_up' }), firm(3, { obsidian: 'former' }), firm(4, { obsidian: null })])
+    const lines = screen.getAllByRole('listitem').map((li) => li.querySelector('.firm-panel-status')!.textContent)
+    expect(lines[0]).toContain('Obsidian customer')
+    expect(lines[1]).toContain('Signing up')
+    expect(lines[2]).toContain('Former customer')
+    expect(lines[3]).not.toMatch(/Obsidian|Signing|Former/)
+  })
+})
