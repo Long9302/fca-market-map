@@ -4,7 +4,8 @@
 Picks one random seed firm per category, reads only those records from the
 seed file, fetches /api/firms/{frn} from a running `fca-map serve`, and marks
 each field SAME, CHANGED ON PURPOSE (a known, deliberate transformation) or
-DIFFERENT (anything else).
+DIFFERENT (anything else). A category with no eligible firms (e.g. closed
+firms, which aren't loaded) is skipped and listed as skipped.
 
 Usage (with `fca-map serve` running):
   python3 -I scripts/compare_seed_api.py [--base URL] [--seed N]
@@ -110,7 +111,7 @@ def main():
     db = sqlite3.connect(f"file:{project / 'data/market.sqlite'}?mode=ro", uri=True)
 
     excluded = {x.strip() for x in args.exclude.split(",") if x.strip()}
-    picked, used = [], set()
+    picked, used, skipped = [], set(), []
     if args.pair:
         seed_frn, api_frn = (x.strip() for x in args.pair.split(":"))
         picked.append((f"seed {seed_frn} vs API {api_frn}", seed_frn, api_frn))
@@ -118,6 +119,10 @@ def main():
     else:
         for label, sql in CATEGORIES:
             frns = sorted({r[0] for r in db.execute(sql)} - used - excluded)
+            if not frns:
+                # e.g. closed firms, which the loader no longer keeps
+                skipped.append(label)
+                continue
             frn = rng.choice(frns)
             used.add(frn)
             picked.append((label, frn, frn))
@@ -131,6 +136,8 @@ def main():
 
     if not args.pair:
         print(f"random seed {rand_seed}")
+        for label in skipped:
+            print(f"skipped: {label} (no eligible firms)")
     totals = {SAME: 0, CHANGED: 0, DIFFERENT: 0}
     for label, frn, api_frn in picked:
         rec = seed[frn]
