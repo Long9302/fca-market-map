@@ -1,6 +1,7 @@
 // Filtering, links and the weekly digest (plain text and CSV) for the
 // Notifications page.
 import type { NotificationEvent, NotificationItem, TextPart } from '../api/types'
+import { shownSource } from '../obsidian'
 import { firmPath, personPath } from '../router'
 
 export interface FeedFilters {
@@ -129,7 +130,9 @@ export function digestText(
     for (const i of list) {
       const link = actions(i)[0]
       lines.push(`- ${shortDate(i.date)}: ${i.title}${i.detail ? `. ${i.detail}` : ''}`)
-      lines.push(`  ${link ? `${origin}${link.href} · ` : ''}Source: ${i.source}`)
+      const source = shownSource(i.source)
+      const tail = [link ? `${origin}${link.href}` : null, source ? `Source: ${source}` : null].filter(Boolean).join(' · ')
+      if (tail) lines.push(`  ${tail}`)
     }
     lines.push('')
   }
@@ -162,6 +165,6 @@ function cell(v: unknown): string {
 export function digestCsv(items: NotificationItem[], today: string): string {
   const week = lastWeek(items, today)
   const rows = [CSV_COLUMNS.join(',')]
-  for (const i of week) rows.push(CSV_COLUMNS.map((c) => cell(i[c])).join(','))
+  for (const i of week) rows.push(CSV_COLUMNS.map((c) => cell(c === 'source' ? shownSource(i.source) : i[c])).join(','))
   return `${rows.join('\r\n')}\r\n`
 }

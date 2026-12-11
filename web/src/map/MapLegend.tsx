@@ -2,7 +2,7 @@ import type { Feature, Point } from 'geojson'
 import type { MapFirmProps } from '../api/types'
 import type { MapPalette } from './mapTheme'
 import { useMeta } from '../api/hooks'
-import { ObsidianSource, obsidianKnown } from '../obsidian'
+import { obsidianKnown } from '../obsidian'
 
 const RINGS = [
   ['customer', 'Obsidian customer'],
@@ -48,9 +48,6 @@ export function MapLegend({ features, palette }: { features: Feature<Point, MapF
               </li>
             ))}
           </ul>
-          <p className="muted small">
-            <ObsidianSource obsidian={obsidian} prefix="Rings: " />
-          </p>
         </>
       )}
       <p className="muted small">

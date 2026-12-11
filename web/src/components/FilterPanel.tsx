@@ -1,6 +1,6 @@
 import { useFilterOptions, useMeta } from '../api/hooks'
 import { OBSIDIAN_LABELS, type Filters, type ListKey } from '../filters'
-import { ObsidianSource, obsidianKnown } from '../obsidian'
+import { obsidianKnown } from '../obsidian'
 import { CheckFacet } from '../facets/CheckFacet'
 import { ChipFacet } from '../facets/ChipFacet'
 import { NetworkFacet } from '../facets/NetworkFacet'
@@ -58,7 +58,6 @@ export function FilterPanel({ q, filters, onChange }: Props) {
                 selected={filters.obsidian ?? []}
                 onChange={(values) => onChange({ ...filters, obsidian: values })}
               />
-              <ObsidianSource obsidian={obsidian} prefix="" />
             </div>
           )}
           <CheckFacet title="Region" options={plain(data.region)} counts={counts?.region} selected={filters.region} onChange={set('region')} top={6} />

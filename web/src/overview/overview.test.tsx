@@ -472,7 +472,7 @@ describe('Obsidian on the overview', () => {
     expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['Big Gap Ltd', 'Small Gap Ltd'])
     expect(within(rows[0]).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Big Gap Ltd', 'Not known', '24', '3', '21', ''])
     expect(screen.getByRole('link', { name: 'View all in list' })).toHaveAttribute('href', '/?prospects=expand')
-    expect(screen.getByText('Obsidian status: Metabase mock, fetched 10 Dec')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/Metabase|fetched/)
 
     fireEvent.click(within(tabs).getByRole('tab', { name: /Win back/ }))
     expect(await screen.findByRole('table', { name: 'Win back' })).toHaveTextContent('2 April 2026')
@@ -486,11 +486,11 @@ describe('Obsidian on the overview', () => {
     expect(screen.queryByText('Obsidian customers')).toBeNull()
   })
 
-  it('status counts and coverage by region and network, with source; clicking applies the filter', async () => {
+  it('status counts and coverage by region and network, no source label; clicking applies the filter', async () => {
     const { onFilters } = draw({ data, obsidian: OK })
     await screen.findByText('Obsidian customers')
     expect(within(chart('Firms by Obsidian status')).getByText(/10 of 100 · 10% customers/)).toBeInTheDocument()
-    expect(within(chart('Coverage by region')).getByText('Metabase mock, fetched 10 Dec')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/Metabase|fetched/)
     // White space first, as the API orders it; values are customers of firms.
     expect(bars('Coverage by region')).toEqual(['South East: 3 of 60 · 5%', 'London: 6 of 30 · 20%'])
     // Firms with no region are shown, but there's no region to filter on.

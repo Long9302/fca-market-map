@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useNotifications } from '../api/hooks'
 import type { NotificationItem, NotificationsResponse, TextPart } from '../api/types'
 import { copyText } from '../clipboard'
+import { shownSource } from '../obsidian'
 import { Link } from '../components/Link'
 import {
   NO_FEED_FILTERS,
@@ -270,7 +271,7 @@ function Row({ item: i, label, unread }: { item: NotificationItem; label: string
               ·{' '}
             </>
           )}
-          Source: {i.source}
+          {shownSource(i.source) && <>Source: {shownSource(i.source)}</>}
         </div>
       </div>
       <span className="notification-actions">

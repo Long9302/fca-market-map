@@ -4,35 +4,23 @@ import { DEFAULT_FILTERS, type Filters, listSearch } from './filters'
 import { TAB_PATHS } from './router'
 import { fmt, longDate } from './text'
 
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
 /** Best prospects when the customer list couldn't be loaded at all. */
 export const UNKNOWN_WARNING = "Obsidian customers couldn't be loaded; customers may appear in this list."
 
 /** True when the database says who the customers are (fresh or kept). */
 export const obsidianKnown = (o: ObsidianMeta | null | undefined) => o?.state === 'ok' || o?.state === 'stale'
 
-/** "10 Dec" from an ISO date or date-time. */
-function shortDate(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
-  const month = m ? SHORT_MONTHS[Number(m[2]) - 1] : undefined
-  return m && month ? `${Number(m[3])} ${month}` : iso
-}
 
-/** Where Obsidian numbers come from: "Metabase mock, fetched 10 Dec"
- *  ("…, latest update failed" when kept from an earlier build). Null when
- *  there is no list. */
-export function obsidianSource(o: ObsidianMeta | null | undefined): string | null {
-  if (!obsidianKnown(o) || !o) return null
-  const name = o.is_mock || o.source === 'mock' ? 'Metabase mock' : o.source === 'file' ? 'Metabase export' : 'Metabase'
-  const when = o.as_of ? `, fetched ${shortDate(o.as_of)}` : ''
-  return `${name}${when}${o.state === 'stale' ? ' (latest update failed)' : ''}`
-}
+// Where the Obsidian list came from and when it was fetched stay in the
+// API (meta.obsidian.source / as_of) and build_stat for checking, but are
+// never shown: only the stale warning below is.
 
-/** The source as a small muted note, or nothing. */
-export function ObsidianSource({ obsidian, prefix = 'Obsidian: ' }: { obsidian: ObsidianMeta | null | undefined; prefix?: string }) {
-  const text = obsidianSource(obsidian)
-  return text ? <span className="obsidian-source muted small">{`${prefix}${text}`}</span> : null
+/** A notification's source to show: null for the Obsidian list's own
+ *  ("Metabase mock, fetched 10 Dec", "Metabase, fetched …"), which isn't
+ *  displayed or exported; other sources as they are. */
+export function shownSource(source: string | null | undefined): string | null {
+  const s = source?.trim()
+  return s && !/^Metabase\b/i.test(s) ? s : null
 }
 
 /** "Obsidian status as of 1 December 2026. Latest update failed: <reason>"
@@ -109,7 +97,6 @@ export function FirmObsidianStrip({ firm, obsidian }: { firm: Firm; obsidian?: O
           )}
         </ul>
       )}
-      <ObsidianSource obsidian={obsidian} prefix="Source: " />
       <ObsidianStaleNote obsidian={obsidian} small />
     </div>
   )

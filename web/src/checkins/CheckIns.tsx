@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { CheckIn, CheckInsResponse, ObsidianMeta } from '../api/types'
 import { copyText } from '../clipboard'
 import { Link } from '../components/Link'
-import { ObsidianSource } from '../obsidian'
+import { ObsidianStaleNote } from '../obsidian'
 import { firmPath } from '../router'
 import { fmt, longDate } from '../text'
 import { emailText, feedbackEmail, mailtoHref } from './email'
@@ -28,7 +28,7 @@ export function CheckIns({ data, obsidian }: { data: CheckInsResponse; obsidian?
             <span className="tile-value">{fmt(data.count)}</span> {data.count === 1 ? 'customer' : 'customers'} to check in
             with
           </p>
-          <ObsidianSource obsidian={obsidian} prefix="Obsidian: " />
+          <ObsidianStaleNote obsidian={obsidian} small />
         </div>
       </div>
       <ul className="prospect-rules" aria-label="Rules">

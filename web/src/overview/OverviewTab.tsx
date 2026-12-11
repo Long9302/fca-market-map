@@ -13,7 +13,7 @@ import { fmt, longDate, titleCase } from '../text'
 import { Bars } from './Bars'
 import { NetworkChanges } from './NetworkChanges'
 import { type ProspectsTab, prospectsPageOf, prospectsTabOf, prospectsTypeOf, withProspectsPage, withProspectsTab, withProspectsType } from './prospectsPage'
-import { ObsidianSource, ObsidianStaleNote, UNKNOWN_WARNING, obsidianKnown } from '../obsidian'
+import { ObsidianStaleNote, UNKNOWN_WARNING, obsidianKnown } from '../obsidian'
 
 interface Props {
   filters: Filters
@@ -70,7 +70,7 @@ export function OverviewTab({ filters, onFilters }: Props) {
 
       {o.obsidian?.available && (
         <>
-          {head('Obsidian customers', <ObsidianSource obsidian={meta.data?.obsidian} prefix="Source: " />)}
+          {head('Obsidian customers')}
           <ObsidianSection ob={o.obsidian} obsidian={meta.data?.obsidian} {...shared} />
         </>
       )}
@@ -202,7 +202,6 @@ function Prospects({
           <p className="prospects-count">
             <span className="tile-value">{fmt(bp.count)}</span> {bp.count === 1 ? 'firm' : 'firms'} {what}
           </p>
-          {(kind !== 'true' || bp.customers_excluded) && <ObsidianSource obsidian={obsidian} prefix="Obsidian status: " />}
         </div>
         <ExportButton
           filters={callList}
@@ -340,7 +339,6 @@ function Prospects({
  *  and coverage by region and by network, largest white space (firms that
  *  aren't customers) first; clicking applies that region or network. */
 function ObsidianSection({ ob, obsidian, filters, onFilters }: FilterProps & { ob: ObsidianOverview; obsidian?: ObsidianMeta }) {
-  const source = <ObsidianSource obsidian={obsidian} prefix="" />
   const coverage = (customers: number, firms: number, share: number) => `${fmt(customers)} of ${fmt(firms)} · ${pct(share)}`
   const selectedOne = (list: string[] | undefined, v: string) => list?.length === 1 && list[0] === v
   return (
@@ -349,7 +347,7 @@ function ObsidianSection({ ob, obsidian, filters, onFilters }: FilterProps & { o
       <div className="overview-charts">
         <Bars
           title="Firms by Obsidian status"
-          subtitle={<>{`${coverage(ob.customers, ob.firms, ob.share)} customers`} · {source}</>}
+          subtitle={`${coverage(ob.customers, ob.firms, ob.share)} customers`}
           actionHint="Show only firms with this status"
           bars={ob.by_status
             .filter((s) => s.value !== 'unknown')
@@ -364,7 +362,7 @@ function ObsidianSection({ ob, obsidian, filters, onFilters }: FilterProps & { o
         />
         <Bars
           title="Coverage by region"
-          subtitle={<>Customers / firms · most firms not yet customers first · {source}</>}
+          subtitle="Customers / firms · most firms not yet customers first"
           actionHint="Show only this region"
           max={1}
           bars={ob.coverage_by_region.map((r) => ({
@@ -378,7 +376,7 @@ function ObsidianSection({ ob, obsidian, filters, onFilters }: FilterProps & { o
         />
         <Bars
           title="Coverage by network (top 10 by white space)"
-          subtitle={<>Member firms that are customers · {source}</>}
+          subtitle="Member firms that are customers"
           actionHint="Show only this network's members"
           empty="No network members for these filters."
           max={1}
@@ -394,7 +392,7 @@ function ObsidianSection({ ob, obsidian, filters, onFilters }: FilterProps & { o
       </div>
       {ob.unmatched > 0 && (
         <p className="muted small obsidian-unmatched">
-          {plural(ob.unmatched, 'onboarded FRN')} not found in the FCA data, so not on the map ({source}).
+          {plural(ob.unmatched, 'onboarded FRN')} not found in the FCA data, so not on the map.
         </p>
       )}
     </>

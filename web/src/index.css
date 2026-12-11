@@ -708,11 +708,9 @@ th[aria-sort='ascending'] .sort-button, th[aria-sort='descending'] .sort-button 
 }
 /* firm page: proof lines (customers nearby, in the network) and source */
 .obsidian-proof { margin: 2px 0 0; padding: 0; list-style: none; font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
-.obsidian-source { display: block; margin-top: 2px; }
 .obsidian-signing_up { color: var(--warn); }
 .obsidian-former { color: var(--muted); }
 .firm-panel-obsidian.obsidian-customer { color: var(--ok); }
-.facet-obsidian .obsidian-source { margin: -4px 0 6px; }
 /* map legend: Obsidian status rings */
 .map-legend-rings { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
 .ring-swatch {

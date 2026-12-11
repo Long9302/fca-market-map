@@ -40,7 +40,7 @@ const item = (over: Partial<NotificationItem>): NotificationItem => ({
 
 const ITEMS = [
   item({ id: 1 }),
-  item({ id: 2, type: 'signup_stalled', firm_frn: '200', date: '2026-12-05', region: 'Wales', source: 'Metabase mock', title: 'Firm 200 has been signing up for 40 days' }),
+  item({ id: 2, type: 'signup_stalled', firm_frn: '200', date: '2026-12-05', region: 'Wales', source: 'Metabase mock, fetched 10 Dec', title: 'Firm 200 has been signing up for 40 days' }),
   item({
     id: 3,
     type: 'firm_joined_network',
@@ -162,10 +162,15 @@ describe('filters, links and digest', () => {
     expect(text).toContain('New firm (1)\n- 10 Dec 2026: Firm 100 is newly authorised')
     expect(text).toContain('http://x/firm/100 · Source: Mock FCA data, Nov vs Dec snapshot')
     expect(text).not.toContain('Net 900')
+    // The Obsidian list's source and fetch date are never shown or exported.
+    expect(text).not.toMatch(/Metabase|fetched/)
+    expect(text).toContain('Firm 200 has been signing up for 40 days\n  http://x/firm/200\n')
     const csv = digestCsv(ITEMS, '2026-12-10').trim().split('\r\n')
     expect(csv).toHaveLength(4)
     expect(csv[0]).toBe('date,type,title,detail,firm_frn,firm_name,other_frn,other_name,irn,region,network_frn,network_name,source')
     expect(csv[2]).toContain('"Sample Adviser Forum, Leeds, 14 Jan: 34 prospects, 6 customers within 20 miles"')
+    expect(csv.join('\n')).not.toMatch(/Metabase|fetched/)
+    expect(csv[3].endsWith(',')).toBe(true)
   })
 })
 
@@ -176,6 +181,7 @@ describe('Notifications page', () => {
     expect(within(groups).getByRole('button', { name: /^New firm/ })).toHaveTextContent('New firm1')
     expect(within(groups).queryByRole('button', { name: /^Adviser left/ })).toBeNull()
     expect(screen.getByText('Source: Sample events list', { exact: false })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/Metabase|fetched/)
     expect(screen.getByText('4 items, 4 unread')).toBeInTheDocument()
   })
 

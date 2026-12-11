@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Firm, FirmObsidian, ObsidianMeta } from './api/types'
 import { FirmHeader } from './firm/FirmHeader'
 import { fromSearch, toParams } from './filters'
-import { UNKNOWN_WARNING, firmStripLines, obsidianSource, shortStatus, staleText } from './obsidian'
+import { UNKNOWN_WARNING, firmStripLines, shortStatus, shownSource, staleText } from './obsidian'
 
 const OK: ObsidianMeta = { state: 'ok', source: 'mock', is_mock: true, as_of: '2026-12-10T13:59:52Z', error: null }
 const STALE: ObsidianMeta = { ...OK, state: 'stale', as_of: '2026-12-01T09:00:00Z', error: 'no answer from Metabase (is the server running?)' }
@@ -19,13 +19,14 @@ const row = (over: Partial<FirmObsidian> = {}): FirmObsidian => ({
 })
 
 describe('Obsidian source and stale text', () => {
-  it('names the source and fetch date', () => {
-    expect(obsidianSource(OK)).toBe('Metabase mock, fetched 10 Dec')
-    expect(obsidianSource({ ...OK, source: 'metabase', is_mock: false })).toBe('Metabase, fetched 10 Dec')
-    expect(obsidianSource({ ...OK, source: 'file', is_mock: false })).toBe('Metabase export, fetched 10 Dec')
-    expect(obsidianSource(STALE)).toBe('Metabase mock, fetched 1 Dec (latest update failed)')
-    for (const state of ['unknown', 'off'] as const) expect(obsidianSource({ ...OK, state })).toBeNull()
-    expect(obsidianSource(undefined)).toBeNull()
+  it('never shows the Obsidian list\'s source or fetch date; other sources stay', () => {
+    for (const s of ['Metabase mock, fetched 10 Dec', 'Metabase, fetched 1 Dec', 'Metabase export, fetched 1 Dec', 'Metabase mock', ' metabase ']) {
+      expect(shownSource(s)).toBeNull()
+    }
+    expect(shownSource('Sample events list')).toBe('Sample events list')
+    expect(shownSource('Mock FCA data, Nov vs Dec snapshot')).toBe('Mock FCA data, Nov vs Dec snapshot')
+    expect(shownSource('')).toBeNull()
+    expect(shownSource(null)).toBeNull()
   })
 
   it('stale: as of the original fetch date, with the reason', () => {
@@ -125,7 +126,7 @@ describe('firm page strip', () => {
       'href',
       '/?network=408285&obsidian=customer',
     )
-    expect(within(strip).getByText('Source: Metabase mock, fetched 10 Dec')).toBeInTheDocument()
+    expect(strip.textContent).not.toMatch(/Metabase|fetched|Source:/)
     expect(screen.queryByRole('note')).toBeNull()
   })
 
